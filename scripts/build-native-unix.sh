@@ -28,6 +28,14 @@ cp "$BUILD_DIR/libsidmixbridge.$EXT" "$OUT_DIR/"
 sidfp_copy_library "$PREFIX/lib" libresidfp "$EXT" "$OUT_DIR"
 sidfp_copy_library "$PREFIX/lib" libsidplayfp "$EXT" "$OUT_DIR"
 
+# LAME, for MP3: from build-lame-unix.sh, or else the system's own.
+for lib in "$PREFIX/lib" /usr/lib/"$(uname -m)"-linux-gnu /usr/lib64 /usr/lib; do
+  [ -e "$lib/libmp3lame.$EXT" ] || continue
+  sidfp_copy_library "$lib" libmp3lame "$EXT" "$OUT_DIR"
+  break
+done
+ls "$OUT_DIR"/libmp3lame* > /dev/null 2>&1 || echo "No LAME: MP3 export will not work. Run scripts/build-lame-unix.sh." >&2
+
 if [ "$OS" = macos ]; then
   # The libraries name each other by the path they were installed to. Here they must
   # be found side by side, and a changed library needs a new signature.

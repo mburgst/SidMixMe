@@ -58,7 +58,7 @@
       <Button x:Name="NewButton" Classes="tool" Content="New" />
       <Button x:Name="OpenButton" Classes="tool" Content="Open…" ToolTip.Tip="Ctrl+O" />
       <Button x:Name="SaveButton" Classes="tool" Content="Save" ToolTip.Tip="Ctrl+S; with Shift under another name" />
-      <Button x:Name="ExportButton" Classes="tool" Content="Export…" ToolTip.Tip="Write the mix as a WAV file (Ctrl+E)" />
+      <Button x:Name="ExportButton" Classes="tool" Content="Export…" ToolTip.Tip="Write the mix as WAV, FLAC or MP3 (Ctrl+E)" />
     </WrapPanel>
 
     <Border Grid.Row="1" Classes="panel" ClipToBounds="True">

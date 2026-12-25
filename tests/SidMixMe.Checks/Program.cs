@@ -1,3 +1,4 @@
+using SidMixMe.Files;
 using System.Diagnostics;
 using SidMixMe;
 using SidMixMe.Interop;
@@ -107,7 +108,7 @@ if (args is ["--sample", var sampleFolder])
 if (args is ["--package", var samplePath, var wavPath])
     return MixChecks.Package(samplePath, wavPath);
 if (args is ["--mix", ..])
-    return await MixChecks.Run();
+    return await MixChecks.Run(args.Length > 1 ? args[1] : null);
 if (args is ["--gui", ..])
     return GuiChecks.Run(args[1..]);
 if (args is ["--analyse", ..])

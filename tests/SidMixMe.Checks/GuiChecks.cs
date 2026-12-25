@@ -241,7 +241,10 @@ internal static class GuiChecks
 
         string wav = Path.Combine(_folder, "check.wav");
         clock.Restart();
-        Task export = MixExport.ToWav(Mix.FromJson(document.Mix.ToJson()), document.Stems, wav, null, default);
+        var flacType = new Avalonia.Platform.Storage.FilePickerFileType("FLAC, lossless and smaller");
+        Check("the chosen format gives the ending, a typed one wins",
+            MainWindow.ExportPath("my.mix", flacType) == "my.mix.flac" && MainWindow.ExportPath("a.MP3", flacType) == "a.MP3" && MainWindow.ExportPath("a", null) == "a.wav");
+        Task export = MixExport.ToFile(Mix.FromJson(document.Mix.ToJson()), document.Stems, wav, null, default);
         bool written = WaitFor(() => export.IsCompleted, 300) && export.IsCompletedSuccessfully;
         Check($"exported in {clock.Elapsed.TotalSeconds:F0} s", written);
         double seconds = (new FileInfo(wav).Length - 44) / 4.0 / 44100;

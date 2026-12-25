@@ -568,6 +568,18 @@ internal sealed partial class MainWindow : Window
         return true;
     }
 
+    private static readonly (string Ending, FilePickerFileType Type)[] ExportFiles =
+    [
+        (".wav", new FilePickerFileType("WAV") { Patterns = ["*.wav"] }),
+        (".flac", new FilePickerFileType("FLAC, lossless and smaller") { Patterns = ["*.flac"] }),
+        (".mp3", new FilePickerFileType("MP3, 320 kbit/s") { Patterns = ["*.mp3"] })
+    ];
+
+    /// <summary>A name with a known ending says the format itself; any other gets the one of the chosen format.</summary>
+    internal static string ExportPath(string path, FilePickerFileType? type) =>
+        ExportFiles.Any(f => path.EndsWith(f.Ending, StringComparison.OrdinalIgnoreCase)) ? path
+            : path + (ExportFiles.FirstOrDefault(f => f.Type.Name == type?.Name).Ending ?? ".wav");
+
     private async Task Export()
     {
         if (_export is not null || _document.Mix.Clips.Count == 0)
@@ -575,20 +587,28 @@ internal sealed partial class MainWindow : Window
             Say(_export is null ? "The mix is empty." : "An export is running.");
             return;
         }
-        IStorageFile? picked = await StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+        SaveFilePickerResult picked = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions
         {
-            Title = "Export as WAV", DefaultExtension = "wav", FileTypeChoices = [new FilePickerFileType("WAV") { Patterns = ["*.wav"] }],
+            // Windows puts the ending of the chosen format on by itself; elsewhere ExportPath does.
+            Title = "Export the mix", DefaultExtension = OperatingSystem.IsWindows() ? "wav" : null, FileTypeChoices = [.. ExportFiles.Select(f => f.Type)],
             SuggestedFileName = Path.GetFileNameWithoutExtension(_document.FilePath) ?? "mix"
         });
-        if (picked?.TryGetLocalPath() is not { } path)
+        if (picked.File?.TryGetLocalPath() is not { } chosen)
             return;
+        string path = ExportPath(chosen, picked.SelectedFileType);
+        if (path != chosen && File.Exists(path))
+        {
+            // The dialog has only asked about the name without the ending.
+            Say($"{Path.GetFileName(path)} exists already. Export again and choose that file to replace it.");
+            return;
+        }
 
         _export = new CancellationTokenSource();
         WorkBar.IsVisible = CancelButton.IsVisible = true;
         try
         {
             // A copy: the mix may be edited while it is written.
-            await MixExport.ToWav(Mix.FromJson(_document.Mix.ToJson()), _document.Stems, path,
+            await MixExport.ToFile(Mix.FromJson(_document.Mix.ToJson()), _document.Stems, path,
                 (what, done) => Dispatcher.UIThread.Post(() => { if (_export is not null) { Say($"{what}…"); WorkBar.Value = done; } }), _export.Token);
             Say($"Exported: {path}");
         }

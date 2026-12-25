@@ -46,6 +46,8 @@ internal static unsafe partial class SidMixNative
 
     private static nint Resolve(string name, Assembly assembly, DllImportSearchPath? path)
     {
+        if (name == Lame.Library)
+            return Lame.Load(assembly);
         if (name != Library)
             return 0;
         string file = OperatingSystem.IsWindows() ? "sidmixbridge.dll"

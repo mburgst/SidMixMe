@@ -5,6 +5,12 @@ GPL-2.0-or-later, see LICENSE.txt
   libresidfp 1.3       https://github.com/libsidplayfp/libresidfp
   Their source is at these addresses, unchanged; scripts/ in source.zip builds them.
 
+LGPL, https://www.gnu.org/licenses/old-licenses/lgpl-2.0.html
+  LAME, the MP3 encoder
+                       https://lame.sourceforge.io, a library of its own in native/
+                       that may be replaced by another version
+  mpg123 (Windows)     used by LAME, https://mpg123.org
+
 MIT licence, below
   .NET runtime         Copyright (c) .NET Foundation and Contributors
                        https://github.com/dotnet/runtime, with its own list of third parties

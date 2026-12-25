@@ -76,7 +76,7 @@ if [ "$OS" = linux ] && readelf -d "$PROGRAM"/native/* | grep -E '\((RPATH|RUNPA
   echo "WARNING: a library searches a folder of this computer. Install patchelf and build the bridge again before passing this on." >&2
 fi
 
-for stem in sidmixbridge sidplayfp residfp; do
+for stem in sidmixbridge sidplayfp residfp mp3lame; do
   ls "$PROGRAM"/native/*"$stem"* > /dev/null 2>&1 || { echo "$stem is missing from the package." >&2; exit 1; }
 done
 

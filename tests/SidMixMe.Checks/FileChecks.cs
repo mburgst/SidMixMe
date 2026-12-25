@@ -1,0 +1,206 @@
+using System.Buffers.Binary;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using SidMixMe.Files;
+
+/// <summary>Reads the exported formats back, with nothing of the program's own code.</summary>
+internal static class FileChecks
+{
+    private const int Rate = 44100;
+
+    public static void Run(Action<string, bool> check, string? keep = null)
+    {
+        var random = new Random(3);
+        (string Name, int Frames, Func<int, (double, double)> Sound)[] sounds =
+        [
+            ("silence", 9000, _ => (0, 0)),
+            ("a sine and another", 44100, i => (0.7 * Math.Sin(i * 0.05), 0.4 * Math.Sin(i * 0.031))),
+            ("the same on both sides", 20000, i => (0.9 * Math.Sin(i * 0.01), 0.9 * Math.Sin(i * 0.01))),
+            ("noise at full scale", 30000, _ => (random.NextDouble() * 2 - 1, random.NextDouble() * 2 - 1)),
+            ("opposite extremes", 10000, i => (i / 50 % 2 == 0 ? 1 : -1, i / 50 % 2 == 0 ? -1 : 1)),
+            ("one click in silence", 8192, i => (i == 5000 ? -1 : 0, 0)),
+            ("one single sample", 1, _ => (0.5, -0.5)),
+            ("a block and one sample", 4097, i => (Math.Sin(i * 0.3), 0)),
+            ("a block and eleven", 4107, i => (Math.Sin(i * 0.02), Math.Sin(i * 0.02 + 1)))
+        ];
+        foreach ((string name, int frames, Func<int, (double, double)> sound) in sounds)
+        {
+            var samples = new short[frames * 2];
+            for (int i = 0; i < frames; i++)
+            {
+                (double left, double right) = sound(i);
+                (samples[i * 2], samples[i * 2 + 1]) = ((short)Math.Clamp(left * 32768, -32768, 32767), (short)Math.Clamp(right * 32768, -32768, 32767));
+            }
+            using var file = new MemoryStream();
+            using (var encoder = new FlacEncoder(file, Rate, "Tëst"))
+            {
+                // In uneven pieces, as a caller may.
+                for (int at = 0; at < samples.Length;)
+                {
+                    int count = Math.Min(samples.Length - at, 2 * random.Next(1, 5000));
+                    encoder.Write(samples.AsSpan(at, count));
+                    at += count;
+                }
+                encoder.Finish();
+            }
+            if (keep is not null)
+            {
+                Directory.CreateDirectory(keep);
+                File.WriteAllBytes(Path.Combine(keep, name.Replace(' ', '-') + ".flac"), file.ToArray());
+                WavFile.Write(Path.Combine(keep, name.Replace(' ', '-') + ".wav"), samples, Rate, 2);
+            }
+            short[] back = [];
+            string problem = "";
+            try { back = ReadFlac(file.ToArray()); }
+            catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException) { problem = ", " + e.Message; }
+            check($"FLAC, {name}: the same samples, {100.0 * file.Length / (44 + samples.Length * 2):F0} % of the size{problem}", back.AsSpan().SequenceEqual(samples));
+        }
+    }
+
+    public static void Exports(Action<string, bool> check, string wav, string flac, string mp3)
+    {
+        byte[] plain = File.ReadAllBytes(wav), packed = File.ReadAllBytes(flac);
+        bool same = MemoryMarshal.AsBytes(ReadFlac(packed).AsSpan()).SequenceEqual(plain.AsSpan(44));
+        check($"FLAC holds the WAV's samples in {100.0 * packed.Length / plain.Length:F0} % of the size", same);
+        (double seconds, int kilobits, bool info) = ReadMp3(File.ReadAllBytes(mp3));
+        double expected = (plain.Length - 44) / 4.0 / Rate;
+        check($"MP3 of {seconds:F2} s with {kilobits} kbit/s, the mix has {expected:F2} s", Math.Abs(seconds - expected) < 0.001 && kilobits == 320 && info);
+    }
+
+    /// <summary>The length less what the encoder says it added, from the frames themselves.</summary>
+    private static (double Seconds, int Kilobits, bool Info) ReadMp3(byte[] file)
+    {
+        int at = 10 + (file[6] << 21 | file[7] << 14 | file[8] << 7 | file[9]);
+        if (file[0] != 'I') throw new InvalidDataException("no title");
+        int[] rates = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
+        int frames = 0, kilobits = 0, added = 0;
+        bool info = false;
+        while (at + 4 <= file.Length)
+        {
+            if (file[at] != 0xFF || (file[at + 1] & 0xFE) != 0xFA) throw new InvalidDataException($"no frame at {at}");
+            int rate = rates[file[at + 2] >> 4], size = 144000 * rate / Rate + (file[at + 2] >> 1 & 1);
+            if (frames == 0 && file.AsSpan(at + 36, 4).SequenceEqual("Info"u8))
+            {
+                info = true;
+                // Delay and padding, twelve bits each, 141 bytes into LAME's part.
+                int gaps = at + 36 + 120 + 21;
+                added = (file[gaps] << 4 | file[gaps + 1] >> 4) + ((file[gaps + 1] & 15) << 8 | file[gaps + 2]);
+            }
+            else
+                kilobits = kilobits == 0 || kilobits == rate ? rate : -1;
+            frames++;
+            at += size;
+        }
+        return (((frames - (info ? 1 : 0)) * 1152 - added) / (double)Rate, kilobits, info);
+    }
+
+    // ---- a plain FLAC reader ------------------------------------------------------
+
+    private sealed class Bits(byte[] data, int at)
+    {
+        private long _bit = at * 8L;
+        public int Byte => (int)(_bit >> 3);
+        public void Align() => _bit = (_bit + 7) & ~7L;
+        public int One() { int value = data[_bit >> 3] >> (7 - (int)(_bit & 7)) & 1; _bit++; return value; }
+        public long Read(int count) { long value = 0; while (count-- > 0) value = value << 1 | (uint)One(); return value; }
+        public long Signed(int count) { long value = Read(count); return value >= 1L << count - 1 ? value - (1L << count) : value; }
+    }
+
+    private static int Crc(ReadOnlySpan<byte> data, int width, int polynomial)
+    {
+        int crc = 0;
+        foreach (byte b in data)
+        {
+            crc ^= b << width - 8;
+            for (int i = 0; i < 8; i++) crc = (crc & 1 << width - 1) != 0 ? crc << 1 ^ polynomial : crc << 1;
+        }
+        return crc & (1 << width) - 1;
+    }
+
+    private static short[] ReadFlac(byte[] data)
+    {
+        if (!data.AsSpan(0, 4).SequenceEqual("fLaC"u8)) throw new InvalidDataException("no FLAC");
+        long total = (long)(BinaryPrimitives.ReadUInt64BigEndian(data.AsSpan(18)) & 0xFFFFFFFFF);
+        int at = 4;
+        for (bool last = false; !last;)
+        {
+            last = (data[at] & 0x80) != 0;
+            at += 4 + (data[at + 1] << 16 | data[at + 2] << 8 | data[at + 3]);
+        }
+        var samples = new List<short>();
+        for (int block = 0; at < data.Length; block++)
+        {
+            var bits = new Bits(data, at);
+            if (bits.Read(16) != 0xFFF8) throw new InvalidDataException("no frame");
+            int sizeCode = (int)bits.Read(4), rate = (int)bits.Read(4), code = (int)bits.Read(4);
+            if (rate != 9 || bits.Read(4) != 8) throw new InvalidDataException("another format");
+            long number = bits.Read(8);
+            if (number >= 0xC0)
+            {
+                int more = number >= 0xF0 ? 3 : number >= 0xE0 ? 2 : 1;
+                number &= 0x3F >> more;
+                while (more-- > 0) number = number << 6 | bits.Read(8) & 0x3F;
+            }
+            if (number != block) throw new InvalidDataException($"block {number} instead of {block}");
+            int size = sizeCode == 7 ? (int)bits.Read(16) + 1 : 256 << sizeCode - 8;
+            int crc = Crc(data.AsSpan(at, bits.Byte - at), 8, 7);
+            if (bits.Read(8) != crc) throw new InvalidDataException("head damaged");
+            long[] a = Channel(bits, size, code == 9 ? 17 : 16), b = Channel(bits, size, code is 8 or 10 ? 17 : 16);
+            for (int i = 0; i < size; i++)
+            {
+                (long left, long right) = code switch
+                {
+                    8 => (a[i], a[i] - b[i]),
+                    9 => (a[i] + b[i], b[i]),
+                    10 => ((2 * a[i] + (b[i] & 1) + b[i]) >> 1, (2 * a[i] + (b[i] & 1) - b[i]) >> 1),
+                    _ => (a[i], b[i])
+                };
+                samples.Add(checked((short)left));
+                samples.Add(checked((short)right));
+            }
+            bits.Align();
+            crc = Crc(data.AsSpan(at, bits.Byte - at), 16, 0x8005);
+            if (bits.Read(16) != crc) throw new InvalidDataException("frame damaged");
+            at = bits.Byte;
+        }
+        short[] all = [.. samples];
+        if (total != all.Length / 2) throw new InvalidDataException("wrong length");
+        if (!MD5.HashData(MemoryMarshal.AsBytes(all.AsSpan())).AsSpan().SequenceEqual(data.AsSpan(26, 16))) throw new InvalidDataException("wrong checksum");
+        return all;
+    }
+
+    private static long[] Channel(Bits bits, int size, int width)
+    {
+        bits.Read(1);
+        int kind = (int)bits.Read(6);
+        bits.Read(1);
+        var x = new long[size];
+        if (kind == 0) { Array.Fill(x, bits.Signed(width)); return x; }
+        if (kind == 1) { for (int i = 0; i < size; i++) x[i] = bits.Signed(width); return x; }
+        int order = kind >= 32 ? kind - 31 : kind - 8, shift = 0;
+        for (int i = 0; i < order; i++) x[i] = bits.Signed(width);
+        long[] weights = order switch { 0 => [], 1 => [1], 2 => [2, -1], 3 => [3, -3, 1], _ => [4, -6, 4, -1] };
+        if (kind >= 32)
+        {
+            int precision = (int)bits.Read(4) + 1;
+            shift = (int)bits.Signed(5);
+            weights = new long[order];
+            for (int i = 0; i < order; i++) weights[i] = bits.Signed(precision);
+        }
+        int parameterBits = bits.Read(2) == 0 ? 4 : 5, partitions = 1 << (int)bits.Read(4);
+        for (int p = 0, i = order; p < partitions; p++)
+        {
+            int k = (int)bits.Read(parameterBits);
+            for (; i < size / partitions * (p + 1); i++)
+            {
+                long value = 0;
+                while (bits.One() == 0) value++;
+                value = value << k | bits.Read(k);
+                long sum = 0;
+                for (int j = 0; j < order; j++) sum += weights[j] * x[i - 1 - j];
+                x[i] = (value >> 1 ^ -(value & 1)) + (sum >> shift);
+            }
+        }
+        return x;
+    }
+}

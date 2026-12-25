@@ -11,7 +11,8 @@ internal static class MixChecks
     private const double ToneHz = 0x1d45 * 985248.6 / (1 << 24);
     private static int _failures;
 
-    public static async Task<int> Run()
+    /// <param name="keep">A folder for the FLAC files, to try other programs on them.</param>
+    public static async Task<int> Run(string? keep = null)
     {
         string folder = Path.Combine(Path.GetTempPath(), "sidmixme-checks-" + Environment.ProcessId);
         Environment.SetEnvironmentVariable(AppFolders.OverrideVariable, folder);
@@ -21,6 +22,7 @@ internal static class MixChecks
             Times();
             Pieces();
             Effects();
+            FileChecks.Run(Check, keep);
             string tone = Path.Combine(folder, "tone.sid"), beat = Path.Combine(folder, "beat.sid");
             File.WriteAllBytes(tone, Tune(beat: false));
             File.WriteAllBytes(beat, Tune(beat: true));
@@ -293,10 +295,15 @@ internal static class MixChecks
     {
         Clip a = NewClip(file, 4), b = NewClip(file, 4);
         (b.Start, b.Lane, b.Speed) = (2, 1, 1.25);
-        await MixExport.ToWav(new Mix { Clips = [a, b] }, stems, path, null, default);
+        await MixExport.ToFile(new Mix { Clips = [a, b] }, stems, path, null, default);
         byte[] wav = File.ReadAllBytes(path);
         int frames = BitConverter.ToInt32(wav, 40) / 4;
         Check($"WAV of {frames / (double)Rate:F2} s", wav.Length == 44 + frames * 4 && Math.Abs(frames - 5.2 * Rate) < 2 && BitConverter.ToInt16(wav, 22) == 2);
+
+        string flac = Path.ChangeExtension(path, "flac"), mp3 = Path.ChangeExtension(path, "mp3");
+        await MixExport.ToFile(new Mix { Clips = [a, b] }, stems, flac, null, default);
+        await MixExport.ToFile(new Mix { Clips = [a, b] }, stems, mp3, null, default);
+        FileChecks.Exports(Check, path, flac, mp3);
 
         string json = new Mix { Clips = [a, b] }.ToJson();
         Check("a mix survives saving and loading", Mix.FromJson(json).ToJson() == json);
@@ -322,6 +329,7 @@ internal static class MixChecks
         var left = new float[(file.Length - 44) / 4];
         for (int i = 0; i < left.Length; i++) left[i] = BitConverter.ToInt16(file, 44 + i * 4) / 32768f;
         Check($"{sample}: {left.Length / (double)Rate:F2} s, expected 4.20", Math.Abs(left.Length / (double)Rate - 4.2) < 0.01);
+        FileChecks.Exports(Check, wav, Path.ChangeExtension(wav, "flac"), Path.ChangeExtension(wav, "mp3"));
         Pitch("the package's own export, 25 % faster", left, 2, 4, ToneHz);
         return _failures == 0 ? 0 : 1;
     }

@@ -46,11 +46,13 @@ jobs:
         uses: actions/cache@v6
         with:
           path: ~/.local/sidfp
-          key: packages-${{ matrix.os }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/bootstrap-libsidplayfp-unix.sh', 'scripts/lib/sidfp-deps.sh') }}
+          key: packages-${{ matrix.os }}-${{ env.MACOSX_DEPLOYMENT_TARGET }}-${{ hashFiles('scripts/bootstrap-libsidplayfp-unix.sh', 'scripts/lib/sidfp-deps.sh', 'scripts/build-lame-unix.sh') }}
 
       - name: Build libsidplayfp and libresidfp
         if: steps.libs.outputs.cache-hit != 'true'
-        run: ./scripts/bootstrap-libsidplayfp-unix.sh
+        run: |
+          ./scripts/bootstrap-libsidplayfp-unix.sh
+          bash scripts/build-lame-unix.sh
 
       - name: Build the native bridge
         run: ./scripts/build-native-unix.sh

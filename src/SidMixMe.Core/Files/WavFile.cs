@@ -1,7 +1,7 @@
 using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 
-namespace SidMixMe;
+namespace SidMixMe.Files;
 
 /// <summary>Writes 16-bit WAV files.</summary>
 public static class WavFile

@@ -21,7 +21,9 @@ case "$(uname -s)" in
 esac
 export SIDMIXME_DIR="$WORK/data"
 "${CHECKS[@]}" --sample "$WORK/sample"
-"$program" --export "$WORK/sample/sample.sidmix" "$WORK/sample/out.wav"
+for kind in wav flac mp3; do
+  "$program" --export "$WORK/sample/sample.sidmix" "$WORK/sample/out.$kind"
+done
 "${CHECKS[@]}" --package "$(basename "$archive")" "$WORK/sample/out.wav"
 
 "$program" & pid=$!

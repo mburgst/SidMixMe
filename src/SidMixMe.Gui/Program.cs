@@ -15,13 +15,13 @@ internal static class Program
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
-    /// <summary>Writes a mix as WAV without opening a window.</summary>
+    /// <summary>Writes a mix as WAV, FLAC or MP3 without opening a window.</summary>
     private static int Export(string mix, string wav)
     {
         try
         {
             using var stems = new StemService(MixDocument.FindRoms(), Player.SampleRate);
-            MixExport.ToWav(Mix.Load(mix), stems, wav, null, default).GetAwaiter().GetResult();
+            MixExport.ToFile(Mix.Load(mix), stems, wav, null, default).GetAwaiter().GetResult();
             return 0;
         }
         catch (Exception e)
