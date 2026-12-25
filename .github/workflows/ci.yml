@@ -1,0 +1,46 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore: ['**.md', 'docs/**']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/native
+
+      - name: Build
+        run: dotnet build SidMixMe.slnx -c Release
+
+      # No tunes and no ROMs here: the checks make their own tunes.
+      - name: Check the core
+        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll
+
+      - name: Check mixer, effects and export
+        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --mix
+
+      # Playing needs a sound device, which only the Mac has here.
+      - name: Check the window
+        if: runner.os == 'macOS'
+        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --gui "$RUNNER_TEMP/gui"

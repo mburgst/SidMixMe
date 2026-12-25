@@ -48,10 +48,79 @@ internal static class GuiChecks
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         _window = new MainWindow { Width = 1360, Height = 860 };
         _window.Show();
-        try { Steps(args[1], args[2]); }
+        try { if (_shots) Shots(args[1..]); else Steps(args[1], args[2]); }
         finally { typeof(MainWindow).GetField("_closing", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(_window, true); _window.Close(); }
         Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} failed.");
         return _failures == 0 ? 0 : 1;
+    }
+
+    private static bool _shots;
+
+    /// <summary>The pictures for the README: a small mix of up to three tunes, drawn at twice the size.</summary>
+    public static int TakeShots(string[] args)
+    {
+        _shots = true;
+        System.Globalization.CultureInfo.DefaultThreadCurrentCulture = System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+        return Run(args);
+    }
+
+    private static void Shots(string[] tunes)
+    {
+        _window.SetRenderScaling(2);
+        TimelineView timeline = Named<TimelineView>("Timeline");
+        MixDocument document = timeline.Document!;
+        foreach (string tune in tunes)
+            document.Add(tune);
+        document.Edit(() =>
+        {
+            foreach (Clip clip in document.Mix.Clips) clip.Length = clip.Out = 75;
+        });
+        List<Clip> clips = document.Mix.Clips;
+        WaitFor(() => clips.All(c => document.Stems.Peek(c).Sound is { IsLive: false } && !document.IsAnalysing(c)), 600);
+        // Each comes in while the one before goes out, and takes its bass at half time.
+        for (int i = 1; i < clips.Count; i++)
+        {
+            clips[i].Start = MixPlan.EndOf(clips[i - 1]) - 18;
+            clips[i].Lane = i;
+            document.MatchLeader(clips[i]);
+        }
+        document.Edit(() =>
+        {
+            for (int i = 0; i < clips.Count; i++)
+            {
+                Clip c = clips[i];
+                c.Volume.Add(0, i == 0 ? 1 : 0);
+                if (i > 0) c.Volume.Add(14, 1);
+                c.Volume.Add(61, 1);
+                c.Volume.Add(75, i == clips.Count - 1 ? 1 : 0);
+                c.FilterCurve.Add(0, i == 0 ? 0 : 0.7);
+                c.FilterCurve.Add(12, 0);
+                c.FilterCurve.Add(58, 0);
+                c.FilterCurve.Add(75, i == clips.Count - 1 ? 0 : -0.8);
+            }
+            double beat = 60 / clips[0].Bpm!.Value, from = clips[0].FirstBeat + 32 * beat;
+            clips[0].Tracks[2].Loop = new VoiceLoop(from, from + 8 * beat, from + 40 * beat);
+        });
+        WaitFor(() => clips.All(c => document.Stems.Get(c).IsFinal), 600);
+        // The titles are read in the background, which takes minutes the first time.
+        Named<TextBox>("SearchBox").Text = "author:hubbard";
+        WaitFor(() => !(Named<TextBlock>("SearchStatus").Text ?? "names only").Contains("names only"), 1800);
+        document.Select(clips[0]);
+        Key(PhysicalKey.Digit2);
+        timeline.ZoomToFit();
+        WaitFor(() => false, 1);
+        Picture("timeline");
+        document.Select(clips[1]);
+        Key(PhysicalKey.Digit8);
+        Picture("filter");
+        document.Select(clips[0]);
+        Key(PhysicalKey.Digit4);
+        for (int i = 0; i < 3; i++) timeline.Zoom(1.5, At(timeline, clips[0], 0.15, 0).X);
+        Picture("loop");
+        Named<TextBox>("SearchBox").Text = "author:galway 1985-1987";
+        WaitFor(() => false, 4);
+        Named<ListBox>("TuneList").SelectedIndex = 1;
+        Picture("search");
     }
 
     private static T Named<T>(string name) where T : Control => _window.GetVisualDescendants().OfType<T>().First(c => c.Name == name);

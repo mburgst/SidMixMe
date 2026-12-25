@@ -10,6 +10,9 @@ LGPL, https://www.gnu.org/licenses/old-licenses/lgpl-2.0.html
                        https://lame.sourceforge.io, a library of its own in native/
                        that may be replaced by another version
   mpg123 (Windows)     used by LAME, https://mpg123.org
+  Their source is at these addresses; on Windows both are the builds of MSYS2,
+  https://packages.msys2.org/base/mingw-w64-lame, elsewhere scripts/build-lame-unix.sh
+  in source.zip builds LAME 3.100.
 
 MIT licence, below
   .NET runtime         Copyright (c) .NET Foundation and Contributors

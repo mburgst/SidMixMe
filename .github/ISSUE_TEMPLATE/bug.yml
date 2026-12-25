@@ -1,0 +1,26 @@
+name: Bug
+description: Something does not work or sounds wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+    validations: { required: true }
+  - type: input
+    id: tune
+    attributes:
+      label: Tune
+      description: The path in HVSC, if it is about a certain tune. Please attach no ROMs.
+      placeholder: /MUSICIANS/H/Hubbard_Rob/Commando.sid
+  - type: input
+    id: version
+    attributes:
+      label: Version of SidMixMe
+    validations: { required: true }
+  - type: dropdown
+    id: system
+    attributes:
+      label: System
+      options: [Windows, Linux, macOS (Apple silicon), macOS (Intel)]
+    validations: { required: true }

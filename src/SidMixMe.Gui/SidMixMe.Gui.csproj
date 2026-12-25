@@ -4,11 +4,13 @@
     <OutputType>WinExe</OutputType>
     <!-- The LibraryImport source generator emits unsafe code. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
   </PropertyGroup>
 
   <ItemGroup>
+    <AvaloniaResource Include="Assets/**" />
     <InternalsVisibleTo Include="SidMixMe.Checks" />
     <ProjectReference Include="..\SidMixMe.Core\SidMixMe.Core.csproj" />
     <PackageReference Include="Avalonia" Version="12.2.2" />

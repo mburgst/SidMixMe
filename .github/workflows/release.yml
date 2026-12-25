@@ -1,0 +1,95 @@
+name: Packages
+
+# A tag v1.2.3 builds the packages and publishes them as a release. Started by hand,
+# it only builds them and keeps them with the run.
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The oldest image: what is built here runs on newer systems, not the other way round.
+          - { name: Linux x64, os: ubuntu-22.04 }
+          - { name: Windows x64, os: windows-latest }
+          - { name: macOS arm64, os: macos-latest }
+          - { name: macOS x64, os: macos-15-intel }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: The tag must name the version of the program
+        if: github.ref_type == 'tag'
+        run: grep -q "<Version>${GITHUB_REF_NAME#v}</Version>" Directory.Build.props
+
+      - uses: ./.github/actions/native
+
+      - name: Build and check
+        run: |
+          dotnet build SidMixMe.slnx -c Release
+          dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll
+          dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --mix
+
+      - name: Package
+        run: bash scripts/package.sh
+
+      # Unpacks it, exports a mix in every format with it and starts the window.
+      - name: Try the package
+        run: |
+          mkdir -p artifacts/pictures
+          if [ "$RUNNER_OS" = Linux ]; then
+            xvfb-run -a -s '-screen 0 1400x900x24' bash scripts/try-package.sh "$PWD/artifacts/pictures/linux.png"
+          else
+            bash scripts/try-package.sh "$PWD/artifacts/pictures/$RUNNER_OS-$RUNNER_ARCH.png"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SidMixMe ${{ matrix.name }}
+          path: artifacts/release/*
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: picture ${{ matrix.name }}
+          path: artifacts/pictures/*
+          if-no-files-found: ignore
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: package
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: SidMixMe *
+          path: packages
+          merge-multiple: true
+
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          (cd packages && sha256sum SidMixMe-* > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          # What the changelog says about this version.
+          awk -v v="## $version" 'index($0, v) == 1 {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          [ -s notes.md ]
+          gh release create "$GITHUB_REF_NAME" packages/* --title "SidMixMe $version" --notes-file notes.md --verify-tag

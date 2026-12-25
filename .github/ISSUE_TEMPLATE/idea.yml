@@ -1,0 +1,9 @@
+name: Idea
+description: Something SidMixMe should be able to do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like to do with it?
+    validations: { required: true }

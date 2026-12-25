@@ -1,15 +1,71 @@
-# SidMixMe
+<p align="center"><img src="docs/images/icon.png" width="128" alt=""></p>
+<h1 align="center">SidMixMe</h1>
+<p align="center"><b>Mix Commodore 64 SID tunes on a timeline, voice by voice.</b></p>
 
-Arrange C64 SID tunes on a timeline and mix them into a set, voice by voice.
-For Windows, Linux and macOS. **Early state: usable, checked on Windows, Linux and macOS (Apple silicon).**
+<p align="center">
+  <a href="https://github.com/mburgst/SidMixMe/actions/workflows/ci.yml"><img src="https://github.com/mburgst/SidMixMe/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/mburgst/SidMixMe/releases/latest"><img src="https://img.shields.io/github/v/release/mburgst/SidMixMe?color=ffb000" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-1a1104" alt="Windows, Linux, macOS">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a>
+</p>
 
-- Search HVSC and your own folders, listen, and put tunes on the timeline.
-- Mute, solo and volume curves for the whole tune and for each SID voice.
-- Tempo curves, with the pitch kept or following like on a turntable; semitones on top.
-- Loops for the whole tune or for one voice alone, snapped to the beat.
-- Tempo and key are estimated; *Match tempo* takes over the tempo of the tune before.
-- Equaliser (bass, mid, treble) and a filter for each tune, as sliders and as curves.
-- Export as WAV, FLAC or MP3 (320 kbit/s).
+![Three tunes on the timeline, each fading into the next](docs/images/timeline.png)
+
+SidMixMe is a mixing program for SID music, in the spirit of the DJ programs that arrange
+a set on a timeline instead of playing it live. A SID tune is not a recording but a
+program, so SidMixMe can do what no audio editor can: mute one voice of a tune, loop only
+its bass line, or play it faster without touching the pitch and without any stretching
+artefacts, because the tune is simply played anew.
+
+## What it does
+
+- **Timeline.** Drag tunes in from the browser, overlap them, trim them. Everything snaps to the beat.
+- **Voices.** Mute, solo and a volume curve for every tune and for each of its SID voices. Tunes for several SID chips work too.
+- **Tempo.** Curves for speeding up and slowing down, with the pitch kept or following like on a turntable, and semitones on top. *Match tempo* takes over the tempo of the tune before and puts beat on beat.
+- **Loops.** For the whole tune or for one voice alone, while the others go on.
+- **Effects.** An equaliser with bass, mid and treble, and a DJ filter, as sliders and as curves.
+- **Browser.** Search [HVSC](https://www.hvsc.c64.org/) and your own folders by title, author, year and STIL text, and listen before you add.
+- **Tempo and key** are estimated for every tune.
+- **Export** as WAV, FLAC or MP3.
+
+A loop on the third voice only, while the other two go on:
+
+![A loop on one voice](docs/images/loop.png)
+
+Filter curves that hand one tune over to the next:
+
+![Filter curves](docs/images/filter.png)
+
+## Download
+
+Get the package for your system from the [latest release](https://github.com/mburgst/SidMixMe/releases/latest).
+Nothing else has to be installed.
+
+| System | Package | Start |
+|---|---|---|
+| Windows 10 and 11 | `SidMixMe-…-win-x64.zip` | `SidMixMe.exe` |
+| Linux, x64 | `SidMixMe-…-linux-x64.tar.gz` | `./SidMixMe` |
+| macOS 14 or newer, Apple silicon | `SidMixMe-…-osx-arm64.zip` | `SidMixMe.app` |
+| macOS 14 or newer, Intel | `SidMixMe-…-osx-x64.zip` | `SidMixMe.app` |
+
+The packages are not signed. Windows asks once: *More info*, then *Run anyway*. macOS
+refuses the first start; allow it under *System Settings, Privacy & Security, Open
+Anyway*, or in the Terminal:
+
+```bash
+xattr -dr com.apple.quarantine /Applications/SidMixMe.app
+```
+
+## Your first mix
+
+1. Press **HVSC…** and choose the folder of the High Voltage SID Collection, or add folders of your own under **Folders**.
+2. Search, press **Listen**, and drag two tunes onto the timeline so that they overlap.
+3. Select the second and press **Match tempo**.
+4. Choose **Volume** and click into the tunes to draw the crossfade.
+5. Take the bass out of one of them with **Effect**, so that only one plays bass at a time.
+6. **Export…** the mix, or save it as a `.sidmix` file and go on later.
+
+![Searching the collection](docs/images/search.png)
 
 | Key | |
 |---|---|
@@ -17,63 +73,79 @@ For Windows, Linux and macOS. **Early state: usable, checked on Windows, Linux a
 | 1 2 3 4 | move, volume, tempo, loop |
 | 5 6 7 8 | curves for bass, mid, treble, filter |
 | Ctrl+Z, Ctrl+Y | undo, redo |
+| Ctrl+D, Del | duplicate, remove |
+| Ctrl+E | export |
 | Ctrl+wheel, F | zoom, show everything |
 | Shift while dragging | no snapping |
 
-A tune can be played while it is still being rendered. After a change of tempo a
-stretched preview plays until the exact rendering is ready; the export always waits
-for the exact one. Renderings are cached (20 GB at most) in `SidMixMe/cache` below the
-local application data; the variable `SIDMIXME_DIR` moves that folder.
+On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or `.wav`,
+`.mp3`) exports without opening a window.
+
+## Good to know
+
+- **C64 ROMs.** A few tunes need them. They are copyrighted, so they are not included. If
+  you have them, put `kernal-901227-03.bin`, `basic-901226-01.bin` and
+  `chargen-901225-01.bin` into the folder `roms` in SidMixMe's application data; the
+  README in the package names it for your system.
+- **Preview.** A tune can be played while it is still being rendered. After a change of
+  tempo a stretched preview plays until the exact rendering is ready. The export always
+  waits for the exact one.
+- **Space.** Renderings are kept, 20 GB at most, in `SidMixMe/cache` below the local
+  application data. The variable `SIDMIXME_DIR` moves that folder.
+- **Rights.** The music belongs to its composers. Ask them before you publish a mix.
 
 ## How it works
 
-1. **Record.** libsidplayfp runs the tune once, without sound, and every write to the
-   SID registers is noted with its clock cycle (`SidRecording`).
-2. **Change.** Tempo and pitch are changed in that recording, each without the other
-   (`SidArranger`). The tempo only stretches the idle time between two calls of the
-   play routine, as if the C64 called it more slowly.
-3. **Render.** libresidfp plays the recording once for each voice. The voices that are
-   not heard keep running, so sync and ring modulation survive. A further track per chip
-   holds the rest: samples played through the volume register, and what the voices do to
-   each other in the filter. All tracks together are exactly the original (`SidStems`).
+1. **Record.** [libsidplayfp](https://github.com/libsidplayfp/libsidplayfp) runs the tune
+   once, without sound, and every write to the SID registers is noted with its clock cycle.
+2. **Change.** Tempo and pitch are changed in that recording, each without the other. The
+   tempo only stretches the idle time between two calls of the play routine, as if the C64
+   called it more slowly.
+3. **Render.** [libresidfp](https://github.com/libsidplayfp/libresidfp) plays the recording
+   once for each voice. The voices that are not heard keep running, so sync and ring
+   modulation survive. A further track per chip holds the rest: samples played through the
+   volume register, and what the voices do to each other in the filter. All tracks
+   together are exactly the original.
 
 ## Building
 
-The .NET 10 SDK is needed, and libresidfp 1.3 with libsidplayfp 3.2.
-
-**Windows:** SidMe's `scripts/bootstrap-libsidplayfp-msys2.sh` installs the libraries in
-MSYS2 UCRT64. Then, in an MSYS2 UCRT64 shell:
+The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) is needed, and the
+native libraries, which these scripts fetch and build once. They say which tools are missing.
 
 ```bash
-./scripts/build-native-msys2.sh
-```
+# Windows: in an MSYS2 UCRT64 shell, with mingw-w64-ucrt-x86_64-lame for MP3
+./scripts/bootstrap-libsidplayfp-msys2.sh && ./scripts/build-native-msys2.sh
 
-**Linux and macOS:** the first script fetches and builds the libraries into
-`~/.local/sidfp`, once; it says which tools are missing.
-
-```bash
+# Linux and macOS; the second is only needed when the system has no LAME
 ./scripts/bootstrap-libsidplayfp-unix.sh
+./scripts/build-lame-unix.sh
 ./scripts/build-native-unix.sh
+
+# then, everywhere
+dotnet run --project src/SidMixMe.Gui -c Release
 ```
 
-and anywhere:
+The checks make their own tunes, so they need neither HVSC nor ROMs:
 
 ```bash
-dotnet run --project src/SidMixMe.Gui
-dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC folder> [ROM folder] [tune]
-dotnet run --project tests/SidMixMe.Checks -c Release -- --mix
-dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <picture folder> a.sid b.sid
+dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
+dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
+dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # the core, against libsidplayfp
 ```
 
-**Packages** that need nothing installed: `scripts/package.sh` builds the one of the system it
-runs on (in Git Bash on Windows) into `artifacts/release`, and `scripts/try-package.sh`
-unpacks it, exports a mix with it and starts it. The workflow *Packages* does both on
-GitHub for Linux and macOS. `SidMixMe --export mix.sidmix out.flac`
-(or `.wav`, `.mp3`) works without a window.
+`scripts/package.sh` builds the package of the system it runs on, and
+`scripts/try-package.sh` unpacks it and tries it out.
 
-A few tunes need the ROMs of the C64: put them into `roms` below SidMixMe's folder in the
-application data. They are never part of a package.
+## Thanks
+
+To the authors of [libsidplayfp and libresidfp](https://github.com/libsidplayfp),
+[Avalonia](https://avaloniaui.net/), [miniaudio](https://miniaud.io/) and
+[LAME](https://lame.sourceforge.io/), to the team of the
+[High Voltage SID Collection](https://www.hvsc.c64.org/), and to everyone who wrote music
+for the C64. If you only want to listen, have a look at
+[SidMe](https://github.com/mburgst/SidMe), the player this grew out of.
 
 ## Licence
 
-GPL-2.0-or-later, like the libraries it uses.
+GPL-2.0-or-later, see [LICENSE](LICENSE). What the packages contain besides is listed in
+[THIRD-PARTY.txt](packaging/THIRD-PARTY.txt).

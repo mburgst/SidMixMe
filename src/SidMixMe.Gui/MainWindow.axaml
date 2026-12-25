@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:gui="using:SidMixMe.Gui"
         x:Class="SidMixMe.Gui.MainWindow"
-        Title="SidMixMe" Width="1360" Height="860" MinWidth="960" MinHeight="600"
+        Icon="/Assets/icon.ico" Title="SidMixMe" Width="1360" Height="860" MinWidth="960" MinHeight="600"
         DragDrop.AllowDrop="True">
   <Window.Resources>
     <!-- Fluent leaves room for tick labels above and below every slider. -->
@@ -19,6 +19,10 @@
     <Style Selector="TextBlock.soft">
       <Setter Property="Foreground" Value="#C99A45" />
       <Setter Property="FontSize" Value="12" />
+    </Style>
+    <!-- On the amber of a selected row the soft colour cannot be read. -->
+    <Style Selector="ListBoxItem:selected TextBlock.soft">
+      <Setter Property="Foreground" Value="#FFE3A8" />
     </Style>
     <!-- Not focusable: the keys belong to the timeline wherever the last click was. -->
     <Style Selector="Button.tool, RadioButton.tool, CheckBox.tool">

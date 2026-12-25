@@ -6,6 +6,7 @@
   <key>CFBundleDisplayName</key><string>SidMixMe</string>
   <key>CFBundleIdentifier</key><string>sidmixme.gui</string>
   <key>CFBundleExecutable</key><string>SidMixMe</string>
+  <key>CFBundleIconFile</key><string>icon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>@VERSION@</string>
   <key>CFBundleVersion</key><string>@VERSION@</string>

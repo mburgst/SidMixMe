@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # Run in an MSYS2 UCRT64 shell. libresidfp and libsidplayfp must be installed there,
-# which SidMe's scripts/bootstrap-libsidplayfp-msys2.sh does.
+# which bootstrap-libsidplayfp-msys2.sh does.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/native/build-ucrt64"
@@ -27,7 +27,7 @@ done
 for dir in /ucrt64/bin /mingw64/bin; do
   if [ -f "$dir/libmp3lame-0.dll" ]; then
     cp "$dir/libmp3lame-0.dll" "$OUT_DIR/"
-    ! grep -q libmpg123-0.dll "$dir/libmp3lame-0.dll" || cp "$dir/libmpg123-0.dll" "$OUT_DIR/"
+    if grep -q libmpg123-0.dll "$dir/libmp3lame-0.dll"; then cp "$dir/libmpg123-0.dll" "$OUT_DIR/"; fi
     break
   fi
 done

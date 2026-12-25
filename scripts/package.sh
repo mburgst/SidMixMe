@@ -95,6 +95,7 @@ fi
 if [ "$OS" = macos ]; then
   # For a real folder in Contents/MacOS the signature wants code only, which this is.
   sed "s/@VERSION@/$VERSION/" packaging/Info.plist > "$CONTENTS/Info.plist"
+  cp packaging/icon.icns "$TEXTS/"
   find "$PROGRAM" -name '*.dylib' -exec codesign --force --sign - {} +
   codesign --force --sign - --entitlements packaging/macos.entitlements "$STAGE/SidMixMe.app"
   codesign --verify --deep --strict "$STAGE/SidMixMe.app"
