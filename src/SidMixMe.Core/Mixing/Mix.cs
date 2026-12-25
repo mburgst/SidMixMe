@@ -129,6 +129,15 @@ public sealed class Clip
     public double FirstBeat { get; set; }
     public string? Key { get; set; }
 
+    /// <summary>How far the tune's notes lie from concert pitch, in semitones.</summary>
+    public double Tuning { get; set; }
+
+    /// <summary>Places worth finding again, in arranged time and in order.</summary>
+    public List<double> Cues { get; set; } = [];
+
+    public BlendMark? FadeIn { get; set; }
+    public BlendMark? FadeOut { get; set; }
+
     [JsonIgnore]
     public double ArrangedLength => Length + (Loop is null ? 0 : (Loop.Times - 1) * (Loop.To - Loop.From));
 
@@ -165,6 +174,9 @@ public sealed class Clip
             curve.Points = [.. curve.Points.Select(p => p with { At = Move(p.At) })];
         foreach (Track track in Tracks.Where(t => t.Loop is not null))
             track.Loop = new VoiceLoop(Move(track.Loop!.From), Move(track.Loop.To), Move(track.Loop.Until));
+        Cues = [.. Cues.Select(Move)];
+        BlendMark? Moved(BlendMark? mark) => mark is null ? null : new BlendMark(Move(mark.From), Move(mark.To), mark.WasOut is double was ? Move(was) : null);
+        (FadeIn, FadeOut) = (Moved(FadeIn), Moved(FadeOut));
         Loop = loop;
     }
 

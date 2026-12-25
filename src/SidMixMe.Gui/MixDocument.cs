@@ -16,6 +16,7 @@ internal sealed class MixDocument : IDisposable
     private readonly C64Roms _roms;
     private readonly List<string> _undo = [], _redo = [];
     private readonly DispatcherTimer _settle = new() { Interval = TimeSpan.FromMilliseconds(500) };
+    private readonly CancellationTokenSource _closing = new();
     private string? _before;
     private string _saved;
 
@@ -34,6 +35,13 @@ internal sealed class MixDocument : IDisposable
             Player.Plan = MixPlan.Create(Mix, Stems);
             Changed?.Invoke();
         };
+        Facts = new TuneFacts(file =>
+        {
+            byte[] data = StemService.ReadSid(file);
+            int song = SidFile.Parse(data).StartSong;
+            TuneAnalysis found = TuneAnalysis.Of(SidRecording.Record(data, song, Math.Min(SongLength(settings, data, song), AnalysedSeconds), _roms, _closing.Token));
+            return new TuneFact(found.Bpm, found.Key);
+        });
         Stems.Changed += () => Dispatcher.UIThread.Post(() => { if (!_settle.IsEnabled) _settle.Start(); });
     }
 
@@ -41,6 +49,9 @@ internal sealed class MixDocument : IDisposable
 
     public Mix Mix { get; private set; } = new();
     public StemService Stems { get; }
+
+    /// <summary>Tempo and key of the tunes in the browser.</summary>
+    public TuneFacts Facts { get; }
     public Player Player { get; } = new();
     public string? FilePath { get; private set; }
     public string? SelectedId { get; private set; }
@@ -145,7 +156,8 @@ internal sealed class MixDocument : IDisposable
         Edit(() =>
         {
             (clip.Song, clip.Length, clip.In, clip.Out) = (song, length, 0, length);
-            (clip.Loop, clip.Bpm, clip.Key, clip.FirstBeat) = (null, null, null, 0);
+            (clip.Loop, clip.Bpm, clip.Key, clip.FirstBeat, clip.Tuning) = (null, null, null, 0, 0);
+            (clip.Cues, clip.FadeIn, clip.FadeOut) = ([], null, null);
             foreach (Curve curve in clip.Curves)
                 curve.Points.Clear();
             foreach (Track track in clip.Tracks)
@@ -173,7 +185,7 @@ internal sealed class MixDocument : IDisposable
             // Undo may have replaced the object meanwhile.
             if (Mix.Clips.FirstOrDefault(c => c.Id == clip.Id) is { } current && current.Song == song)
             {
-                (current.Bpm, current.FirstBeat, current.Key) = (found.Bpm, found.FirstBeat, found.Key);
+                (current.Bpm, current.FirstBeat, current.Key, current.Tuning) = (found.Bpm, found.FirstBeat, found.Key, found.Tuning);
             }
         }
         catch (OperationCanceledException)
@@ -206,18 +218,111 @@ internal sealed class MixDocument : IDisposable
     {
         if (clip.Bpm is not double own || Leader(clip) is not { Bpm: double bpm } leader)
             return;
-        double heard = new TimeMap(leader.Speed, leader.Tempo).ToHeard(leader.In) + clip.Start - leader.Start;
         var time = new TimeMap(leader.Speed, leader.Tempo);
-        double target = bpm * time.TempoAt(Math.Clamp(time.ToArranged(heard), leader.In, leader.Out));
-        double speed = target / own;
-        // Double and half time fit as well; the smallest change wins.
-        while (speed > Math.Sqrt(2)) speed /= 2;
-        while (speed < Math.Sqrt(0.5)) speed *= 2;
+        double heard = time.ToHeard(leader.In) + clip.Start - leader.Start;
+        double speed = Beats.Fold(bpm * time.TempoAt(Math.Clamp(time.ToArranged(heard), leader.In, leader.Out)) / own);
         Edit(() =>
         {
             clip.Speed = speed;
             clip.Start = Math.Max(0, Beats.Align(clip, clip.Start, leader) ?? clip.Start);
         });
+    }
+
+    // ---- passing from tune to tune -----------------------------------------------
+
+    public Clip? Previous(Clip clip) => Blend.Previous(Mix, clip);
+
+    public void BlendIn(Clip clip)
+    {
+        if (Previous(clip) is not { } old)
+        {
+            Failed?.Invoke("There is no tune before this one to blend from.");
+            return;
+        }
+        string? done = null;
+        Edit(() => done = Blend.Between(Mix, old, clip, _settings.Blend));
+        Failed?.Invoke(done is null ? $"\"{old.Title}\" and \"{clip.Title}\" are too short to blend." : $"{old.Title} to {clip.Title}: {done}.");
+    }
+
+    public void BlendAll()
+    {
+        int done = 0, all = Math.Max(0, Mix.Clips.Count - 1);
+        if (all > 0)
+            Edit(() => done = Blend.All(Mix, _settings.Blend));
+        Failed?.Invoke(all == 0 ? "Blending takes two tunes or more." : $"{done} of {all} transitions blended.");
+    }
+
+    /// <summary>Changes the pitch as little as possible so that the key fits the tune before.</summary>
+    public void MatchKey(Clip clip)
+    {
+        if (Previous(clip) is not { } old || MusicKey.PitchToFit(clip, old) is not double pitch)
+            return;
+        Edit(() => clip.Semitones = Math.Abs(pitch) < 0.03 ? 0 : pitch);
+        Failed?.Invoke($"{MusicKey.OfClip(clip)} fits {MusicKey.OfClip(old)} of \"{old.Title}\", pitch {(clip.Semitones == 0 ? "unchanged" : $"{clip.Semitones:+0.##;-0.##} semitones")}.");
+    }
+
+    /// <summary>The arranged position of a clip that is heard at a place of the timeline, if it is.</summary>
+    public static double? PositionIn(Clip clip, double seconds)
+    {
+        var time = new TimeMap(clip.Speed, clip.Tempo);
+        double at = time.ToArranged(seconds - clip.Start + time.ToHeard(clip.In));
+        return at >= clip.In && at <= clip.Out ? at : null;
+    }
+
+    public static double PlaceOf(Clip clip, double arranged)
+    {
+        var time = new TimeMap(clip.Speed, clip.Tempo);
+        return clip.Start + time.ToHeard(arranged) - time.ToHeard(clip.In);
+    }
+
+    /// <summary>Counts the bars from here on; with snapping from the nearest beat.</summary>
+    public void SetBar(Clip clip, double seconds, bool snap)
+    {
+        if (clip.Bpm is null || PositionIn(clip, seconds) is not double at)
+            return;
+        Edit(() => clip.FirstBeat = clip.ToTune(snap ? Beats.Snap(clip, at) : at));
+    }
+
+    /// <summary>Moves a clip by a beat, or finely by 5 ms, for beats that lie a little apart.</summary>
+    public void Nudge(Clip clip, int direction, bool fine)
+    {
+        double step = fine || clip.Bpm is not double bpm ? 0.005 : 60 / bpm / new TimeMap(clip.Speed, clip.Tempo).TempoAt(clip.In);
+        Edit(() => clip.Start = Math.Max(0, clip.Start + direction * step));
+    }
+
+    /// <summary>Sets a cue, or takes away the one that is there.</summary>
+    public void ToggleCue(Clip clip, double seconds, bool snap)
+    {
+        if (PositionIn(clip, seconds) is not double at)
+            return;
+        if (snap)
+            at = Beats.Snap(clip, at);
+        int there = clip.Cues.FindIndex(c => Math.Abs(c - at) < 0.05);
+        Edit(() =>
+        {
+            if (there >= 0) clip.Cues.RemoveAt(there);
+            else clip.Cues = [.. clip.Cues.Append(at).Order()];
+        });
+    }
+
+    /// <summary>
+    /// Tempo from taps, given as positions in the tune. The taps are a line through the
+    /// numbers of the beats; the last bar of it says where the beats lie.
+    /// </summary>
+    public static (double Bpm, double FirstBeat)? FromTaps(IReadOnlyList<double> taps)
+    {
+        if (taps.Count < 4)
+            return null;
+        double[] gaps = [.. taps.Zip(taps.Skip(1), (a, b) => b - a).Order()];
+        double gap = gaps[gaps.Length / 2];
+        if (gaps[0] <= 0.1 || gap > 2)
+            return null;
+        double[] numbers = new double[taps.Count];
+        for (int i = 1; i < numbers.Length; i++)
+            numbers[i] = numbers[i - 1] + Math.Max(1, Math.Round((taps[i] - taps[i - 1]) / gap));
+        double meanN = numbers.Average(), meanT = taps.Average();
+        double slope = numbers.Zip(taps, (n, t) => (n - meanN) * (t - meanT)).Sum() / numbers.Sum(n => (n - meanN) * (n - meanN));
+        return (60 / slope, meanT - meanN * slope);
     }
 
     // ---- playing ---------------------------------------------------------------
@@ -280,6 +385,8 @@ internal sealed class MixDocument : IDisposable
     public void Dispose()
     {
         _settle.Stop();
+        _closing.Cancel();
+        Facts.Dispose();
         Player.Dispose();
         Stems.Dispose();
     }

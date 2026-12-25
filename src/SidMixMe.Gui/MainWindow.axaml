@@ -20,6 +20,10 @@
       <Setter Property="Foreground" Value="#C99A45" />
       <Setter Property="FontSize" Value="12" />
     </Style>
+    <Style Selector="TextBlock.fits">
+      <Setter Property="Foreground" Value="#FFF0C8" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
     <!-- On the amber of a selected row the soft colour cannot be read. -->
     <Style Selector="ListBoxItem:selected TextBlock.soft">
       <Setter Property="Foreground" Value="#FFE3A8" />
@@ -95,13 +99,17 @@
               </Button.Flyout>
             </Button>
           </Grid>
-          <TextBlock x:Name="SearchStatus" Grid.Row="1" Classes="soft" TextTrimming="CharacterEllipsis" />
+          <DockPanel Grid.Row="1">
+            <CheckBox x:Name="FittingBox" DockPanel.Dock="Right" Classes="tool" MinHeight="0" Padding="6,0,0,0" Content="Fitting first" ToolTip.Tip="Tunes that go with the one chosen in the mix, or with its last, come first: tempo within 8 %, key beside it on the circle of fifths. They are marked in any case. Tempo and key of new hits are found in the background." />
+            <TextBlock x:Name="SearchStatus" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+          </DockPanel>
           <ListBox x:Name="TuneList" Grid.Row="2" Background="Transparent">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="gui:TuneItem">
-                <Grid ColumnDefinitions="2*,3*" ColumnSpacing="10" Background="Transparent" ToolTip.Tip="{Binding File}">
+                <Grid ColumnDefinitions="2*,3*,96" ColumnSpacing="10" Background="Transparent" ToolTip.Tip="{Binding File}">
                   <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
                   <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="2" Text="{Binding Facts}" Classes="soft" Classes.fits="{Binding Fits}" VerticalAlignment="Center" />
                 </Grid>
               </DataTemplate>
             </ListBox.ItemTemplate>
@@ -124,6 +132,14 @@
                   <TextBlock x:Name="ClipFacts" Classes="soft" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
               </DockPanel>
+              <WrapPanel ItemSpacing="8" LineSpacing="4">
+                <Button x:Name="BlendButton" Classes="tool accent" Content="Blend in" ToolTip.Tip="Let the tune before pass into this one: same tempo, bar on bar, faded (X). Cues say where, if there are any." />
+                <ComboBox x:Name="BarsBox" MinWidth="96" ToolTip.Tip="Length of the transition" />
+                <Button x:Name="HearButton" Classes="tool" Content="Hear it" ToolTip.Tip="Play from shortly before this tune comes in (P)" />
+                <Button x:Name="BlendAllButton" Classes="tool" Content="Blend all" ToolTip.Tip="Do the same for every tune of the mix, in their order" />
+                <CheckBox x:Name="SwapBassBox" Classes="tool" Content="Swap bass" ToolTip.Tip="The basses change over in the middle, so that never two play at once" />
+                <CheckBox x:Name="OwnTempoBox" Classes="tool" Content="Own tempo after" ToolTip.Tip="After the transition the tune goes back to its own tempo within 8 bars" />
+              </WrapPanel>
               <Grid ColumnDefinitions="88,*,92" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
                 <TextBlock Text="Volume" VerticalAlignment="Center" />
                 <Slider x:Name="GainSlider" Grid.Column="1" Maximum="1.5" />
@@ -152,6 +168,10 @@
               <WrapPanel ItemSpacing="8" LineSpacing="4">
                 <CheckBox x:Name="KeepPitchBox" Classes="tool" Content="Keep pitch" ToolTip.Tip="On: the tempo leaves the pitch alone. Off: both change together, as on a turntable." />
                 <Button x:Name="MatchButton" Classes="tool" Content="Match tempo" ToolTip.Tip="Take the tempo of the tune before and put beat on beat" />
+                <Button x:Name="MatchKeyButton" Classes="tool" Content="Match key" ToolTip.Tip="Change the pitch as little as possible so that the key fits the tune before (K)" />
+                <Button x:Name="CueButton" Classes="tool" Content="Cue" ToolTip.Tip="Set a cue at the playhead, or take it away (C). Comma and full stop go from cue to cue." />
+                <Button x:Name="BarButton" Classes="tool" Content="Bar starts here" ToolTip.Tip="Count the bars from the beat at the playhead (B); with Shift+B from exactly there" />
+                <Button x:Name="TapButton" Classes="tool" Content="Tap" ToolTip.Tip="Tap the beat while the tune plays, four times or more (T)" />
                 <Button x:Name="HalfButton" Classes="tool" Content="BPM ÷2" ToolTip.Tip="When the beat was found twice as fast as it is" />
                 <Button x:Name="DoubleButton" Classes="tool" Content="BPM ×2" ToolTip.Tip="When the beat was found half as fast as it is" />
               </WrapPanel>

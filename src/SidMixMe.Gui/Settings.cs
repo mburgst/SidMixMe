@@ -7,6 +7,13 @@ internal sealed class Settings
     public string? HvscFolder { get; set; }
     public List<string> Folders { get; set; } = [];
     public bool Snap { get; set; } = true;
+    public int BlendBars { get; set; } = 8;
+    public bool SwapBass { get; set; } = true;
+    public bool OwnTempoAfter { get; set; }
+    public bool FittingFirst { get; set; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Mixing.BlendOptions Blend => new(Math.Clamp(BlendBars, 1, 64), SwapBass, OwnTempoAfter);
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
 

@@ -101,6 +101,7 @@ internal sealed partial class MainWindow : Window
         SnapBox.IsCheckedChanged += (_, _) => _settings.Snap = Timeline.SnapToBeat = SnapBox.IsChecked == true;
         UndoButton.Click += (_, _) => _document.Undo();
         RedoButton.Click += (_, _) => _document.Redo();
+        BlendAllButton.Click += (_, _) => _document.BlendAll();
         FitButton.Click += (_, _) => Timeline.ZoomToFit();
         NewButton.Click += async (_, _) => { if (await MayDiscard()) _document.New(); };
         OpenButton.Click += async (_, _) => await Open();
@@ -180,6 +181,8 @@ internal sealed partial class MainWindow : Window
             if (sounds.Any(s => s.Error is null && s.Sound is not { IsLive: false }))
                 Timeline.InvalidateVisual();
         }
+        if (_ticks % 15 == 0)
+            RefreshFacts();
         if (_ticks % 60 == 0 && _browser.IsBusy)
             Search();
     }
@@ -227,6 +230,16 @@ internal sealed partial class MainWindow : Window
             case Key.Home: Seek(0); break;
             case Key.Delete or Key.Back when clip is not null: _document.Remove(clip); break;
             case Key.F: Timeline.ZoomToFit(); break;
+            case Key.X when clip is not null: _document.BlendIn(clip); break;
+            case Key.P when clip is not null: Hear(clip); break;
+            case Key.K when clip is not null: _document.MatchKey(clip); break;
+            case Key.C when clip is not null: _document.ToggleCue(clip, _cursor, Timeline.SnapToBeat); break;
+            case Key.B when clip is not null: _document.SetBar(clip, _cursor, !e.KeyModifiers.HasFlag(KeyModifiers.Shift)); break;
+            case Key.T when clip is not null: Tap(clip); break;
+            case Key.OemComma: JumpToCue(-1); break;
+            case Key.OemPeriod: JumpToCue(1); break;
+            case Key.Left or Key.Right when clip is not null && Timeline.IsFocused:
+                _document.Nudge(clip, e.Key == Key.Left ? -1 : 1, fine: e.KeyModifiers.HasFlag(KeyModifiers.Alt)); break;
             case Key.D1: MoveMode.IsChecked = true; break;
             case Key.D2: VolumeMode.IsChecked = true; break;
             case Key.D3: TempoMode.IsChecked = true; break;
@@ -261,6 +274,9 @@ internal sealed partial class MainWindow : Window
             Listen();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
+        FittingBox.IsChecked = _settings.FittingFirst;
+        FittingBox.IsCheckedChanged += (_, _) => { _settings.FittingFirst = FittingBox.IsChecked == true; Search(); };
+        _document.Facts.Found += _ => _factsGrown = true;
         ListenButton.Click += (_, _) => Listen();
         AddButton.Click += (_, _) => AddMarked();
         HvscButton.Click += async (_, _) =>
@@ -316,8 +332,17 @@ internal sealed partial class MainWindow : Window
             if (turn != _search || _closing)
                 return;
             SearchStatus.Text = status;
+            // Not for the list nobody has asked for, which is the whole collection.
+            _analysed = query.Trim().Length > 0 ? [.. items.Take(MaxAnalysed).Select(i => i.File)] : [];
+            _document.Facts.Want(_analysed);
+            _firstShown = null;
+            ShowFacts(items);
+            if (_settings.FittingFirst)
+                items = [.. items.OrderBy(i => i.Rank)];
             // The same hits again, while the index grows, must not take the mark away.
-            if (TuneList.ItemsSource is not List<TuneItem> old || !old.SequenceEqual(items))
+            if (TuneList.ItemsSource is List<TuneItem> old && old.SequenceEqual(items))
+                ShowFacts(old);
+            else
             {
                 string? marked = (TuneList.SelectedItem as TuneItem)?.File;
                 TuneList.ItemsSource = items;
@@ -328,6 +353,42 @@ internal sealed partial class MainWindow : Window
         {
             SearchStatus.Text = e.Message;
         }
+    }
+
+    private const int MaxAnalysed = 200;
+    private volatile bool _factsGrown;
+    private string? _fitsFor, _firstShown;
+    private IReadOnlyList<string> _analysed = [];
+
+    /// <summary>Tempo and key beside each hit, and whether it goes with the mix as it is.</summary>
+    private void ShowFacts(IEnumerable<TuneItem> items)
+    {
+        Clip? beside = _document.Selected ?? _document.Mix.Clips.MaxBy(MixPlan.EndOf);
+        double? bpm = beside?.Bpm * beside?.Speed * beside?.Tempo.At(beside.Out);
+        string? key = beside is null ? null : MusicKey.OfClip(beside);
+        _fitsFor = $"{bpm:F1} {key}";
+        foreach (TuneItem item in items)
+            item.Show(_document.Facts.Get(item.File), bpm, key);
+    }
+
+    /// <summary>Twice a second, when something is new.</summary>
+    private void RefreshFacts()
+    {
+        if (TuneList.ItemsSource is not List<TuneItem> items)
+            return;
+        // The rows on the screen come before the others.
+        string[] shown = [.. TuneList.GetRealizedContainers().Select(c => c.DataContext).OfType<TuneItem>().Select(i => i.File)];
+        if (_analysed.Count > 0 && shown.Length > 0 && shown[0] != _firstShown)
+        {
+            _firstShown = shown[0];
+            _document.Facts.Want([.. shown.Concat(_analysed).Distinct()]);
+        }
+        string? before = _fitsFor;
+        bool grown = _factsGrown;
+        _factsGrown = false;
+        ShowFacts(items);
+        if (_settings.FittingFirst && (grown || before != _fitsFor) && !items.Zip(items.Skip(1)).All(p => p.First.Rank <= p.Second.Rank))
+            Search();
     }
 
     private void AddMarked()
@@ -445,6 +506,20 @@ internal sealed partial class MainWindow : Window
         WireSlider(TrebleSlider, 1, value => OnClip(c => c.Treble.Gain = Centred(value, 1)));
         WireSlider(FilterSlider, 0, value => OnClip(c => c.Filter = Centred(value, 0)));
         KeepPitchBox.IsCheckedChanged += (_, _) => OnClip(c => _document.Edit(() => c.KeepPitch = KeepPitchBox.IsChecked == true));
+        BarsBox.ItemsSource = BarChoices.Select(n => $"{n} bars").ToArray();
+        BarsBox.SelectedIndex = Math.Max(0, Array.IndexOf(BarChoices, _settings.BlendBars));
+        BarsBox.SelectionChanged += (_, _) => { if (BarsBox.SelectedIndex >= 0) _settings.BlendBars = BarChoices[BarsBox.SelectedIndex]; };
+        SwapBassBox.IsChecked = _settings.SwapBass;
+        SwapBassBox.IsCheckedChanged += (_, _) => _settings.SwapBass = SwapBassBox.IsChecked == true;
+        OwnTempoBox.IsChecked = _settings.OwnTempoAfter;
+        OwnTempoBox.IsCheckedChanged += (_, _) => _settings.OwnTempoAfter = OwnTempoBox.IsChecked == true;
+        BlendButton.Click += (_, _) => OnClip(_document.BlendIn);
+        HearButton.Click += (_, _) => OnClip(Hear);
+        MatchKeyButton.Click += (_, _) => OnClip(_document.MatchKey);
+        CueButton.Click += (_, _) => OnClip(c => _document.ToggleCue(c, _cursor, Timeline.SnapToBeat));
+        BarButton.Click += (_, _) => OnClip(c => _document.SetBar(c, _cursor, snap: true));
+        TapButton.Click += (_, _) => OnClip(Tap);
+        _tapped.Tick += (_, _) => TakeTaps();
         MatchButton.Click += (_, _) => OnClip(_document.MatchLeader);
         HalfButton.Click += (_, _) => OnClip(c => _document.Edit(() => c.Bpm /= 2));
         DoubleButton.Click += (_, _) => OnClip(c => _document.Edit(() => c.Bpm *= 2));
@@ -454,6 +529,62 @@ internal sealed partial class MainWindow : Window
         {
             if (SongBox.Value is { } song && (int)song != c.Song) _document.ChangeSong(c, (int)song);
         });
+    }
+
+    private static readonly int[] BarChoices = [2, 4, 8, 16, 32];
+
+    /// <summary>Plays the way into a tune, from a few seconds before.</summary>
+    private void Hear(Clip clip)
+    {
+        double from = clip.FadeIn is { } fade ? MixDocument.PlaceOf(clip, fade.From) : clip.Start;
+        _cursor = Math.Max(0, from - 4);
+        _document.Player.Play(_cursor);
+    }
+
+    private void JumpToCue(int direction)
+    {
+        IEnumerable<double> cues = _document.Mix.Clips.SelectMany(c => c.Cues.Where(q => q >= c.In && q <= c.Out).Select(q => MixDocument.PlaceOf(c, q)));
+        // While playing, going back must get past the cue just heard.
+        double here = _cursor, slack = _document.Player.IsPlaying ? 0.7 : 0.01;
+        double[] there = [.. cues.Where(c => direction > 0 ? c > here + 0.01 : c < here - slack).Order()];
+        if (there.Length > 0)
+            Seek(direction > 0 ? there[0] : there[^1]);
+        else
+            Say(direction > 0 ? "No cue further on." : "No cue before this.");
+    }
+
+    // ---- tapping the beat -------------------------------------------------------------------
+
+    private readonly List<double> _taps = [];
+    private readonly DispatcherTimer _tapped = new() { Interval = TimeSpan.FromSeconds(1.5) };
+    private string? _tapFor;
+
+    private void Tap(Clip clip)
+    {
+        if (!_document.Player.IsPlaying || MixDocument.PositionIn(clip, _document.Player.Position) is not double at)
+        {
+            Say($"Play \"{clip.Title}\" and tap along with its beat.");
+            return;
+        }
+        if (_tapFor != clip.Id)
+            _taps.Clear();
+        _tapFor = clip.Id;
+        _taps.Add(clip.ToTune(at));
+        _tapped.Stop();
+        _tapped.Start();
+        Say(MixDocument.FromTaps(_taps) is { } found ? $"{_taps.Count} taps: {found.Bpm:F1} BPM" : $"{_taps.Count} taps…");
+    }
+
+    /// <summary>When the tapping has stopped, it is one edit.</summary>
+    private void TakeTaps()
+    {
+        _tapped.Stop();
+        if (_document.Mix.Clips.FirstOrDefault(c => c.Id == _tapFor) is { } clip && MixDocument.FromTaps(_taps) is { } found)
+        {
+            _document.Edit(() => (clip.Bpm, clip.FirstBeat) = (found.Bpm, found.FirstBeat));
+            Say($"{clip.Title}: {found.Bpm:F1} BPM from {_taps.Count} taps.");
+        }
+        _taps.Clear();
     }
 
     /// <summary>The middle of a knob is easy to hit.</summary>
@@ -489,7 +620,7 @@ internal sealed partial class MainWindow : Window
         ClipFacts.Text = string.Join("  ·  ", new[]
         {
             clip.Author, TimelineView.Clock(clip.Length, false),
-            clip.Bpm is double found ? $"{found:F1} BPM" : _document.IsAnalysing(clip) ? "looking for the beat…" : "no steady beat found", clip.Key is { } key ? $"key {key}" : null
+            clip.Bpm is double found ? $"{found:F1} BPM" : _document.IsAnalysing(clip) ? "looking for the beat…" : "no steady beat found", KeyBeside(clip) ?? (clip.Key is { } key ? $"key {key}" : null)
         }.Where(s => !string.IsNullOrEmpty(s)));
         ToolTip.SetTip(ClipTitle, clip.File);
         GainSlider.Value = clip.Gain;
@@ -497,12 +628,16 @@ internal sealed partial class MainWindow : Window
         SpeedSlider.Value = clip.Speed;
         SpeedText.Text = clip.Bpm is double bpm ? $"{bpm * clip.Speed:F1} BPM" : $"{clip.Speed:P1}";
         PitchSlider.Value = clip.Semitones;
-        PitchText.Text = clip.Semitones == 0 ? "original" : $"{clip.Semitones:+0;-0} st";
+        PitchText.Text = clip.Semitones == 0 ? "original" : $"{clip.Semitones:+0.##;-0.##} st";
         (BassSlider.Value, MidSlider.Value, TrebleSlider.Value, FilterSlider.Value) = (clip.Bass.Gain, clip.Mid.Gain, clip.Treble.Gain, clip.Filter);
         (BassText.Text, MidText.Text, TrebleText.Text) = (Decibels(clip.Bass.Gain), Decibels(clip.Mid.Gain), Decibels(clip.Treble.Gain));
         FilterText.Text = TimelineView.FilterText(clip.Filter);
         KeepPitchBox.IsChecked = clip.KeepPitch;
         MatchButton.IsEnabled = clip.Bpm is not null && _document.Leader(clip) is not null;
+        Clip? before = _document.Previous(clip);
+        BlendButton.IsEnabled = before is not null;
+        MatchKeyButton.IsEnabled = before is not null && clip.Key is not null && before.Key is not null;
+        BarButton.IsEnabled = clip.Bpm is not null;
         HalfButton.IsEnabled = DoubleButton.IsEnabled = clip.Bpm is not null;
 
         if (_rowsFor != clip.Id + clip.Tracks.Count)
@@ -521,6 +656,11 @@ internal sealed partial class MainWindow : Window
         for (int i = 0; i < clip.Tracks.Count; i++)
             ((Slider)((Grid)VoiceRows.Children[i]).Children[1]).Value = clip.Tracks[i].Gain;
     }
+
+    /// <summary>How the key as heard goes with the tune before.</summary>
+    private string? KeyBeside(Clip clip) =>
+        _document.Previous(clip) is { } before && MusicKey.OfClip(before) is { } a && MusicKey.OfClip(clip) is { } b
+            ? $"{b} {(MusicKey.Fits(a, b) ? "fits" : "clashes with")} {a}" : null;
 
     private Grid VoiceRow(int track, bool severalChips)
     {

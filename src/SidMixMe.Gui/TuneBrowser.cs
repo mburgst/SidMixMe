@@ -1,9 +1,41 @@
 using SidMixMe.Library;
+using SidMixMe.Mixing;
+using SidMixMe.Sid;
 
 namespace SidMixMe.Gui;
 
 /// <summary>A tune in the browser's list.</summary>
-internal sealed record TuneItem(string File, string Title, string Detail);
+internal sealed class TuneItem(string file, string title, string detail) : ViewModel, IEquatable<TuneItem>
+{
+    private string _facts = "";
+    private bool _fits;
+
+    public string File => file;
+    public string Title => title;
+    public string Detail => detail;
+
+    /// <summary>Tempo and key, empty until they are known.</summary>
+    public string Facts { get => _facts; private set => Set(ref _facts, value); }
+
+    /// <summary>It would go well with the tune chosen in the mix.</summary>
+    public bool Fits { get => _fits; private set => Set(ref _fits, value); }
+
+    /// <summary>Smaller goes better: tempo and key, then one of them, then the rest.</summary>
+    public int Rank { get; private set; } = 3;
+
+    public void Show(TuneFact? fact, double? bpm, string? key)
+    {
+        Facts = fact is null ? "" : string.Join("  ", new[] { fact.Bpm is double found ? $"{found:F0} BPM" : null, fact.Key }.OfType<string>());
+        bool tempo = fact?.Bpm is double own && bpm is double wanted && Math.Abs(Beats.Fold(wanted / own) - 1) <= 0.08;
+        bool keys = MusicKey.Fits(fact?.Key, key);
+        Fits = tempo && keys;
+        Rank = Fits ? 0 : tempo ? 1 : keys ? 2 : 3;
+    }
+
+    public bool Equals(TuneItem? other) => other is not null && (File, Title, Detail) == (other.File, other.Title, other.Detail);
+    public override bool Equals(object? other) => Equals(other as TuneItem);
+    public override int GetHashCode() => HashCode.Combine(File, Title, Detail);
+}
 
 /// <summary>Searches HVSC and the user's own folders together.</summary>
 internal sealed class TuneBrowser(Settings settings) : IDisposable

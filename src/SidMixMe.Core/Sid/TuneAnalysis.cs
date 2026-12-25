@@ -3,9 +3,10 @@ using SidMixMe.Interop;
 namespace SidMixMe.Sid;
 
 /// <param name="Bpm">Null when the tune has no steady beat that can be found.</param>
-/// <param name="FirstBeat">Seconds from the start of the tune to a beat.</param>
+/// <param name="FirstBeat">Seconds from the start of the tune to the beat of its first note, which may lie just before the start.</param>
 /// <param name="Key">Such as "Am" or "F#", null when no key stands out.</param>
-public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key)
+/// <param name="Tuning">Semitones from concert pitch, between -0.5 and 0.5.</param>
+public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, double Tuning)
 {
     private static readonly string[] Names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
@@ -61,7 +62,7 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key)
             pitches[(((int)Math.Round(semitone - tuning) % 12) + 12) % 12] += weight;
 
         (double? bpm, double beat) = Beat(onsets);
-        return new TuneAnalysis(bpm, beat, FindKey(pitches));
+        return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3));
     }
 
     private static (double?, double) Beat(List<double> onsets)
@@ -105,7 +106,9 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key)
         if (quarter < 0.35)
             return (null, 0);
         double phase = Strength(60 / best).Phase;
-        return (best, (phase < 0 ? phase + 1 : phase) * 60 / best);
+        // The first note begins the first bar; it may come a little before its beat.
+        double period = 60 / best, beat = phase * period;
+        return (best, beat + Math.Round((onsets[0] - beat) / period) * period);
     }
 
     private static string? FindKey(double[] pitches)
@@ -122,16 +125,6 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key)
             }
         }
         return best.Fit > 0.6 ? best.Name : null;
-    }
-
-    /// <summary>The key after a shift in pitch, rounded to whole semitones.</summary>
-    public static string? Shift(string? key, double semitones)
-    {
-        if (key is null)
-            return null;
-        bool minor = key.EndsWith('m');
-        int root = Array.IndexOf(Names, minor ? key[..^1] : key);
-        return root < 0 ? key : Names[((root + (int)Math.Round(semitones)) % 12 + 12) % 12] + (minor ? "m" : "");
     }
 
     private static double Correlation(double[] a, double[] b)

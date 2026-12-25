@@ -10,6 +10,7 @@ using SidMixMe;
 using SidMixMe.Audio;
 using SidMixMe.Gui;
 using SidMixMe.Mixing;
+using SidMixMe.Sid;
 using Avalonia.Media.Imaging;
 
 /// <summary>Works the real window with mouse and keys, without a screen, and saves pictures of it.</summary>
@@ -82,17 +83,13 @@ internal static class GuiChecks
         {
             clips[i].Start = MixPlan.EndOf(clips[i - 1]) - 18;
             clips[i].Lane = i;
-            document.MatchLeader(clips[i]);
         }
+        document.BlendAll();
         document.Edit(() =>
         {
             for (int i = 0; i < clips.Count; i++)
             {
                 Clip c = clips[i];
-                c.Volume.Add(0, i == 0 ? 1 : 0);
-                if (i > 0) c.Volume.Add(14, 1);
-                c.Volume.Add(61, 1);
-                c.Volume.Add(75, i == clips.Count - 1 ? 1 : 0);
                 c.FilterCurve.Add(0, i == 0 ? 0 : 0.7);
                 c.FilterCurve.Add(12, 0);
                 c.FilterCurve.Add(58, 0);
@@ -119,6 +116,7 @@ internal static class GuiChecks
         Picture("loop");
         Named<TextBox>("SearchBox").Text = "author:galway 1985-1987";
         WaitFor(() => false, 4);
+        WaitFor(() => Named<ListBox>("TuneList").Items.OfType<TuneItem>().Take(9).All(i => i.Facts.Length > 0), 400);
         Named<ListBox>("TuneList").SelectedIndex = 1;
         Picture("search");
     }
@@ -269,6 +267,42 @@ internal static class GuiChecks
         Check($"matched tempo {heard:F2} BPM", b.Speed is > 0.7 and < 1.42);
         Picture("8-matched");
 
+        // Passing from tune to tune: by key, heard from shortly before, with cues, bars and taps.
+        document.Select(b);
+        timeline.Focus();
+        Key(PhysicalKey.X);
+        Console.WriteLine($"      {Named<TextBlock>("StatusText").Text}");
+        Check($"X blends the second tune in, {b.FadeIn?.To - b.FadeIn?.From:F1} s of it", b.FadeIn is not null && a.FadeOut is not null && b.Volume.At(b.FadeIn.From) == 0 && Math.Abs(MixPlan.EndOf(a) - MixDocument.PlaceOf(b, b.FadeIn.To)) < 0.001);
+        Named<ScrollViewer>("Inspector").Offset = new Vector(0, 0);
+        Picture("8b-blended");
+        Key(PhysicalKey.K);
+        Check($"K makes the keys fit: {MusicKey.OfClip(a)} and {MusicKey.OfClip(b)}, {b.Semitones:F2} semitones", MusicKey.Fits(MusicKey.OfClip(a), MusicKey.OfClip(b)));
+        double spot = b.Start + 12;
+        Click(timeline, new Point(timeline.ToX(spot), 10));
+        document.Select(b);
+        timeline.Focus();
+        Key(PhysicalKey.C);
+        double cue = b.Cues.Count == 1 ? MixDocument.PlaceOf(b, b.Cues[0]) : 0;
+        Check($"C sets a cue on the beat nearest to {spot:F2} s, at {cue:F2}", Math.Abs(cue - spot) < 0.4);
+        Key(PhysicalKey.Home);
+        Key(PhysicalKey.Period);
+        Wait(0.1);
+        Key(PhysicalKey.B);
+        double number = (b.ToTune(b.Cues[0]) - b.FirstBeat) * b.Bpm!.Value / 60;
+        Check($"full stop goes to the cue, B begins a bar there (beat {number:F3})", Math.Abs(number) < 0.001);
+        Picture("8c-cue");
+        double stood = b.Start;
+        Key(PhysicalKey.ArrowRight, RawInputModifiers.Alt);
+        Check($"Alt and an arrow move it by {(b.Start - stood) * 1000:F1} ms", Math.Abs(b.Start - stood - 0.005) < 1e-9);
+        Key(PhysicalKey.P);
+        Check("P plays from 4 s before it comes in", WaitFor(() => document.Player.IsPlaying, 5) && Math.Abs(document.Player.Position - (MixDocument.PlaceOf(b, b.FadeIn!.From) - 4)) < 1);
+        Key(PhysicalKey.Space);
+        WaitFor(() => !document.Player.IsPlaying, 3);
+        var hand = new Random(3);
+        (double Bpm, double FirstBeat)? tapped = MixDocument.FromTaps([.. new[] { 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12 }.Select(n => 7.3 + n * 0.48 + (hand.NextDouble() - 0.5) * 0.04)]);
+        Check($"twelve uneven taps, one beat left out: {tapped?.Bpm:F2} BPM for 125", tapped is { } t && Math.Abs(t.Bpm - 125) < 0.7 && Math.Abs(t.FirstBeat - 7.3) < 0.02);
+        Check("three taps are too few", MixDocument.FromTaps([1, 2, 3]) is null);
+
         // Playing, on whatever device this computer has.
         Key(PhysicalKey.Digit1);
         Click(timeline, new Point(300, 10));
@@ -295,7 +329,19 @@ internal static class GuiChecks
         ListBox list = Named<ListBox>("TuneList");
         Check($"search finds {name}", WaitFor(() => list.Items.OfType<TuneItem>().Any(t => t.File.EndsWith(name + ".sid")), 20));
         Console.WriteLine($"      {Named<TextBlock>("SearchStatus").Text}");
+        // The rows are made anew while the index grows, so the row is looked up each time.
+        TuneItem? Known() => list.Items.OfType<TuneItem>().FirstOrDefault(i => string.Equals(Path.GetFullPath(i.File), Path.GetFullPath(a.File), StringComparison.OrdinalIgnoreCase));
+        var waited = System.Diagnostics.Stopwatch.StartNew();
+        bool shown = WaitFor(() => Known()?.Facts.Length > 0, 400);
+        Console.WriteLine($"      {list.Items.OfType<TuneItem>().Count(i => i.Facts.Length > 0)} tunes known after {waited.Elapsed.TotalSeconds:F0} s");
+        Check($"tempo and key beside it: {Known()?.Facts}", shown && Known()!.Facts.StartsWith($"{a.Bpm:F0} BPM"));
+        Named<CheckBox>("FittingBox").IsChecked = true;
+        WaitFor(() => false, 1);
+        TuneItem[] sorted = [.. list.Items.OfType<TuneItem>()];
+        Check($"fitting first: {sorted.Count(i => i.Fits)} of {sorted.Length} fit", sorted.Zip(sorted.Skip(1)).All(p => p.First.Rank <= p.Second.Rank));
         Picture("9-search");
+        Named<CheckBox>("FittingBox").IsChecked = false;
+        WaitFor(() => false, 0.5);
 
         // Listening to a tune of the list, and adding it.
         list.SelectedIndex = 0;

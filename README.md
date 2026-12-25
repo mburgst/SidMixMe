@@ -20,12 +20,14 @@ artefacts, because the tune is simply played anew.
 ## What it does
 
 - **Timeline.** Drag tunes in from the browser, overlap them, trim them. Everything snaps to the beat.
+- **Transitions.** *Blend in* lets the tune before pass into the chosen one: same tempo, bar on bar, faded, with the basses changing over in the middle. *Blend all* does it for the whole mix. The result is ordinary curves, which you can go on changing.
+- **Cues.** Mark the places where a tune should come in or go out. Transitions and snapping use them.
 - **Voices.** Mute, solo and a volume curve for every tune and for each of its SID voices. Tunes for several SID chips work too.
 - **Tempo.** Curves for speeding up and slowing down, with the pitch kept or following like on a turntable, and semitones on top. *Match tempo* takes over the tempo of the tune before and puts beat on beat.
 - **Loops.** For the whole tune or for one voice alone, while the others go on.
 - **Effects.** An equaliser with bass, mid and treble, and a DJ filter, as sliders and as curves.
 - **Browser.** Search [HVSC](https://www.hvsc.c64.org/) and your own folders by title, author, year and STIL text, and listen before you add.
-- **Tempo and key** are estimated for every tune.
+- **Tempo and key** are estimated for every tune, for search hits too. Tunes that go with your mix are highlighted, and *Match key* shifts the pitch just enough to make two keys fit. If the beat is wrong or was not found, tap it.
 - **Export** as WAV, FLAC or MP3.
 
 A loop on the third voice only, while the other two go on:
@@ -60,9 +62,9 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 1. Press **HVSC…** and choose the folder of the High Voltage SID Collection, or add folders of your own under **Folders**.
 2. Search, press **Listen**, and drag two tunes onto the timeline so that they overlap.
-3. Select the second and press **Match tempo**.
-4. Choose **Volume** and click into the tunes to draw the crossfade.
-5. Take the bass out of one of them with **Effect**, so that only one plays bass at a time.
+3. Select the second, press **Blend in**, then **Hear it**.
+4. If the bars do not meet, put the playhead on the first beat of a bar, press **Bar starts here** and blend again.
+5. Choose **Volume**, **Tempo** or **Effect** to change the curves by hand.
 6. **Export…** the mix, or save it as a `.sidmix` file and go on later.
 
 ![Searching the collection](docs/images/search.png)
@@ -72,6 +74,11 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 | Space, Home | play or stop, to the start |
 | 1 2 3 4 | move, volume, tempo, loop |
 | 5 6 7 8 | curves for bass, mid, treble, filter |
+| X, P | blend in, hear the transition |
+| K | match the key |
+| C, comma, full stop | set or remove a cue, to the cue before, to the next |
+| B, T | a bar starts here, tap the beat while playing |
+| Left, Right | move the tune by a beat, with Alt by 5 ms |
 | Ctrl+Z, Ctrl+Y | undo, redo |
 | Ctrl+D, Del | duplicate, remove |
 | Ctrl+E | export |

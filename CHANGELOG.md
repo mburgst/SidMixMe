@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.0 (2026-12-26)
+
+Transitions are easier to build.
+
+- *Blend in* lets one tune pass into the next: same tempo, bar on bar, faded, the basses changing over in the middle; 2 to 32 bars long. *Blend all* does it for the whole mix, *Hear it* plays the transition
+- Cues, which say where a tune comes in and goes out, and to which clips and edges snap
+- *Bar starts here*, tapping the beat, and moving a tune by a beat or by 5 ms
+- *Match key* changes the pitch as little as possible so that the key fits the tune before
+- Tempo and key beside the search hits, found in the background; fitting tunes are highlighted and can come first
+- Fixed: the bars were counted one beat late
+
 ## 0.1.0 (2026-12-25)
 
 The first release.

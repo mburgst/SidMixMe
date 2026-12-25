@@ -30,6 +30,10 @@ internal static class MixChecks
             await Sound(stems, tone);
             await Beats(stems, beat);
             await Loops(stems, beat);
+            Keys();
+            string slower = Path.Combine(folder, "slower.sid");
+            File.WriteAllBytes(slower, Tune(beat: true, frames: 28));
+            await Blends(stems, beat, slower);
             await Export(stems, tone, Path.Combine(folder, "mix.wav"));
         }
         finally
@@ -269,6 +273,109 @@ internal static class MixChecks
         Check($"key found: {found.Key}", found.Key is "A" or "Am");
     }
 
+    private static void Keys()
+    {
+        Check("keys: same, relative and a fifth apart fit, others do not",
+            MusicKey.Distance("Am", "Am") == 0 && MusicKey.Distance("Am", "C") == 1 && MusicKey.Distance("Am", "Em") == 2 && MusicKey.Distance("Am", "Dm") == 2
+            && MusicKey.Distance("Am", "F") == 3 && !MusicKey.Fits("Am", "D") && MusicKey.Distance("B", "F#") == 2 && MusicKey.Distance("F", "C") == 2 && !MusicKey.Fits("Am", "A") && !MusicKey.Fits("C", "C#") && !MusicKey.Fits("C", null));
+        string[] keys = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+        keys = [.. keys, .. keys.Select(k => k + "m")];
+        double most = 0;
+        bool all = true;
+        foreach (string a in keys)
+            foreach (string b in keys)
+            {
+                var clip = new Clip { Key = a, Tuning = 0.2 };
+                var other = new Clip { Key = b, Tuning = -0.1, Semitones = 1 };
+                clip.Semitones = MusicKey.PitchToFit(clip, other) ?? 99;
+                all &= MusicKey.Fits(MusicKey.OfClip(clip), MusicKey.OfClip(other)) && Math.Abs(clip.Semitones - Math.Round(clip.Semitones) + 0.3) < 1e-6;
+                most = Math.Max(most, Math.Abs(clip.Semitones));
+            }
+        Check($"any key can be made to fit any other, by {most:F1} semitones at most", all && most < 3);
+        var turntable = new Clip { Key = "Am", KeepPitch = false, Speed = Math.Pow(2, 1 / 12.0) };
+        Check("on a turntable the tempo's own shift counts", Math.Abs(MusicKey.PitchToFit(turntable, new Clip { Key = "Am" })!.Value + 1) < 0.01);
+    }
+
+    /// <summary>Two tunes of different tempo, the first getting faster while it hands over.</summary>
+    private static async Task Blends(StemService stems, string first, string second)
+    {
+        async Task<Clip> Known(string file, double start)
+        {
+            Clip clip = NewClip(file, 60);
+            TuneAnalysis found = TuneAnalysis.Of(await stems.Record(file, 1, 60));
+            (clip.Bpm, clip.FirstBeat, clip.Key, clip.Start) = (found.Bpm, found.FirstBeat, found.Key, start);
+            return clip;
+        }
+        Clip a = await Known(first, 0), b = await Known(second, 55), c = await Known(first, 110);
+        a.Title = "first"; b.Title = "second"; c.Title = "third";
+        Check($"the first note is beat 0 (at {a.FirstBeat:F3} s)", Math.Abs(a.FirstBeat) < 0.05);
+        a.Tempo.Add(0, 1);
+        a.Tempo.Add(50, 1);
+        a.Tempo.Add(60, 1.1);
+        var mix = new Mix { Clips = [a, b, c] };
+        double gap = c.Start - MixPlan.EndOf(b);
+        var options = new BlendOptions(4, SwapBass: true);
+        string? done = Blend.Between(mix, a, b, options);
+        Console.WriteLine($"      {done}");
+        Check("blended over 4 bars", done?.StartsWith("4 bars") == true && b.Lane != a.Lane && a.FadeOut is not null && b.FadeIn is not null);
+        if (done is null)
+            return;
+        Check("the tune behind moves along", Math.Abs(c.Start - MixPlan.EndOf(b) - gap) < 1e-6);
+        double Number(Clip clip, double at) => (clip.ToTune(at) - clip.FirstBeat) * clip.Bpm!.Value / 60;
+        double from = Number(a, a.FadeOut!.From), to = Number(b, b.FadeIn!.From);
+        Check($"bar on bar (beat {from:F3} on beat {to:F3})", Math.Abs(from / 4 - Math.Round(from / 4)) < 1e-3 && Math.Abs(to) < 1e-3);
+        double middle = (a.FadeOut.From + a.FadeOut.To) / 2;
+        Check("volumes and basses change over", a.Volume.At(middle) == 1 && a.Volume.At(a.Out) == 0 && b.Volume.At(b.FadeIn.From) == 0 && b.Volume.At(b.FadeIn.To) == 1
+            && a.Bass.Curve.At(a.Out) == 0 && b.Bass.Curve.At(b.FadeIn.From) == 0 && b.Bass.Curve.At(b.FadeIn.To) == 1);
+
+        // What counts is the sound: each alone at full volume, struck at the same time?
+        async Task<double[]> Heard(Clip clip)
+        {
+            Clip alone = clip.Copy();
+            (alone.Volume, alone.Bass) = (new Curve(), new Band());
+            var single = new Mix { Clips = [alone] };
+            await stems.Finish(single.Clips, null, default);
+            double seconds = MixPlan.EndOf(a);
+            return [.. Attacks(Render(MixPlan.Create(single, stems), seconds)).Where(t => t > b.Start + 0.3)];
+        }
+        double[] beatsA = await Heard(a), beatsB = await Heard(b);
+        double off = beatsA.Max(t => beatsB.Min(u => Math.Abs(u - t)));
+        Check($"{beatsA.Length} beats of one and {beatsB.Length} of the other fall together within {off * 1000:F1} ms, although the tempo changes", beatsA.Length is >= 14 and <= 16 && Math.Abs(beatsA.Length - beatsB.Length) <= 1 && off < 0.012);
+
+        string once = Rounded(mix);
+        Blend.Between(mix, a, b, options);
+        Check("blending again changes nothing", Rounded(mix) == once);
+        Blend.Between(mix, a, b, options with { Bars = 8 });
+        Check("nor do 8 bars tried in between", b.FadeIn!.To > 15 && Blend.Between(mix, a, b, options) is not null && Rounded(mix) == once);
+        Blend.Between(mix, a, b, options with { OwnTempoAfter = true });
+        var time = new TimeMap(b.Speed, b.Tempo);
+        Check($"back at its own tempo afterwards ({time.TempoAt(b.FadeIn.To):F3} to {time.TempoAt(b.Out - 1):F3})", Math.Abs(time.TempoAt(b.Out - 1) - 1) < 1e-6);
+
+        // Cues say where to leave and where to come in.
+        double beat = 60 / a.Bpm!.Value;
+        a.Cues.Add(a.FirstBeat + 80 * beat);
+        b.Cues.Add(b.FirstBeat + 6 * 60 / b.Bpm!.Value);
+        Blend.Between(mix, a, b, options);
+        Check($"from cue to cue (beat {Number(a, a.FadeOut!.From):F2} on beat {Number(b, b.In):F2})",
+            Math.Abs(Number(a, a.FadeOut.From) - 80) < 1e-3 && Math.Abs(Number(b, b.In) - 6) < 1e-3 && Math.Abs(b.Start - (a.Start + new TimeMap(a.Speed, a.Tempo).ToHeard(a.FadeOut.From))) < 1e-6);
+        Check("the whole mix at once", Blend.All(mix, options) == 2 && b.FadeOut is not null && c.FadeIn is not null && b.FadeOut.From >= b.FadeIn!.To);
+        Check("saved and loaded with cues", Mix.FromJson(mix.ToJson()).ToJson() == mix.ToJson());
+
+        Clip unknown = NewClip(first, 20);
+        (unknown.Start, unknown.Title) = (200, "unknown");
+        mix.Clips.Add(unknown);
+        Check("without a beat it is a plain crossfade", Blend.Between(mix, c, unknown, options)?.Contains("only faded") == true && Math.Abs(MixPlan.EndOf(c) - unknown.Start - 8) < 1e-6);
+        Clip tiny = NewClip(first, 1);
+        (tiny.Start, tiny.Bpm) = (400, 125);
+        mix.Clips.Add(tiny);
+        unknown.Bpm = 125;
+        string kept = mix.ToJson();
+        Check("too short a tune is left alone, and so is the rest", Blend.Between(mix, unknown, tiny, options) is null && kept == mix.ToJson());
+    }
+
+    private static string Rounded(Mix mix) => System.Text.RegularExpressions.Regex.Replace(mix.ToJson(), @"-?\d+\.\d+(E-?\d+)?",
+        m => Math.Round(double.Parse(m.Value, System.Globalization.CultureInfo.InvariantCulture), 6).ToString("F5", System.Globalization.CultureInfo.InvariantCulture));
+
     private static async Task Loops(StemService stems, string file)
     {
         double beat = 24 * 63 * 312 / 985248.6;
@@ -387,8 +494,8 @@ internal static class MixChecks
         return [.. attacks];
     }
 
-    /// <summary>A PSID with one voice at 440 Hz: held, or struck every 24 frames and dying away.</summary>
-    internal static byte[] Tune(bool beat)
+    /// <summary>A PSID with one voice at 440 Hz: held, or struck every so many frames and dying away.</summary>
+    internal static byte[] Tune(bool beat, byte frames = 24)
     {
         byte ad = (byte)(beat ? 0x08 : 0x00), sr = (byte)(beat ? 0x00 : 0xf0);
         byte[] init =
@@ -399,7 +506,7 @@ internal static class MixChecks
         ];
         // DEC $1100; BNE end; LDA #24; STA $1100; LDA #$10; STA $D404; LDA #$11; STA $D404; end: RTS
         byte[] play = beat
-            ? [0xce, 0x00, 0x11, 0xd0, 0x0f, 0xa9, 24, 0x8d, 0x00, 0x11, 0xa9, 0x10, 0x8d, 0x04, 0xd4, 0xa9, 0x11, 0x8d, 0x04, 0xd4, 0x60]
+            ? [0xce, 0x00, 0x11, 0xd0, 0x0f, 0xa9, frames, 0x8d, 0x00, 0x11, 0xa9, 0x10, 0x8d, 0x04, 0xd4, 0xa9, 0x11, 0x8d, 0x04, 0xd4, 0x60]
             : [0x60];
         var header = new byte[0x7c];
         "PSID"u8.CopyTo(header);
