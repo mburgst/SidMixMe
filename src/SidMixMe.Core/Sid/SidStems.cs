@@ -1,0 +1,221 @@
+using SidMixMe.Interop;
+using SidMixMe.Mixing;
+
+namespace SidMixMe.Sid;
+
+/// <summary>
+/// Renders the audio the timeline works with: for each chip its three voices and a
+/// rest. The rest is what the chip's mix has beyond the sum of its voices: samples
+/// played through the volume register, and the little the voices do to each other in
+/// the analogue filter. The four together give exactly the original.
+/// </summary>
+public static class SidStems
+{
+    private const int VolumeRegister = 0x18;
+
+    /// <param name="arrange">Makes the recording a track is rendered from; null leaves the tune as it is.</param>
+    /// <param name="hasOwnLoop">Tracks that go their own way. What is left for the rest is
+    /// then worked out from the voice without its loop.</param>
+    /// <param name="live">Is given the tracks while they grow, for an unarranged tune.</param>
+    public static StemData Render(SidRecording recording, int sampleRate,
+        Func<SidRecording, int?, SidRecording>? arrange, Func<int, bool>? hasOwnLoop, Action<double>? progress, CancellationToken cancel,
+        Action<LiveStems>? live = null)
+    {
+        const int PerChip = Clip.TracksPerChip, Rest = PerChip - 1;
+        const uint All = 7;
+        int chips = recording.Chips.Count;
+        var hasSamples = new bool[chips];
+        var jobs = new List<(int Track, bool Plain, SidRecording Source, uint Voices)>();
+        SidRecording mixed = arrange?.Invoke(recording, null) ?? recording;
+        for (int chip = 0; chip < chips; chip++)
+        {
+            SidRecording clean = WithoutSamples(recording, chip, out hasSamples[chip]);
+            SidRecording voices = hasSamples[chip] ? arrange?.Invoke(clean, null) ?? clean : mixed;
+            for (int voice = 0; voice < Rest; voice++)
+            {
+                int track = chip * PerChip + voice;
+                bool own = arrange is not null && hasOwnLoop?.Invoke(track) == true;
+                jobs.Add((track, true, voices, 1u << voice));
+                if (own)
+                    jobs.Add((track, false, arrange!(clean, track), 1u << voice));
+            }
+            jobs.Add((chip * PerChip + Rest, true, mixed, All));
+        }
+
+        var plain = new short[chips * PerChip][];
+        var looped = new short[chips * PerChip][];
+        LiveStems? growing = null;
+        if (live is not null && arrange is null)
+        {
+            for (int i = 0; i < plain.Length; i++)
+                plain[i] = recording.NewBuffer(sampleRate);
+            growing = new LiveStems([.. plain], hasSamples, recording.Seconds, RateOf(recording, sampleRate));
+            live(growing);
+        }
+        RunJobs();
+        if (growing is not null)
+            return growing.Finish();
+
+        for (int chip = 0; chip < chips; chip++)
+        {
+            int track = chip * PerChip;
+            short[] a = plain[track], b = plain[track + 1], c = plain[track + 2], rest = plain[track + Rest];
+            for (int i = 0; i < rest.Length; i++)
+                rest[i] = (short)Math.Clamp(rest[i] - a[i] - b[i] - c[i], short.MinValue, short.MaxValue);
+        }
+        return new StemData([.. plain.Select((samples, i) => looped[i] ?? samples)], hasSamples, mixed.Seconds);
+
+        unsafe void RunJobs()
+        {
+            var done = new long[jobs.Count];
+            double total = jobs.Count * mixed.Seconds * sampleRate;
+            fixed (long* counters = done)
+            {
+                long* at = counters;
+                using var ended = new ManualResetEvent(false);
+                var timer = new Timer(_ =>
+                {
+                    progress?.Invoke(Math.Min(1, done.Sum() / total));
+                    growing?.Advance(done);
+                }, null, 100, 100);
+                try
+                {
+                    OnOwnThreads(jobs.Count, cancel, i =>
+                    {
+                        var job = jobs[i];
+                        if (growing is not null)
+                            growing.Lengths[i] = job.Source.RenderInto(growing.Tracks[job.Track], job.Track / PerChip, job.Voices, sampleRate, at + i, cancel);
+                        else
+                            (job.Plain ? plain : looped)[job.Track] = job.Source.RenderWithProgress(job.Track / PerChip, job.Voices, sampleRate, at + i, cancel);
+                    });
+                }
+                finally
+                {
+                    // A last call may still be running, and it reads the tracks.
+                    if (timer.Dispose(ended))
+                        ended.WaitOne();
+                }
+            }
+        }
+    }
+
+    private static readonly SemaphoreSlim Cores = new(Math.Max(1, Environment.ProcessorCount - 2));
+
+    /// <summary>
+    /// Runs minutes of computing beside the thread pool, which the search and everything
+    /// else in the program needs, and below the priority of the user interface.
+    /// </summary>
+    private static void OnOwnThreads(int count, CancellationToken cancel, Action<int> work)
+    {
+        var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
+        Thread[] threads = [.. Enumerable.Range(0, count).Select(i => new Thread(() =>
+        {
+            try
+            {
+                Cores.Wait(cancel);
+                try { work(i); }
+                finally { Cores.Release(); }
+            }
+            catch (Exception e) { errors.Enqueue(e); }
+        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Rendering" })];
+        foreach (Thread thread in threads) thread.Start();
+        foreach (Thread thread in threads) thread.Join();
+        cancel.ThrowIfCancellationRequested();
+        if (errors.TryDequeue(out Exception? first))
+            throw new InvalidOperationException(first.Message, first);
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double, int), double> Rates = new();
+
+    /// <summary>The rate the resampler really gives, measured on a little silence. The
+    /// length of a rendering tells it more exactly, but only when that is done.</summary>
+    private static double RateOf(SidRecording recording, int sampleRate) => Rates.GetOrAdd((recording.CpuHz, sampleRate), _ =>
+    {
+        SidRecording silence = recording.With([], recording.StartCycle + (long)(recording.CpuHz * 2));
+        return silence.Render(0, 0, sampleRate).Length / silence.Seconds;
+    });
+
+    /// <summary>
+    /// Holds the volume at its maximum wherever a tune plays samples through it. Every
+    /// voice would otherwise carry its own copy of them. Ordinary fades stay.
+    /// </summary>
+    private static SidRecording WithoutSamples(SidRecording recording, int chip, out bool found)
+    {
+        const int SampleWritesPerWindow = 10;
+        long window = (long)(recording.CpuHz / 50);
+        SidWrite[] source = recording.Writes;
+        Dictionary<long, int> counts = [];
+        foreach (SidWrite write in source)
+        {
+            if (write.Chip == chip && write.Register == VolumeRegister && write.Cycle >= recording.StartCycle)
+                counts[write.Cycle / window] = counts.GetValueOrDefault(write.Cycle / window) + 1;
+        }
+
+        found = counts.Values.Any(count => count >= SampleWritesPerWindow);
+        if (!found)
+            return recording;
+
+        var writes = (SidWrite[])source.Clone();
+        for (int i = 0; i < writes.Length; i++)
+        {
+            if (writes[i].Chip == chip && writes[i].Register == VolumeRegister
+                && counts.GetValueOrDefault(writes[i].Cycle / window) >= SampleWritesPerWindow)
+                writes[i].Value |= 0x0f;
+        }
+        return recording.With(writes, recording.EndCycle);
+    }
+}
+
+/// <summary>Tracks that can be read up to <see cref="Ready"/> while the rest is still being rendered.</summary>
+public sealed class LiveStems(short[][] tracks, bool[] hasSamples, double seconds, double samplesPerSecond)
+{
+    private const int Margin = 1024;
+    private int _ready;
+
+    public short[][] Tracks { get; } = tracks;
+    public bool[] HasSamples => hasSamples;
+    public double Seconds => seconds;
+    public double SamplesPerSecond => samplesPerSecond;
+
+    /// <summary>Samples that are final in all tracks.</summary>
+    public int Ready => Volatile.Read(ref _ready);
+
+    /// <summary>What each track's rendering returned.</summary>
+    internal int[] Lengths { get; } = new int[tracks.Length];
+
+    internal void Advance(long[] done)
+    {
+        long least = long.MaxValue;
+        for (int i = 0; i < done.Length; i++)
+            least = Math.Min(least, Volatile.Read(ref done[i]));
+        TakeVoicesFromMix((int)Math.Max(0, least - Margin));
+    }
+
+    /// <summary>The fourth track of a chip is rendered as its mix and becomes what the voices leave of it.</summary>
+    private void TakeVoicesFromMix(int to)
+    {
+        lock (Tracks)
+        {
+            if (to <= _ready)
+                return;
+            for (int first = 0; first < Tracks.Length; first += Clip.TracksPerChip)
+            {
+                short[] a = Tracks[first], b = Tracks[first + 1], c = Tracks[first + 2], rest = Tracks[first + 3];
+                for (int i = _ready; i < to; i++)
+                    rest[i] = (short)Math.Clamp(rest[i] - a[i] - b[i] - c[i], short.MinValue, short.MaxValue);
+            }
+            Volatile.Write(ref _ready, to);
+        }
+    }
+
+    internal StemData Finish()
+    {
+        int length = Lengths.Min();
+        TakeVoicesFromMix(length);
+        return new StemData([.. Tracks.Select(track => track[..length])], hasSamples, seconds);
+    }
+}
+
+/// <param name="Tracks">Four for each chip, all of the same length.</param>
+/// <param name="HasSamples">For each chip, whether it plays samples through the volume register.</param>
+public sealed record StemData(short[][] Tracks, bool[] HasSamples, double Seconds);

@@ -1,0 +1,223 @@
+using System.Numerics;
+using SidMixMe.Mixing;
+
+namespace SidMixMe.Audio;
+
+/// <summary>Computes the sound of a mix. The player and the export both use it, each its own.</summary>
+public sealed class MixRenderer(int sampleRate)
+{
+    private const int Block = 64;
+    private const double SeamSeconds = 0.003;   // crossfade where a loop jumps
+    private const double EdgeSeconds = 0.002;   // fade at the ends of a clip
+    private const int Hop = 1024;               // of the stretching
+    private const int SearchStep = 4, SearchRange = 110, SearchLength = 256;
+
+    private sealed class ClipState
+    {
+        public long NextFrame = -1;
+        public float[] Gains = [];
+        public long Grain = -2;
+        public double Offset, PreviousOffset;
+    }
+
+    private readonly Dictionary<string, ClipState> _states = [];
+    private readonly float[] _track = new float[Block], _other = new float[Block], _grain = new float[Block];
+    private readonly float[] _reference = new float[SearchLength], _candidates = new float[SearchLength + 2 * SearchRange], _sum = new float[SearchLength + 2 * SearchRange];
+
+    /// <summary>Fills the interleaved stereo target from a frame of the timeline on.</summary>
+    public void Render(MixPlan plan, long frame, Span<float> target)
+    {
+        target.Clear();
+        int frames = target.Length / 2;
+        foreach (ClipPlan clip in plan.Clips)
+        {
+            long from = Math.Max(frame, (long)Math.Ceiling(clip.Clip.Start * sampleRate));
+            long to = Math.Min(frame + frames, (long)Math.Ceiling(clip.End * sampleRate));
+            while (from < to)
+            {
+                int count = (int)Math.Min(to - from, Block);
+                RenderClip(clip, from, target.Slice((int)(from - frame) * 2, count * 2));
+                from += count;
+            }
+        }
+        for (int i = 0; i < target.Length; i++)
+            target[i] = Limit((float)(target[i] * plan.Gain));
+    }
+
+    /// <summary>Leaves everything below 0.8 alone and bends the rest so that it stays below 1.</summary>
+    private static float Limit(float value)
+    {
+        float size = Math.Abs(value);
+        return size <= 0.8f ? value : MathF.CopySign(0.8f + 0.2f * MathF.Tanh((size - 0.8f) / 0.2f), value);
+    }
+
+    private void RenderClip(ClipPlan clip, long frame, Span<float> target)
+    {
+        int count = target.Length / 2;
+        if (!_states.TryGetValue(clip.Clip.Id, out ClipState? state))
+            _states[clip.Clip.Id] = state = new ClipState();
+        bool goesOn = state.NextFrame == frame && state.Gains.Length == clip.Tracks.Length;
+        if (!goesOn)
+            state.Gains = new float[clip.Tracks.Length];
+        state.NextFrame = frame + count;
+
+        double heard = clip.HeardIn + (double)frame / sampleRate - clip.Clip.Start;
+        double heardEnd = heard + (double)count / sampleRate;
+        double arranged = clip.Time.ToArranged(heard), arrangedEnd = clip.Time.ToArranged(heardEnd);
+        if (clip.Stretch)
+            PrepareGrains(clip, state, heard);
+
+        foreach (TrackPlan track in clip.Tracks)
+        {
+            float gain = goesOn ? state.Gains[track.Index] : (float)clip.GainAt(track, arranged);
+            float gainEnd = (float)clip.GainAt(track, arrangedEnd);
+            state.Gains[track.Index] = gainEnd;
+            if (gain == 0 && gainEnd == 0)
+                continue;
+
+            Span<float> sound = _track.AsSpan(0, count);
+            if (clip.IsExact)
+                Read(clip, track, heard, 1.0 / sampleRate, sound);
+            else if (clip.Stretch)
+                ReadStretched(clip, track, state, heard, sound);
+            else
+                Read(clip, track, arranged, (arrangedEnd - arranged) / count, sound);
+
+            float slope = (gainEnd - gain) / count;
+            for (int i = 0; i < count; i++)
+            {
+                double fromStart = (double)(frame + i) / sampleRate - clip.Clip.Start, toEnd = clip.End - (double)(frame + i) / sampleRate;
+                double edge = Math.Clamp(Math.Min(fromStart, toEnd) / EdgeSeconds, 0, 1);
+                float value = sound[i] * (gain + slope * i) * (float)edge;
+                target[i * 2] += value * track.Left;
+                target[i * 2 + 1] += value * track.Right;
+            }
+        }
+    }
+
+    /// <summary>Reads a track along its pieces, step seconds from sample to sample.</summary>
+    private void Read(ClipPlan clip, TrackPlan track, double position, double step, Span<float> target)
+    {
+        ReadOnlySpan<short> samples = clip.Sound.Track(track.Index);
+        double rate = clip.Sound.SamplesPerSecond;
+        int done = 0;
+        while (done < target.Length)
+        {
+            double at = position + done * step;
+            int index = 0;
+            while (index < track.Pieces.Length && at >= track.Pieces[index].To)
+                index++;
+            if (index == track.Pieces.Length || at < 0)
+            {
+                // Past the end, or a grain reaching before the start.
+                target[done++] = 0;
+                continue;
+            }
+
+            Piece piece = track.Pieces[index];
+            int count = Math.Min(target.Length - done, (int)Math.Max(1, Math.Ceiling((piece.To - at) / step)));
+            Span<float> part = target.Slice(done, count);
+            Fill(samples, piece, at, step, rate, part);
+            double seam = piece.From + SeamSeconds;
+            if (index > 0 && at < seam)
+            {
+                Span<float> old = _other.AsSpan(0, Math.Min(count, _other.Length));
+                for (int start = 0; start < count; start += old.Length)
+                {
+                    int length = Math.Min(old.Length, count - start);
+                    Fill(samples, track.Pieces[index - 1], at + start * step, step, rate, old[..length]);
+                    for (int i = 0; i < length; i++)
+                    {
+                        float share = (float)Math.Clamp((at + (start + i) * step - piece.From) / SeamSeconds, 0, 1);
+                        part[start + i] = part[start + i] * share + old[i] * (1 - share);
+                    }
+                }
+            }
+            done += count;
+        }
+    }
+
+    private static void Fill(ReadOnlySpan<short> samples, Piece piece, double at, double step, double rate, Span<float> target)
+    {
+        if (piece.Source < 0)
+            target.Clear();
+        else
+            Interpolator.Read(samples, (piece.Source + at - piece.From) * rate, step * rate, target);
+    }
+
+    // ---- stretching ------------------------------------------------------------
+    // Overlapping grains of the original, each moved a little so that its waves fall
+    // in with those of the one before.
+
+    private double GrainStart(ClipPlan clip, long grain) => clip.Time.ToArranged((double)grain * Hop / sampleRate);
+
+    private void PrepareGrains(ClipPlan clip, ClipState state, double heard)
+    {
+        long grain = (long)Math.Floor(heard * sampleRate / Hop + 1e-6);
+        if (state.Grain == grain)
+            return;
+        if (state.Grain != grain - 1)
+        {
+            (state.Grain, state.Offset, state.PreviousOffset) = (grain, 0, 0);
+            return;
+        }
+
+        // The same shift for all voices: they must stay together.
+        double wanted = GrainStart(clip, grain - 1) + state.Offset + (double)Hop / sampleRate;
+        double nominal = GrainStart(clip, grain);
+        SumTracks(clip, wanted, _reference);
+        SumTracks(clip, nominal - (double)SearchRange * SearchStep / sampleRate, _candidates);
+        double best = double.MinValue;
+        int bestShift = 0;
+        for (int shift = 0; shift <= 2 * SearchRange; shift++)
+        {
+            Vector<float> products = Vector<float>.Zero, squares = Vector<float>.Zero;
+            for (int i = 0; i < SearchLength; i += Vector<float>.Count)
+            {
+                var candidate = new Vector<float>(_candidates, shift + i);
+                products += new Vector<float>(_reference, i) * candidate;
+                squares += candidate * candidate;
+            }
+            double match = Vector.Sum(products) / Math.Sqrt(Vector.Sum(squares) + 1e-6);
+            if (match > best) (best, bestShift) = (match, shift);
+        }
+        (state.Grain, state.PreviousOffset, state.Offset) = (grain, state.Offset, (double)(bestShift - SearchRange) * SearchStep / sampleRate);
+    }
+
+    private void SumTracks(ClipPlan clip, double position, float[] target)
+    {
+        Array.Clear(target);
+        foreach (TrackPlan track in clip.Tracks)
+        {
+            if (!track.Audible || track.FollowsVoices is not null)
+                continue;
+            Span<float> sound = _sum.AsSpan(0, target.Length);
+            Read(clip, track, position, (double)SearchStep / sampleRate, sound);
+            for (int i = 0; i < sound.Length; i++)
+                target[i] += sound[i];
+        }
+    }
+
+    private void ReadStretched(ClipPlan clip, TrackPlan track, ClipState state, double heard, Span<float> target)
+    {
+        target.Clear();
+        double position = heard * sampleRate;
+        // Two grains sound at any time: the one started last and the one before it.
+        for (int back = 0; back <= 1; back++)
+        {
+            long grain = state.Grain - back;
+            double inside = position - (double)grain * Hop;
+            double offset = back == 0 ? state.Offset : state.PreviousOffset;
+            Span<float> sound = _grain.AsSpan(0, target.Length);
+            Read(clip, track, GrainStart(clip, grain) + offset + inside / sampleRate, 1.0 / sampleRate, sound);
+            for (int i = 0; i < target.Length; i++)
+            {
+                double phase = (inside + i) / (2.0 * Hop);
+                if (phase is <= 0 or >= 1)
+                    continue;
+                double window = Math.Sin(Math.PI * phase);
+                target[i] += sound[i] * (float)(window * window);
+            }
+        }
+    }
+}

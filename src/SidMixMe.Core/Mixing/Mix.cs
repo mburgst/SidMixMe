@@ -1,0 +1,168 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+
+namespace SidMixMe.Mixing;
+
+/// <summary>One point of a curve; At is in seconds of the arranged tune, see <see cref="Clip"/>.</summary>
+public sealed record CurvePoint(double At, double Value);
+
+/// <summary>Straight lines between points, level before the first and after the last.</summary>
+public sealed class Curve
+{
+    public List<CurvePoint> Points { get; set; } = [];
+
+    [JsonIgnore]
+    public bool IsEmpty => Points.Count == 0;
+
+    public double At(double position, double whenEmpty = 1)
+    {
+        if (Points.Count == 0)
+            return whenEmpty;
+        // No closure here: the audio thread comes by for every block.
+        int next = 0;
+        while (next < Points.Count && Points[next].At <= position)
+            next++;
+        if (next == 0)
+            return Points[0].Value;
+        if (next == Points.Count)
+            return Points[^1].Value;
+        CurvePoint a = Points[next - 1], b = Points[next];
+        return a.Value + (b.Value - a.Value) * (position - a.At) / (b.At - a.At);
+    }
+
+    public CurvePoint Add(double at, double value)
+    {
+        var point = new CurvePoint(at, value);
+        int index = Points.FindIndex(p => p.At > at);
+        Points.Insert(index < 0 ? Points.Count : index, point);
+        return point;
+    }
+}
+
+/// <summary>The part of the whole tune between From and To is played Times times.</summary>
+public sealed record TuneLoop(double From, double To, int Times);
+
+/// <summary>
+/// One voice repeats From to To until Until, and is then where it would have been
+/// without the loop: in step with the others again.
+/// </summary>
+public sealed record VoiceLoop(double From, double To, double Until);
+
+public sealed class Track
+{
+    public bool Mute { get; set; }
+    public bool Solo { get; set; }
+    public double Gain { get; set; } = 1;
+    public Curve Volume { get; set; } = new();
+    public VoiceLoop? Loop { get; set; }
+}
+
+/// <summary>
+/// A tune on the timeline. There are three times. The timeline is what the listener
+/// hears. The arranged time runs through the tune at its original tempo with the
+/// repetitions of <see cref="Loop"/> written out; In, Out, curves and voice loops are
+/// in it, so they stay on their note when the tempo changes. The tune time is the
+/// position in the original tune; the tune's own loop is given in it.
+/// </summary>
+public sealed class Clip
+{
+    /// <summary>Four for each chip: voices 1 to 3 and the rest, which holds the samples.</summary>
+    public const int TracksPerChip = 4;
+
+    public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    public string File { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Author { get; set; } = "";
+    public int Song { get; set; }
+
+    /// <summary>Seconds of the tune that are recorded.</summary>
+    public double Length { get; set; }
+
+    public double Start { get; set; }
+    public int Lane { get; set; }
+    public double In { get; set; }
+    public double Out { get; set; }
+    public bool Mute { get; set; }
+    public bool Solo { get; set; }
+    public double Gain { get; set; } = 1;
+    public Curve Volume { get; set; } = new();
+
+    /// <summary>1 is the original tempo. The curve multiplies it.</summary>
+    public double Speed { get; set; } = 1;
+    public Curve Tempo { get; set; } = new();
+    public bool KeepPitch { get; set; } = true;
+    public double Semitones { get; set; }
+    public TuneLoop? Loop { get; set; }
+    public List<Track> Tracks { get; set; } = [];
+
+    public double? Bpm { get; set; }
+    public double FirstBeat { get; set; }
+    public string? Key { get; set; }
+
+    [JsonIgnore]
+    public double ArrangedLength => Length + (Loop is null ? 0 : (Loop.Times - 1) * (Loop.To - Loop.From));
+
+    [JsonIgnore]
+    public bool ChangesTempo => Speed != 1 || Tempo.Points.Any(p => p.Value != 1);
+
+    /// <summary>The tune position heard at an arranged position.</summary>
+    public double ToTune(double arranged)
+    {
+        if (Loop is null || arranged < Loop.From)
+            return arranged;
+        double length = Loop.To - Loop.From, inside = arranged - Loop.From;
+        return inside < length * Loop.Times ? Loop.From + inside % length : arranged - (Loop.Times - 1) * length;
+    }
+
+    /// <summary>
+    /// Sets or removes the loop of the whole tune. What lies behind it, curves and
+    /// voice loops, moves along and stays on its note.
+    /// </summary>
+    public void SetLoop(TuneLoop? loop)
+    {
+        TuneLoop? old = Loop;
+        double oldExtra = old is null ? 0 : (old.Times - 1) * (old.To - old.From);
+        double extra = loop is null ? 0 : (loop.Times - 1) * (loop.To - loop.From);
+        double Move(double at)
+        {
+            double tune = old is null || at <= old.To ? at : Math.Max(old.To, at - oldExtra);
+            return loop is null || tune < loop.To ? tune : tune + extra;
+        }
+
+        In = Move(In);
+        Out = Math.Max(In + 0.1, Move(Out));
+        foreach (Curve curve in Tracks.Select(t => t.Volume).Append(Volume).Append(Tempo))
+            curve.Points = [.. curve.Points.Select(p => p with { At = Move(p.At) })];
+        foreach (Track track in Tracks.Where(t => t.Loop is not null))
+            track.Loop = new VoiceLoop(Move(track.Loop!.From), Move(track.Loop.To), Move(track.Loop.Until));
+        Loop = loop;
+    }
+
+    public Clip Copy() => JsonSerializer.Deserialize<Clip>(JsonSerializer.Serialize(this, Mix.Json), Mix.Json)!;
+}
+
+public sealed class Mix
+{
+    public static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+
+    public int Version { get; set; } = 1;
+    public double Gain { get; set; } = 1;
+    public List<Clip> Clips { get; set; } = [];
+
+    public string ToJson() => JsonSerializer.Serialize(this, Json);
+
+    public static Mix FromJson(string json)
+    {
+        Mix mix = JsonSerializer.Deserialize<Mix>(json, Json) ?? throw new InvalidDataException("The file holds no mix.");
+        if (mix.Version != 1)
+            throw new InvalidDataException("The mix was saved by a newer version of SidMixMe.");
+        foreach (Clip clip in mix.Clips)
+        {
+            if (!(clip.Length > 0) || !(clip.Out > clip.In) || !(clip.Speed > 0)
+                || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
+                || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))
+                throw new InvalidDataException($"The mix is damaged at \"{clip.Title}\".");
+        }
+        return mix;
+    }
+}

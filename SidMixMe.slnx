@@ -1,0 +1,5 @@
+<Solution>
+  <Project Path="src/SidMixMe.Core/SidMixMe.Core.csproj" />
+  <Project Path="src/SidMixMe.Gui/SidMixMe.Gui.csproj" />
+  <Project Path="tests/SidMixMe.Checks/SidMixMe.Checks.csproj" />
+</Solution>

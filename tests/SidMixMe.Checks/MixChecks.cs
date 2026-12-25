@@ -1,0 +1,259 @@
+using System.Diagnostics;
+using SidMixMe;
+using SidMixMe.Audio;
+using SidMixMe.Mixing;
+using SidMixMe.Sid;
+
+/// <summary>Checks the timeline with two small tunes assembled here: a steady tone and a beat.</summary>
+internal static class MixChecks
+{
+    private const int Rate = Player.SampleRate;
+    private const double ToneHz = 0x1d45 * 985248.6 / (1 << 24);
+    private static int _failures;
+
+    public static async Task<int> Run()
+    {
+        string folder = Path.Combine(Path.GetTempPath(), "sidmixme-checks-" + Environment.ProcessId);
+        Environment.SetEnvironmentVariable(AppFolders.OverrideVariable, folder);
+        Directory.CreateDirectory(folder);
+        try
+        {
+            Times();
+            Pieces();
+            string tone = Path.Combine(folder, "tone.sid"), beat = Path.Combine(folder, "beat.sid");
+            File.WriteAllBytes(tone, Tune(beat: false));
+            File.WriteAllBytes(beat, Tune(beat: true));
+            using var stems = new StemService(C64Roms.None, Rate);
+            await Sound(stems, tone);
+            await Beats(stems, beat);
+            await Loops(stems, beat);
+            await Export(stems, tone, Path.Combine(folder, "mix.wav"));
+        }
+        finally
+        {
+            try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} failed.");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static void Times()
+    {
+        var curve = new Curve();
+        curve.Add(2, 1);
+        curve.Add(6, 1.5);
+        curve.Add(9, 0.8);
+        var map = new TimeMap(1.1, curve);
+        double sum = 0, worst = 0, worstBack = 0;
+        const double Step = 0.0001;
+        for (int i = 0; i < 120000; i++)
+        {
+            double at = i * Step;
+            if (i % 1000 == 0)
+            {
+                worst = Math.Max(worst, Math.Abs(map.ToHeard(at) - sum));
+                worstBack = Math.Max(worstBack, Math.Abs(map.ToArranged(map.ToHeard(at)) - at));
+            }
+            sum += Step / (1.1 * curve.At(at + Step / 2));
+        }
+        Check($"tempo curve equals its integral (off by {worst:E1} s)", worst < 1e-6);
+        Check($"and back again (off by {worstBack:E1} s)", worstBack < 1e-9);
+    }
+
+    private static void Pieces()
+    {
+        var clip = new Clip { Length = 10, Loop = new TuneLoop(2, 4, 3) };
+        clip.Out = clip.ArrangedLength;
+        Piece[] tune = Arrangement.Of(clip, null);
+        Check("a tune loop is written out", tune.SequenceEqual([new Piece(0, 4, 0), new Piece(4, 6, 2), new Piece(6, 14, 2)]));
+        clip.Loop = null;
+        clip.Out = 14;
+        Piece[] voice = Arrangement.Of(clip, new VoiceLoop(1, 3, 12));
+        bool fits = true;
+        for (double at = 0.05; at < 14; at += 0.1)
+        {
+            double expected = at < 3 ? at : at < 12 ? 1 + (at - 1) % 2 : -1;
+            Piece piece = voice.First(p => at < p.To);
+            fits &= Math.Abs((piece.Source < 0 ? -1 : piece.Source + at - piece.From) - expected) < 1e-9;
+        }
+        Check("a voice loop runs on past the end of the tune", fits && voice[^1].To == 14);
+    }
+
+    private static async Task Sound(StemService stems, string file)
+    {
+        Clip clip = NewClip(file, 4);
+        clip.Start = 1;
+        var mix = new Mix { Clips = [clip] };
+        await stems.Finish(mix.Clips, null, default);
+        float[] plain = Render(MixPlan.Create(mix, stems), 5.2);
+        Check("silence before the clip and after it", plain[..(int)(0.999 * Rate)].All(s => s == 0) && plain[(int)(5.001 * Rate)..].All(s => s == 0));
+        Pitch("original", plain, 2, 4.5, ToneHz);
+
+        clip.Tracks[0].Mute = true;
+        Check("muted voice is silent", Render(MixPlan.Create(mix, stems), 5)[(2 * Rate)..].Max(Math.Abs) < 0.003);
+        clip.Tracks[0].Mute = false;
+        clip.Tracks[1].Solo = true;
+        Check("solo of another voice is silent too", Render(MixPlan.Create(mix, stems), 5)[(2 * Rate)..].Max(Math.Abs) < 0.003);
+        clip.Tracks[1].Solo = false;
+
+        clip.Volume.Add(1, 1);
+        clip.Volume.Add(3, 0);
+        float[] faded = Render(MixPlan.Create(mix, stems), 5);
+        double half = Level(faded, 2.95, 3.05) / Level(plain, 2.95, 3.05);
+        Check($"half way down the fade: {half:F3}", Math.Abs(half - 0.5) < 0.01);
+        clip.Volume = new Curve();
+
+        clip.Speed = 1.25;
+        clip.KeepPitch = false;
+        Pitch("turntable, 25 % faster", Render(MixPlan.Create(mix, stems), 4), 2, 4, ToneHz * 1.25);
+        clip.KeepPitch = true;
+        ClipSound original = stems.Get(new Clip { File = clip.File, Song = clip.Song, Length = clip.Length });
+        var clock = Stopwatch.StartNew();
+        for (int i = 0; i < 6; i++)
+            Render(MixPlan.Create(mix, _ => original with { IsFinal = false }), 4);
+        clock.Restart();
+        float[] stretched = Render(MixPlan.Create(mix, _ => original with { IsFinal = false }), 4);
+        Console.WriteLine($"      stretching runs at {4 / clock.Elapsed.TotalSeconds:F0} times real time");
+        Pitch("stretched preview, 25 % faster", stretched, 2, 4, ToneHz);
+        Check($"the preview keeps its level ({Level(stretched, 2, 4) / Level(plain, 2, 4):F3})", Math.Abs(Level(stretched, 2, 4) / Level(plain, 2, 4) - 1) < 0.03);
+        await stems.Finish(mix.Clips, null, default);
+        Check("the exact rendering replaces the preview", stems.Get(clip).IsExact);
+        Pitch("exact, 25 % faster", Render(MixPlan.Create(mix, stems), 4), 2, 4, ToneHz);
+        Check($"it ends after {MixPlan.EndOf(clip) - 1:F3} s", Math.Abs(MixPlan.EndOf(clip) - 4.2) < 1e-9);
+
+        clip.Speed = 1;
+        clip.Semitones = 2;
+        await stems.Finish(mix.Clips, null, default);
+        Pitch("two semitones up", Render(MixPlan.Create(mix, stems), 5), 2, 4.5, ToneHz * Math.Pow(2, 2 / 12.0));
+    }
+
+    private static async Task Beats(StemService stems, string file)
+    {
+        TuneAnalysis found = TuneAnalysis.Of(await stems.Record(file, 1, 30));
+        double expected = 60 / (24 * 63 * 312 / 985248.6);
+        Check($"beat found: {found.Bpm:F3} BPM, expected {expected:F3}", found.Bpm is double bpm && Math.Abs(bpm - expected) < 0.02);
+        Check($"key found: {found.Key}", found.Key is "A" or "Am");
+    }
+
+    private static async Task Loops(StemService stems, string file)
+    {
+        double beat = 24 * 63 * 312 / 985248.6;
+        Clip clip = NewClip(file, 6);
+        // From the middle of one note to the middle of another, four times.
+        clip.Loop = new TuneLoop(beat * 2.5, beat * 4.5, 4);
+        clip.Out = clip.ArrangedLength;
+        var mix = new Mix { Clips = [clip] };
+        await stems.Finish(mix.Clips, null, default);
+        double[] plain = Attacks(Render(MixPlan.Create(mix, stems), clip.Out));
+        clip.Speed = 1.2;
+        await stems.Finish(mix.Clips, null, default);
+        double[] faster = Attacks(Render(MixPlan.Create(mix, stems), clip.Out / 1.2));
+        // The first note is left out: from the chips' power-on state the envelope sets in late.
+        (plain, faster) = (plain[1..], faster[1..]);
+        double[] gaps = [.. plain.Zip(plain.Skip(1), (a, b) => b - a)], fasterGaps = [.. faster.Zip(faster.Skip(1), (a, b) => b - a)];
+        Check($"{plain.Length} notes with the loop, all {beat:F3} s apart (off by {gaps.Max(g => Math.Abs(g - beat)) * 1000:F1} ms)",
+            plain.Length >= 17 && gaps.All(g => Math.Abs(g - beat) < 0.006));
+        Check($"{faster.Length} notes 20 % faster, all {beat / 1.2:F3} s apart (off by {fasterGaps.Max(g => Math.Abs(g - beat / 1.2)) * 1000:F1} ms)",
+            faster.Length == plain.Length && fasterGaps.All(g => Math.Abs(g - beat / 1.2) < 0.006));
+    }
+
+    private static async Task Export(StemService stems, string file, string path)
+    {
+        Clip a = NewClip(file, 4), b = NewClip(file, 4);
+        (b.Start, b.Lane, b.Speed) = (2, 1, 1.25);
+        await MixExport.ToWav(new Mix { Clips = [a, b] }, stems, path, null, default);
+        byte[] wav = File.ReadAllBytes(path);
+        int frames = BitConverter.ToInt32(wav, 40) / 4;
+        Check($"WAV of {frames / (double)Rate:F2} s", wav.Length == 44 + frames * 4 && Math.Abs(frames - 5.2 * Rate) < 2 && BitConverter.ToInt16(wav, 22) == 2);
+
+        string json = new Mix { Clips = [a, b] }.ToJson();
+        Check("a mix survives saving and loading", Mix.FromJson(json).ToJson() == json);
+    }
+
+    // ---- helpers ----------------------------------------------------------------
+
+    private static Clip NewClip(string file, double length) => new()
+    {
+        File = file, Song = 1, Length = length, Out = length, Tracks = [new Track(), new Track(), new Track(), new Track()]
+    };
+
+    /// <summary>The left channel.</summary>
+    private static float[] Render(MixPlan plan, double seconds)
+    {
+        var renderer = new MixRenderer(Rate);
+        var left = new float[(int)(seconds * Rate)];
+        var block = new float[1024];
+        for (int at = 0; at < left.Length; at += 512)
+        {
+            renderer.Render(plan, at, block);
+            for (int i = 0; i < 512 && at + i < left.Length; i++)
+                left[at + i] = block[i * 2];
+        }
+        return left;
+    }
+
+    private static double Level(float[] sound, double from, double to) =>
+        Math.Sqrt(sound[(int)(from * Rate)..(int)(to * Rate)].Average(s => (double)s * s));
+
+    private static void Pitch(string what, float[] sound, double from, double to, double expected)
+    {
+        double first = 0, last = 0, dip = -Level(sound, from, to) / 2;
+        int count = -1;
+        bool dipped = false;
+        for (int i = (int)(from * Rate) + 1; i < (int)(to * Rate); i++)
+        {
+            dipped |= sound[i] < dip;
+            if (!dipped || sound[i - 1] >= 0 || sound[i] < 0) continue;
+            dipped = false;
+            last = i - 1 + sound[i - 1] / (double)(sound[i - 1] - sound[i]);
+            if (++count == 0) first = last;
+        }
+        double pitch = count * Rate / (last - first);
+        Check($"{what}: {pitch:F2} Hz, expected {expected:F2}", Math.Abs(pitch / expected - 1) < 0.003);
+    }
+
+    /// <summary>Where the level jumps up after a quiet moment.</summary>
+    private static double[] Attacks(float[] sound)
+    {
+        const int Window = 88;
+        var levels = Enumerable.Range(0, sound.Length / Window).Select(w => sound.AsSpan(w * Window, Window).ToArray().Max(Math.Abs)).ToArray();
+        float loud = levels.Max() * 0.5f;
+        List<double> attacks = [];
+        for (int i = 1; i < levels.Length; i++)
+            if (levels[i] >= loud && levels[i - 1] < loud && (attacks.Count == 0 || i * Window / (double)Rate - attacks[^1] > 0.1))
+                attacks.Add(i * Window / (double)Rate);
+        return [.. attacks];
+    }
+
+    /// <summary>A PSID with one voice at 440 Hz: held, or struck every 24 frames and dying away.</summary>
+    internal static byte[] Tune(bool beat)
+    {
+        byte ad = (byte)(beat ? 0x08 : 0x00), sr = (byte)(beat ? 0x00 : 0xf0);
+        byte[] init =
+        [
+            0xa9, 0x0f, 0x8d, 0x18, 0xd4, 0xa9, ad, 0x8d, 0x05, 0xd4, 0xa9, sr, 0x8d, 0x06, 0xd4,
+            0xa9, 0x45, 0x8d, 0x00, 0xd4, 0xa9, 0x1d, 0x8d, 0x01, 0xd4, 0xa9, (byte)(beat ? 0x10 : 0x11), 0x8d, 0x04, 0xd4,
+            0xa9, 0x01, 0x8d, 0x00, 0x11, 0x60
+        ];
+        // DEC $1100; BNE end; LDA #24; STA $1100; LDA #$10; STA $D404; LDA #$11; STA $D404; end: RTS
+        byte[] play = beat
+            ? [0xce, 0x00, 0x11, 0xd0, 0x0f, 0xa9, 24, 0x8d, 0x00, 0x11, 0xa9, 0x10, 0x8d, 0x04, 0xd4, 0xa9, 0x11, 0x8d, 0x04, 0xd4, 0x60]
+            : [0x60];
+        var header = new byte[0x7c];
+        "PSID"u8.CopyTo(header);
+        int at = 4;
+        foreach (int word in new[] { 2, 0x7c, 0x1000, 0x1000, 0x1000 + init.Length, 1, 1 })
+        {
+            header[at++] = (byte)(word >> 8);
+            header[at++] = (byte)word;
+        }
+        header[0x77] = 0x24;   // PAL, 8580
+        return [.. header, .. init, .. play];
+    }
+
+    private static void Check(string what, bool ok)
+    {
+        if (!ok) _failures++;
+        Console.WriteLine($"{(ok ? "ok   " : "FAIL ")} {what}");
+    }
+}

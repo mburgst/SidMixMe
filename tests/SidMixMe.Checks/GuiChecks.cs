@@ -1,0 +1,337 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
+using SidMixMe;
+using SidMixMe.Audio;
+using SidMixMe.Gui;
+using SidMixMe.Mixing;
+using Avalonia.Media.Imaging;
+
+/// <summary>Works the real window with mouse and keys, without a screen, and saves pictures of it.</summary>
+internal static class GuiChecks
+{
+    private static int _failures;
+    private static string _folder = "";
+    private static MainWindow _window = null!;
+
+    public static int Run(string[] args)
+    {
+        _folder = args[0];
+        Directory.CreateDirectory(_folder);
+        Environment.SetEnvironmentVariable(AppFolders.OverrideVariable, Path.Combine(_folder, "data"));
+        Settings settings = Settings.Load();
+        if (args.Length < 3)
+        {
+            // Without real tunes, on a build server: two made here, found in a folder of one's own.
+            string own = Path.Combine(_folder, "tunes");
+            Directory.CreateDirectory(own);
+            args = [_folder, Path.Combine(own, "First_Beat.sid"), Path.Combine(own, "Second_Beat.sid")];
+            foreach (string file in args[1..])
+                File.WriteAllBytes(file, MixChecks.Tune(beat: true));
+            (settings.HvscFolder, settings.Folders) = (null, [own]);
+            settings.Save();
+        }
+        // The collection is the one the first tune is from.
+        string tune = Path.GetFullPath(args[1]);
+        int music = tune.IndexOf($"{Path.DirectorySeparatorChar}MUSICIANS", StringComparison.Ordinal);
+        if (music > 0)
+        {
+            settings.HvscFolder = tune[..music];
+            settings.Save();
+        }
+        AppBuilder.Configure<GuiApp>().UseSkia().WithInterFont()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        _window = new MainWindow { Width = 1360, Height = 860 };
+        _window.Show();
+        try { Steps(args[1], args[2]); }
+        finally { typeof(MainWindow).GetField("_closing", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(_window, true); _window.Close(); }
+        Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} failed.");
+        return _failures == 0 ? 0 : 1;
+    }
+
+    private static T Named<T>(string name) where T : Control => _window.GetVisualDescendants().OfType<T>().First(c => c.Name == name);
+
+    private static void Steps(string first, string second)
+    {
+        TimelineView timeline = Named<TimelineView>("Timeline");
+        MixDocument document = timeline.Document!;
+        Picture("1-empty");
+        timeline.Document!.Add(first);
+        document.Add(second);
+        // A minute of each is enough here.
+        document.Edit(() =>
+        {
+            foreach (Clip clip in document.Mix.Clips)
+                clip.Length = clip.Out = 60;
+            document.Mix.Clips[1].Start = 50;
+        });
+        timeline.ZoomToFit();
+        Clip a = document.Mix.Clips[0], b = document.Mix.Clips[1];
+        Check($"the second tune overlaps the first (at {b.Start:F1} s, first ends {MixPlan.EndOf(a):F1} s)", b.Lane == 1 && b.Start < MixPlan.EndOf(a));
+        Wait(0.5);
+        Picture("2-rendering");
+        var clock = Stopwatch.StartNew();
+        short[][] early4 = [];
+        double earlyRate = 0;
+        if (document.Stems.Peek(a).Sound is not { IsLive: false })
+        {
+            bool early = WaitFor(() => document.Stems.Peek(a).Sound is { IsLive: true } live && live.Track(0).Length > 2 * 44100, 240);
+            Check($"playable after {clock.Elapsed.TotalSeconds:F1} s, while it is rendered", early);
+            Key(PhysicalKey.Space);
+            Wait(1.5);
+            Check($"plays meanwhile, at {document.Player.Position:F2} s, peak {document.Player.TakePeak():F2}", document.Player.IsPlaying && document.Player.TakePeak() >= 0);
+            Key(PhysicalKey.Space);
+            Picture("2b-growing");
+            StemSet growing = document.Stems.Peek(a).Sound!;
+            early4 = [.. Enumerable.Range(0, 4).Select(t => growing.Track(t).ToArray())];
+            earlyRate = growing.SamplesPerSecond;
+        }
+        bool rendered = WaitFor(() => document.Stems.Peek(a).Sound is { IsLive: false } && document.Stems.Peek(b).Sound is { IsLive: false }, 300);
+        Check($"both rendered after {clock.Elapsed.TotalSeconds:F0} s ({a.Length + b.Length:F0} s of music)", rendered);
+        if (rendered && early4.Length > 0)
+        {
+            StemSet final = document.Stems.Peek(a).Sound!;
+            Check($"what played early ({early4[0].Length} samples) equals the final tracks",
+                Enumerable.Range(0, 4).All(t => final.Track(t).StartsWith(early4[t])));
+            Check($"rate {earlyRate:F2}, finally {final.SamplesPerSecond:F2}", Math.Abs(earlyRate - final.SamplesPerSecond) < 1.5);
+        }
+        WaitFor(() => !document.IsAnalysing(document.Mix.Clips[0]) && !document.IsAnalysing(document.Mix.Clips[1]), 120);
+        Check($"beat and key: {a.Bpm:F2} {a.Key}, {b.Bpm:F2} {b.Key}", a.Bpm is not null && b.Bpm is not null);
+        Picture("3-two-tunes");
+
+        // Placing: drag the second tune by its title.
+        double start = b.Start;
+        Point title = At(timeline, b, 0.5, 9);
+        Drag(timeline, title, title + new Point(-60, 0), RawInputModifiers.Shift);
+        Check($"dragged from {start:F2} to {b.Start:F2} s", Math.Abs(b.Start - (start - 60 / timeline.Scale)) < 0.2);
+        Key(PhysicalKey.Z, RawInputModifiers.Control);
+        b = document.Mix.Clips[1];
+        a = document.Mix.Clips[0];
+        Check("undo puts it back", b.Start == start);
+        Key(PhysicalKey.Y, RawInputModifiers.Control);
+        (a, b) = (document.Mix.Clips[0], document.Mix.Clips[1]);
+        Check("redo moves it again", b.Start != start);
+
+        // Trimming: both ends of the second tune, then back.
+        double was = b.Start, wasEnd = MixPlan.EndOf(b), dragged = 80 / timeline.Scale;
+        Drag(timeline, At(timeline, b, 1, 9) - new Point(2, 0), At(timeline, b, 1, 9) - new Point(82, 0), RawInputModifiers.Shift);
+        Check($"right end trimmed by {wasEnd - MixPlan.EndOf(b):F2} s, start stays", Math.Abs(wasEnd - MixPlan.EndOf(b) - dragged) < 0.5 && b.Start == was);
+        double shorter = MixPlan.EndOf(b);
+        Drag(timeline, At(timeline, b, 0, 9) + new Point(2, 0), At(timeline, b, 0, 9) + new Point(82, 0), RawInputModifiers.Shift);
+        Check($"left end trimmed by {b.Start - was:F2} s, the rest keeps its place",
+            Math.Abs(b.Start - was - dragged) < 0.5 && Math.Abs(b.In - (b.Start - was)) < 0.01 && Math.Abs(MixPlan.EndOf(b) - shorter) < 0.01);
+        Drag(timeline, At(timeline, b, 1, 9) - new Point(2, 0), At(timeline, b, 1, 9) - new Point(42, 0));
+        double onBeat = (b.Out - b.FirstBeat) * b.Bpm!.Value / 60;
+        Check($"without Shift the end falls on a beat ({onBeat:F3})", Math.Abs(onBeat - Math.Round(onBeat)) < 0.01);
+        for (int i = 0; i < 3; i++) Key(PhysicalKey.Z, RawInputModifiers.Control);
+        (a, b) = (document.Mix.Clips[0], document.Mix.Clips[1]);
+        Check("trims undone", b.In == 0 && b.Start == was && Math.Abs(MixPlan.EndOf(b) - wasEnd) < 1e-6);
+
+        // Mute and solo in the strips: three strips below a header of 52.
+        Click(timeline, new Point(At(timeline, a, 0, 0).X + 13, At(timeline, a, 0, 52 + 14).Y));
+        Check("M mutes voice 1", a.Tracks[0].Mute && !a.Tracks[1].Mute);
+        Click(timeline, new Point(At(timeline, a, 0, 0).X + 32, At(timeline, a, 0, 52 + 28 + 14).Y));
+        Check("S solos voice 2", a.Tracks[1].Solo);
+        Picture("4-mute-solo");
+        Key(PhysicalKey.Z, RawInputModifiers.Control);
+        Key(PhysicalKey.Z, RawInputModifiers.Control);
+        (a, b) = (document.Mix.Clips[0], document.Mix.Clips[1]);
+        Check("both undone", !a.Tracks[0].Mute && !a.Tracks[1].Solo);
+
+        // A fade out on the header.
+        Key(PhysicalKey.Digit2);
+        Click(timeline, At(timeline, a, 0.7, 19));
+        Drag(timeline, At(timeline, a, 0.95, 24), At(timeline, a, 0.95, 49));
+        Check($"volume curve with {a.Volume.Points.Count} points, {a.Volume.At(a.Length * 0.95):F2} near the end", a.Volume.Points.Count == 4 && a.Volume.At(a.Length * 0.95) < 0.1);
+        Click(timeline, At(timeline, a, 0.5, 52 + 28 + 14));
+        Check("a voice has its own curve", a.Tracks[1].Volume.Points.Count == 3);
+        Picture("5-volume");
+
+        // Tempo: the end of the first tune gets faster.
+        Key(PhysicalKey.Digit3);
+        double end = MixPlan.EndOf(a);
+        Drag(timeline, At(timeline, a, 0.8, 35), At(timeline, a, 0.8, 28));
+        Check($"tempo curve: ends at {MixPlan.EndOf(a):F1} instead of {end:F1} s", a.Tempo.Points.Count == 3 && MixPlan.EndOf(a) < end - 0.5);
+        Check("the preview plays meanwhile", !document.Stems.Peek(a).IsExact && document.Player.Plan.Length > 0);
+        Picture("6-tempo");
+
+        // A loop on voice 3 of the second tune and one for the whole of it.
+        Key(PhysicalKey.Digit4);
+        for (int i = 0; i < 4; i++) timeline.Zoom(1.5, At(timeline, b, 0.3, 0).X);
+        timeline.OffsetX = b.Start - 2;
+        Drag(timeline, OnClip(timeline, b, 10, 52 + 56 + 14), OnClip(timeline, b, 14, 52 + 56 + 14));
+        VoiceLoop? voice = b.Tracks[2].Loop;
+        double beat = 60 / b.Bpm!.Value;
+        Check($"voice loop {voice?.From:F2} to {voice?.To:F2}, {(voice?.To - voice?.From) / beat:F2} beats, until {voice?.Until:F1}",
+            voice is not null && Math.Abs((voice.To - voice.From) / beat - Math.Round((voice.To - voice.From) / beat)) < 0.01 && voice.Until == b.Out);
+        double length = b.Out;
+        Drag(timeline, OnClip(timeline, b, 4, 35), OnClip(timeline, b, 8, 35));
+        TuneLoop? whole = b.Loop;
+        Check($"tune loop {whole?.From:F2} to {whole?.To:F2} × {whole?.Times}; the clip grows by {b.Out - length:F2} s", whole is { Times: 2 } && Math.Abs(b.Out - length - (whole.To - whole.From)) < 1e-6);
+        Picture("7-loops");
+        Click(timeline, OnClip(timeline, b, 5, 35), MouseButton.Right);
+        Check("right-click removes it", b.Loop is null && Math.Abs(b.Out - length) < 1e-6);
+
+        document.MatchLeader(b);
+        double heard = b.Bpm!.Value * b.Speed;
+        Check($"matched tempo {heard:F2} BPM", b.Speed is > 0.7 and < 1.42);
+        Picture("8-matched");
+
+        // Playing, on whatever device this computer has.
+        Key(PhysicalKey.Digit1);
+        Click(timeline, new Point(300, 10));
+        double from = timeline.ToSeconds(300);
+        Key(PhysicalKey.Space);
+        bool plays = WaitFor(() => document.Player.IsPlaying, 5);
+        clock.Restart();
+        float heardPeak = 0;
+        for (int i = 0; i < 6; i++)
+        {
+            WaitFor(() => { heardPeak = Math.Max(heardPeak, document.Player.TakePeak()); return false; }, 0.5);
+            Console.WriteLine($"      after {clock.Elapsed.TotalSeconds:F2} s at {document.Player.Position - from:F2}, underruns {document.Player.Underruns}");
+        }
+        double moved = document.Player.Position - from;
+        Check($"playing: {moved:F2} s in {clock.Elapsed.TotalSeconds:F2} s, peak {heardPeak:F2}", plays && heardPeak > 0.01 && clock.Elapsed.TotalSeconds - moved is > -0.1 and < 1);
+        Key(PhysicalKey.Space);
+        Check("space stops", WaitFor(() => !document.Player.IsPlaying, 3));
+
+        // Search, on what is there already.
+        TextBox search = Named<TextBox>("SearchBox");
+        string name = Path.GetFileNameWithoutExtension(first);
+        search.Text = name.Replace('_', ' ');
+        ListBox list = Named<ListBox>("TuneList");
+        Check($"search finds {name}", WaitFor(() => list.Items.OfType<TuneItem>().Any(t => t.File.EndsWith(name + ".sid")), 20));
+        Console.WriteLine($"      {Named<TextBlock>("SearchStatus").Text}");
+        Picture("9-search");
+
+        // Listening to a tune of the list, and adding it.
+        list.SelectedIndex = 0;
+        document.Player.TakePeak();
+        Named<Button>("ListenButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Check("Listen plays the marked tune", WaitFor(() => document.Player.IsAuditioning, 5));
+        float loudest = 0;
+        WaitFor(() => (loudest = Math.Max(loudest, document.Player.TakePeak())) > 0.01, 4);
+        Check($"and it can be heard, peak {loudest:F2}", loudest > 0.01);
+        Named<Button>("ListenButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Check("again stops it", WaitFor(() => !document.Player.IsAuditioning, 3));
+
+        string wav = Path.Combine(_folder, "check.wav");
+        clock.Restart();
+        Task export = MixExport.ToWav(Mix.FromJson(document.Mix.ToJson()), document.Stems, wav, null, default);
+        bool written = WaitFor(() => export.IsCompleted, 300) && export.IsCompletedSuccessfully;
+        Check($"exported in {clock.Elapsed.TotalSeconds:F0} s", written);
+        double seconds = (new FileInfo(wav).Length - 44) / 4.0 / 44100;
+        Check($"the file has {seconds:F2} s, the mix {document.Player.Plan.Length:F2} s", Math.Abs(seconds - document.Player.Plan.Length) < 0.01);
+
+        // Dragging the tune out of the list onto the timeline.
+        ListBoxItem row = list.GetVisualDescendants().OfType<ListBoxItem>().First();
+        Point grab = row.TranslatePoint(new Point(40, 8), _window)!.Value, over = timeline.TranslatePoint(new Point(500, 330), _window)!.Value;
+        double place = timeline.ToSeconds(500);
+        // The system's own part between the two halves is not there without a screen.
+        DataTransfer? carried = null;
+        _window.StartDrag = (_, data) => { carried = data; return Task.CompletedTask; };
+        _window.MouseMove(grab);
+        _window.MouseDown(grab, MouseButton.Left);
+        for (int i = 1; i <= 3; i++)
+            _window.MouseMove(grab + new Point(0, -5 * i), RawInputModifiers.LeftMouseButton);
+        _window.MouseUp(grab, MouseButton.Left);
+        Check("a drag out of the list starts", carried is not null);
+        _window.DragDrop(over, RawDragEventType.DragEnter, carried!, DragDropEffects.Copy);
+        _window.DragDrop(over, RawDragEventType.DragOver, carried!, DragDropEffects.Copy);
+        Picture("10-dragging");
+        _window.DragDrop(over, RawDragEventType.Drop, carried!, DragDropEffects.Copy);
+        Wait(0.3);
+        Clip? dropped = document.Mix.Clips.ElementAtOrDefault(2);
+        Check($"dropped at {dropped?.Start:F2} s (wanted {place:F2}) on lane {dropped?.Lane}", dropped is not null && Math.Abs(dropped.Start - place) < 1 && dropped.Lane == 2);
+        Key(PhysicalKey.Z, RawInputModifiers.Control);
+        Check("undo takes it out", document.Mix.Clips.Count == 2);
+
+        string saved = Path.Combine(_folder, "check.sidmix");
+        Check("saved and opened again", document.Save(saved) && !document.IsModified && document.Open(saved) && document.Mix.Clips.Count == 2);
+    }
+
+    // ---- hands ---------------------------------------------------------------------
+
+    /// <summary>A place in a clip: share of its width, pixels from its top.</summary>
+    private static Point At(TimelineView timeline, Clip clip, double share, double down)
+    {
+        double from = timeline.ToX(clip.Start), to = timeline.ToX(MixPlan.EndOf(clip));
+        return new Point(from + (to - from) * share, Top(timeline, clip) + down);
+    }
+
+    private static Point OnClip(TimelineView timeline, Clip clip, double seconds, double down) =>
+        new(timeline.ToX(clip.Start + seconds), Top(timeline, clip) + down);
+
+    private static double Top(TimelineView timeline, Clip clip) =>
+        TimelineView.RulerHeight + 4 - timeline.OffsetY + (clip.Lane == 0 ? 0 : 52 + 28 * timeline.Document!.Mix.Clips.Where(c => c.Lane == 0).Max(c => Shown(timeline, c)) + 8);
+
+    private static int Shown(TimelineView timeline, Clip clip) =>
+        3 + (timeline.Document!.Stems.Peek(clip).Sound?.HasSamples[0] == true ? 1 : 0);
+
+    private static void Click(TimelineView timeline, Point at, MouseButton button = MouseButton.Left)
+    {
+        Point point = timeline.TranslatePoint(at, _window)!.Value;
+        _window.MouseMove(point);
+        _window.MouseDown(point, button);
+        _window.MouseUp(point, button);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Drag(TimelineView timeline, Point from, Point to, RawInputModifiers keys = RawInputModifiers.None)
+    {
+        Point a = timeline.TranslatePoint(from, _window)!.Value, b = timeline.TranslatePoint(to, _window)!.Value;
+        _window.MouseMove(a, keys);
+        _window.MouseDown(a, MouseButton.Left, keys);
+        for (int i = 1; i <= 8; i++)
+            _window.MouseMove(a + (b - a) * i / 8, keys | RawInputModifiers.LeftMouseButton);
+        _window.MouseUp(b, MouseButton.Left, keys);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Key(PhysicalKey key, RawInputModifiers modifiers = RawInputModifiers.None)
+    {
+        _window.KeyPressQwerty(key, modifiers);
+        _window.KeyReleaseQwerty(key, modifiers);
+        Dispatcher.UIThread.RunJobs();
+    }
+
+    private static void Wait(double seconds) => WaitFor(() => false, seconds);
+
+    private static bool WaitFor(Func<bool> done, double seconds)
+    {
+        var clock = Stopwatch.StartNew();
+        while (clock.Elapsed.TotalSeconds < seconds)
+        {
+            Pump();
+            if (done()) return true;
+        }
+        return done();
+    }
+
+    /// <summary>Runs the program's real event loop for a moment. RunJobs alone leaves timers waiting.</summary>
+    private static void Pump()
+    {
+        var frame = new DispatcherFrame();
+        using var end = new Timer(_ => Dispatcher.UIThread.Post(() => frame.Continue = false, DispatcherPriority.Background), null, 15, Timeout.Infinite);
+        Dispatcher.UIThread.PushFrame(frame);
+    }
+
+    private static void Picture(string name)
+    {
+        Dispatcher.UIThread.RunJobs();
+        AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+        using WriteableBitmap? frame = _window.CaptureRenderedFrame();
+        frame?.Save(Path.Combine(_folder, name + ".png"), PngBitmapEncoderOptions.Default);
+    }
+
+    private static void Check(string what, bool ok)
+    {
+        if (!ok) _failures++;
+        Console.WriteLine($"{(ok ? "ok   " : "FAIL ")} {what}");
+    }
+}

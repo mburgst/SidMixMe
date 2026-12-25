@@ -1,0 +1,100 @@
+using SidMixMe.Mixing;
+
+namespace SidMixMe.Audio;
+
+internal sealed record TrackPlan(int Index, bool Audible, Track Settings, Piece[] Pieces, float Left, float Right, int[]? FollowsVoices);
+
+internal sealed class ClipPlan
+{
+    public required Clip Clip { get; init; }
+    public required TimeMap Time { get; init; }
+    public required StemSet Sound { get; init; }
+    public required bool IsExact { get; init; }
+    public required TrackPlan[] Tracks { get; init; }
+    public double HeardIn { get; init; }
+    public double End { get; init; }
+
+    /// <summary>Played by stretching the original, until the exact rendering is there.</summary>
+    public bool Stretch => !IsExact && Clip.KeepPitch && Clip.ChangesTempo;
+
+    public double GainAt(TrackPlan track, double arranged)
+    {
+        if (!track.Audible)
+            return 0;
+        // The rest without samples belongs to the voices together: it is as loud as
+        // the quietest of them, and so gone as soon as one is missing.
+        double gain = double.MaxValue;
+        if (track.FollowsVoices is { } voices)
+        {
+            foreach (int v in voices)
+                gain = Math.Min(gain, Tracks[v].Audible ? Tracks[v].Settings.Gain * Tracks[v].Settings.Volume.At(arranged) : 0);
+        }
+        else
+            gain = track.Settings.Gain * track.Settings.Volume.At(arranged);
+        return gain * Clip.Gain * Clip.Volume.At(arranged);
+    }
+}
+
+/// <summary>A mix made ready for playing. It never changes; an edit makes a new one.</summary>
+public sealed class MixPlan
+{
+    public static readonly MixPlan Empty = new([], 1, 0);
+
+    internal ClipPlan[] Clips { get; }
+    internal double Gain { get; }
+
+    /// <summary>Seconds until the last clip ends.</summary>
+    public double Length { get; }
+
+    private MixPlan(ClipPlan[] clips, double gain, double length) => (Clips, Gain, Length) = (clips, gain, length);
+
+    public static MixPlan Create(Mix mix, StemService stems) => Create(mix, stems.Get);
+
+    public static MixPlan Create(Mix mix, Func<Clip, ClipSound> soundOf)
+    {
+        var plans = new List<ClipPlan>();
+        double length = 0;
+        bool anySolo = mix.Clips.Any(c => c.Solo);
+        foreach (Clip original in mix.Clips)
+        {
+            double end = EndOf(original);
+            length = Math.Max(length, end);
+            ClipSound sound = soundOf(original);
+            if (sound.Sound is null || original.Mute || anySolo && !original.Solo)
+                continue;
+
+            Clip clip = original.Copy();
+            while (clip.Tracks.Count < sound.Sound.TrackCount)
+                clip.Tracks.Add(new Track());
+            var time = new TimeMap(clip.Speed, clip.Tempo);
+            bool voiceSolo = clip.Tracks.Any(t => t.Solo);
+            int chips = sound.Sound.TrackCount / Clip.TracksPerChip;
+            var tracks = new TrackPlan[sound.Sound.TrackCount];
+            for (int i = 0; i < tracks.Length; i++)
+            {
+                int chip = i / Clip.TracksPerChip, first = chip * Clip.TracksPerChip;
+                bool follows = i % Clip.TracksPerChip == 3 && !sound.Sound.HasSamples[chip];
+                Track settings = clip.Tracks[i];
+                bool audible = follows || !settings.Mute && (!voiceSolo || settings.Solo);
+                // One chip plays in the middle. Of several, the first leans left, the second right.
+                (float left, float right) = chips == 1 ? (1f, 1f) : chip == 0 ? (0.75f, 0.35f) : chip == 1 ? (0.35f, 0.75f) : (0.5f, 0.5f);
+                Piece[] pieces = sound.IsExact
+                    ? [new Piece(0, sound.Sound.Seconds, 0)]
+                    : Arrangement.Of(clip, settings.Loop);
+                tracks[i] = new TrackPlan(i, audible, settings, pieces, left, right, follows ? [first, first + 1, first + 2] : null);
+            }
+            plans.Add(new ClipPlan
+            {
+                Clip = clip, Time = time, Sound = sound.Sound, IsExact = sound.IsExact, Tracks = tracks,
+                HeardIn = time.ToHeard(clip.In), End = end
+            });
+        }
+        return new MixPlan([.. plans], mix.Gain, length);
+    }
+
+    public static double EndOf(Clip clip)
+    {
+        var time = new TimeMap(clip.Speed, clip.Tempo);
+        return clip.Start + time.ToHeard(clip.Out) - time.ToHeard(clip.In);
+    }
+}

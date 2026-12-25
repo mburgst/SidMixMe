@@ -1,0 +1,893 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Media;
+using SidMixMe.Audio;
+using SidMixMe.Mixing;
+
+namespace SidMixMe.Gui;
+
+internal enum EditMode { Move, Volume, Tempo, Loop }
+
+/// <summary>
+/// The timeline: lanes with clips, each clip a header for the whole tune and a strip
+/// for every voice. It draws itself and does the mouse work; the playhead is another
+/// control on top, so that playing does not redraw all of this.
+/// </summary>
+internal sealed class TimelineView : Control
+{
+    public const double RulerHeight = 26;
+    private const double HeaderHeight = 52, TitleHeight = 18, StripHeight = 28, LaneGap = 8, EmptyLane = 60;
+    private const double Grip = 6, PointRadius = 4.5, ButtonSize = 16;
+    private const double MaxVolume = 1.25, MinTempo = 0.5, MaxTempo = 2;
+
+    private static readonly IBrush Back = Brush.Parse("#0F0A02"), LaneBack = Brush.Parse("#160E03"), ClipBack = Brush.Parse("#2A1C07"),
+        SelectedBack = Brush.Parse("#3A270A"), StripBack = Brush.Parse("#1C1305"), Wave = Brush.Parse("#C48F33"), WaveOff = Brush.Parse("#5A4014"),
+        Text = Brush.Parse("#FFCB66"), Soft = Brush.Parse("#C99A45"), Accent = Brush.Parse("#FFB000"), Dark = Brush.Parse("#1A1104"),
+        LoopFill = Brush.Parse("#40FFB000"), RepeatFill = Brush.Parse("#1CFFB000"), MuteOn = Brush.Parse("#FF7A5C"), ButtonBack = Brush.Parse("#4A340E"),
+        CurveBrush = Brush.Parse("#FFF0C8"), ErrorText = Brush.Parse("#FF7A5C");
+    private static readonly Pen Line = new(Brush.Parse("#4A340E")), BeatLine = new(Brush.Parse("#30FFCB66")), BarLine = new(Brush.Parse("#60FFCB66")),
+        CurvePen = new(CurveBrush, 1.6), LoopPen = new(Accent, 1.5), SelectedPen = new(Accent, 1.5), UnityPen = new(Brush.Parse("#50FFF0C8"), 1, DashStyle.Dash);
+    private static readonly Typeface Face = new("Inter, $Default");
+
+    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead }
+
+    /// <param name="Track">-1 for the header.</param>
+    private readonly record struct Hit(Clip Clip, int Track, Rect Strip);
+
+    private MixDocument? _document;
+    private double _scale = 12, _offsetX, _offsetY;
+    private Drag _drag;
+    private Clip? _clip;
+    private int _track;
+    private Point _pressed;
+    private double _grabbed, _anchor, _originalStart, _originalIn, _originalOut;
+    private int _originalLane;
+    private Curve? _curve;
+    private CurvePoint? _point;
+    private double? _dropAt;
+    private int _dropLane;
+
+    public MixDocument? Document
+    {
+        get => _document;
+        set
+        {
+            _document = value;
+            if (value is not null)
+                value.Changed += InvalidateVisual;
+        }
+    }
+
+    public EditMode Mode { get; private set; }
+    public bool SnapToBeat { get; set; } = true;
+
+    /// <summary>Seconds at the left edge.</summary>
+    public double OffsetX { get => _offsetX; set { _offsetX = Math.Max(0, value); Moved(); } }
+    public double OffsetY { get => _offsetY; set { _offsetY = Math.Max(0, value); Moved(); } }
+
+    /// <summary>Pixels for a second.</summary>
+    public double Scale => _scale;
+
+    public event Action? ViewChanged;
+    public event Action<double>? SeekRequested;
+    public event Action<string>? Hint;
+
+    public TimelineView()
+    {
+        ClipToBounds = true;
+        Focusable = true;
+    }
+
+    private void Moved()
+    {
+        InvalidateVisual();
+        ViewChanged?.Invoke();
+    }
+
+    public void SetMode(EditMode mode)
+    {
+        Mode = mode;
+        InvalidateVisual();
+        Hint?.Invoke(mode switch
+        {
+            EditMode.Volume => "Volume: click a tune's header or a voice to set a point, drag it, right-click removes it.",
+            EditMode.Tempo => "Tempo: click a tune's header to set a point, drag it, right-click removes it.",
+            EditMode.Loop => "Loop: drag across a voice, or across the header for the whole tune. Drag its edges and its end, right-click removes it.",
+            _ => "Drag tunes to place them and their edges to trim. Shift turns snapping off, Ctrl and the wheel zoom."
+        });
+    }
+
+    public void Zoom(double factor, double atX)
+    {
+        double seconds = _offsetX + atX / _scale;
+        _scale = Math.Clamp(_scale * factor, 0.5, 2000);
+        _offsetX = Math.Max(0, seconds - atX / _scale);
+        Moved();
+    }
+
+    public void ZoomToFit()
+    {
+        double length = _document?.Mix.Clips.Select(MixPlan.EndOf).DefaultIfEmpty(60).Max() ?? 60;
+        _scale = Math.Clamp((Bounds.Width - 20) / length, 0.5, 2000);
+        _offsetX = 0;
+        Moved();
+    }
+
+    public double ToX(double seconds) => (seconds - _offsetX) * _scale;
+    public double ToSeconds(double x) => _offsetX + x / _scale;
+
+    // ---- layout ----------------------------------------------------------------
+
+    private static double HeightOf(Clip clip) => HeaderHeight + clip.Tracks.Count(IsShown(clip)) * StripHeight;
+
+    /// <summary>The rest of a chip gets a strip only when the tune plays samples.</summary>
+    private static Func<Track, bool> IsShown(Clip clip) => track => IsShown(clip, clip.Tracks.IndexOf(track));
+
+    private static readonly Dictionary<string, bool[]> SamplesOf = [];
+
+    private static bool IsShown(Clip clip, int track) =>
+        track % Mixing.Clip.TracksPerChip != 3 || SamplesOf.TryGetValue(clip.File + "|" + clip.Song, out bool[]? has) && track / 4 < has.Length && has[track / 4];
+
+    private int LaneCount => (_document?.Mix.Clips.Select(c => c.Lane).DefaultIfEmpty(-1).Max() ?? -1) + 2;
+
+    private double LaneHeight(int lane) =>
+        (_document?.Mix.Clips.Where(c => c.Lane == lane).Select(HeightOf).DefaultIfEmpty(EmptyLane).Max() ?? EmptyLane) + LaneGap;
+
+    private double LaneTop(int lane) => RulerHeight + 4 - _offsetY + Enumerable.Range(0, lane).Sum(LaneHeight);
+
+    private int LaneAt(double y)
+    {
+        int lane = 0;
+        while (lane < LaneCount - 1 && y >= LaneTop(lane + 1))
+            lane++;
+        return lane;
+    }
+
+    /// <summary>The height of all lanes, for the scroll bar.</summary>
+    public double ContentHeight => RulerHeight + 4 + Enumerable.Range(0, LaneCount).Sum(LaneHeight);
+
+    private Rect Area(Clip clip)
+    {
+        double left = ToX(clip.Start);
+        return new Rect(left, LaneTop(clip.Lane), Math.Max(4, ToX(MixPlan.EndOf(clip)) - left), HeightOf(clip));
+    }
+
+    private static IEnumerable<(int Track, Rect Strip)> Strips(Clip clip, Rect area)
+    {
+        yield return (-1, new Rect(area.X, area.Y, area.Width, HeaderHeight));
+        double y = area.Y + HeaderHeight;
+        for (int i = 0; i < clip.Tracks.Count; i++)
+        {
+            if (!IsShown(clip, i))
+                continue;
+            yield return (i, new Rect(area.X, y, area.Width, StripHeight));
+            y += StripHeight;
+        }
+    }
+
+    /// <summary>The part of a strip that holds waveform and curve.</summary>
+    private static Rect Plot(int track, Rect strip) => track < 0
+        ? new Rect(strip.X, strip.Y + TitleHeight, strip.Width, strip.Height - TitleHeight - 2)
+        : new Rect(strip.X, strip.Y + 2, strip.Width, strip.Height - 4);
+
+    /// <summary>Mute and solo stay in view when the clip begins left of the window.</summary>
+    private static (Rect Mute, Rect Solo) Buttons(Rect strip)
+    {
+        double x = Math.Max(strip.X, 0) + 5, y = strip.Y + (strip.Height > HeaderHeight - 1 ? 2 : (strip.Height - ButtonSize) / 2);
+        return (new Rect(x, y, ButtonSize, ButtonSize), new Rect(x + ButtonSize + 3, y, ButtonSize, ButtonSize));
+    }
+
+    private Hit? HitTest(Point at)
+    {
+        if (_document is null || at.Y < RulerHeight)
+            return null;
+        // The last one drawn lies on top.
+        foreach (Clip clip in DrawOrder().Reverse())
+        {
+            Rect area = Area(clip);
+            if (!area.Inflate(new Thickness(Grip / 2, 0)).Contains(at))
+                continue;
+            foreach ((int track, Rect strip) in Strips(clip, area))
+                if (at.Y >= strip.Y && at.Y < strip.Bottom)
+                    return new Hit(clip, track, strip);
+        }
+        return null;
+    }
+
+    private IEnumerable<Clip> DrawOrder() => _document!.Mix.Clips.OrderBy(c => c.Id == _document.SelectedId);
+
+    // ---- drawing ----------------------------------------------------------------
+
+    public override void Render(DrawingContext context)
+    {
+        context.FillRectangle(Back, new Rect(Bounds.Size));
+        if (_document is null)
+            return;
+
+        for (int lane = 0; lane < LaneCount; lane++)
+            context.FillRectangle(LaneBack, new Rect(0, LaneTop(lane), Bounds.Width, LaneHeight(lane) - LaneGap));
+        foreach (Clip clip in DrawOrder())
+        {
+            Rect area = Area(clip);
+            if (area.Right >= 0 && area.X <= Bounds.Width)
+                DrawClip(context, clip, area);
+        }
+        if (_document.Mix.Clips.Count == 0)
+        {
+            FormattedText empty = Format("Drag tunes here from the browser below", 15, Soft);
+            context.DrawText(empty, new Point((Bounds.Width - empty.Width) / 2, Bounds.Height / 2 - 10));
+        }
+        if (_dropAt is double drop)
+            context.DrawRectangle(LoopFill, LoopPen, new Rect(ToX(drop), LaneTop(_dropLane), 120, HeaderHeight));
+        DrawRuler(context);
+    }
+
+    private void DrawRuler(DrawingContext context)
+    {
+        context.FillRectangle(Dark, new Rect(0, 0, Bounds.Width, RulerHeight));
+        double[] steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
+        double step = steps.FirstOrDefault(s => s * _scale >= 70, 1200);
+        for (double at = Math.Floor(_offsetX / step) * step; ToX(at) < Bounds.Width; at += step)
+        {
+            double x = Math.Round(ToX(at)) + 0.5;
+            context.DrawLine(Line, new Point(x, 12), new Point(x, RulerHeight));
+            context.DrawText(Format(Clock(at, step < 1), 11, Soft), new Point(x + 4, 5));
+        }
+        context.DrawLine(Line, new Point(0, RulerHeight), new Point(Bounds.Width, RulerHeight));
+    }
+
+    public static string Clock(double seconds, bool tenths)
+    {
+        long all = (long)Math.Round(seconds * 10);
+        return $"{all / 600}:{all / 10 % 60:00}{(tenths ? $".{all % 10}" : "")}";
+    }
+
+    private void DrawClip(DrawingContext context, Clip clip, Rect area)
+    {
+        bool selected = clip.Id == _document!.SelectedId;
+        ClipSound sound = _document.Stems.Peek(clip);
+        if (sound.Sound is { } stems)
+        {
+            SamplesOf[clip.File + "|" + clip.Song] = stems.HasSamples;
+            stems.UpdatePeaks();
+        }
+
+        using DrawingContext.PushedState _ = context.PushClip(new RoundedRect(area, 5));
+        context.FillRectangle(selected ? SelectedBack : ClipBack, area);
+        var time = new TimeMap(clip.Speed, clip.Tempo);
+        double heardIn = time.ToHeard(clip.In);
+        StemSet? original = sound.IsExact ? _document.Stems.Peek(Plain(clip)).Sound : sound.Sound;
+        bool voiceSolo = clip.Tracks.Any(t => t.Solo);
+        bool anySolo = _document.Mix.Clips.Any(c => c.Solo);
+        bool clipOn = !clip.Mute && (!anySolo || clip.Solo);
+
+        foreach ((int track, Rect strip) in Strips(clip, area))
+        {
+            Rect plot = Plot(track, strip);
+            if (track >= 0)
+                context.FillRectangle(StripBack, plot);
+            Track? voice = track < 0 ? null : clip.Tracks[track];
+            bool on = clipOn && (voice is null || !voice.Mute && (!voiceSolo || voice.Solo));
+            if (original is not null)
+                DrawWave(context, clip, time, heardIn, original, track, plot, on ? Wave : WaveOff);
+        }
+        DrawBeats(context, clip, time, heardIn, area);
+        foreach ((int track, Rect strip) in Strips(clip, area))
+        {
+            DrawLoop(context, clip, time, heardIn, track, Plot(track, strip));
+            DrawCurve(context, clip, time, heardIn, track, Plot(track, strip));
+            DrawLabels(context, clip, track, strip, sound);
+        }
+        if (selected)
+            context.DrawRectangle(null, SelectedPen, new RoundedRect(area.Deflate(0.75), 5));
+    }
+
+    /// <summary>The clip as it is before tempo and loops: the waveform is drawn from that.</summary>
+    private static Clip Plain(Clip clip) => new() { File = clip.File, Song = clip.Song, Length = clip.Length, Title = clip.Title };
+
+    private void DrawWave(DrawingContext context, Clip clip, TimeMap time, double heardIn, StemSet stems, int track, Rect plot, IBrush brush)
+    {
+        int from = (int)Math.Max(plot.X, 0), to = (int)Math.Min(plot.Right, Bounds.Width);
+        if (to <= from)
+            return;
+        Piece[] pieces = Arrangement.Of(clip, track < 0 ? null : clip.Tracks[track].Loop);
+        double middle = plot.Center.Y, half = plot.Height / 2;
+        var geometry = new StreamGeometry();
+        using (StreamGeometryContext path = geometry.Open())
+        {
+            double Tune(int x)
+            {
+                double arranged = time.ToArranged(ToSeconds(x) - clip.Start + heardIn);
+                foreach (Piece piece in pieces)
+                    if (arranged < piece.To)
+                        return piece.Source < 0 ? -1 : piece.Source + arranged - piece.From;
+                return -1;
+            }
+
+            double at = Tune(from);
+            for (int x = from; x < to; x++)
+            {
+                double next = Tune(x + 1);
+                // Over a loop's jump the next position lies elsewhere.
+                double end = next > at && next - at < 5 ? next : at + 0.01;
+                double height = at < 0 ? 0 : Peak(stems, track, at, end) * half;
+                if (height >= 0.4)
+                {
+                    path.BeginFigure(new Point(x, middle - height), true);
+                    path.LineTo(new Point(x + 1, middle - height));
+                    path.LineTo(new Point(x + 1, middle + height));
+                    path.LineTo(new Point(x, middle + height));
+                    path.EndFigure(true);
+                }
+                at = next;
+            }
+        }
+        context.DrawGeometry(brush, null, geometry);
+    }
+
+    private static double Peak(StemSet stems, int track, double from, double to)
+    {
+        int first = (int)(from * StemSet.PeaksPerSecond), last = Math.Max(first, (int)(to * StemSet.PeaksPerSecond) - 1);
+        double Of(int index)
+        {
+            short[] peaks = stems.Peaks[index];
+            int peak = 0;
+            for (int i = first; i <= last && i < peaks.Length; i++)
+                peak = Math.Max(peak, peaks[i]);
+            return peak / 32768.0;
+        }
+
+        // One voice reaches about a third of what a chip can give.
+        if (track >= 0)
+            return track < stems.TrackCount ? Math.Min(1, Of(track) * 2.6) : 0;
+        double sum = 0;
+        for (int i = 0; i < stems.TrackCount; i++)
+            sum += Of(i);
+        return Math.Min(1, sum * 1.1 / (stems.TrackCount / Mixing.Clip.TracksPerChip));
+    }
+
+    private void DrawBeats(DrawingContext context, Clip clip, TimeMap time, double heardIn, Rect area)
+    {
+        if (clip.Bpm is not double bpm)
+            return;
+        double beat = 60 / bpm;
+        if (beat * _scale / time.TempoAt(clip.In) < 7)
+            return;
+        double left = time.ToArranged(ToSeconds(Math.Max(0, area.X)) - clip.Start + heardIn);
+        double right = time.ToArranged(ToSeconds(Math.Min(Bounds.Width, area.Right)) - clip.Start + heardIn);
+        for (double at = left; at <= right;)
+        {
+            double tune = clip.ToTune(at);
+            double number = Math.Ceiling((tune - clip.FirstBeat) / beat - 1e-6);
+            double line = at + clip.FirstBeat + number * beat - tune;
+            // Behind a loop's jump the grid starts anew.
+            if (clip.Loop is { } loop && at < loop.To + (loop.Times - 1) * (loop.To - loop.From))
+            {
+                double length = loop.To - loop.From;
+                double jump = loop.To + Math.Max(0, Math.Floor((at - loop.To) / length + 1 + 1e-9)) * length;
+                if (line > jump && jump > at)
+                {
+                    at = jump;
+                    continue;
+                }
+            }
+            double x = Math.Round(ToX(clip.Start + time.ToHeard(line) - heardIn)) + 0.5;
+            context.DrawLine((long)number % 4 == 0 ? BarLine : BeatLine, new Point(x, area.Y + TitleHeight), new Point(x, area.Bottom));
+            at = line + beat / 2;
+        }
+    }
+
+    private void DrawLoop(DrawingContext context, Clip clip, TimeMap time, double heardIn, int track, Rect plot)
+    {
+        if (LoopOf(clip, track) is not (double from, double to, double end))
+            return;
+        double X(double arranged) => ToX(clip.Start + time.ToHeard(arranged) - heardIn);
+        context.FillRectangle(LoopFill, new Rect(new Point(X(from), plot.Y), new Point(X(to), plot.Bottom)));
+        context.FillRectangle(RepeatFill, new Rect(new Point(X(to), plot.Y), new Point(Math.Max(X(to), X(end)), plot.Bottom)));
+        foreach (double edge in new[] { from, to, end })
+            context.DrawLine(LoopPen, new Point(X(edge), plot.Y), new Point(X(edge), plot.Bottom));
+        double count = (end - from) / (to - from);
+        FormattedText label = Format($"× {count:0.#}", 11, Accent);
+        context.DrawText(label, new Point(X(to) + 4, plot.Bottom - label.Height - 1));
+    }
+
+    /// <summary>A loop in arranged time, the tune's own as well as a voice's.</summary>
+    private static (double From, double To, double End)? LoopOf(Clip clip, int track) => track < 0
+        ? clip.Loop is { } loop ? (loop.From, loop.To, loop.From + loop.Times * (loop.To - loop.From)) : null
+        : clip.Tracks[track].Loop is { } voice ? (voice.From, voice.To, voice.Until) : null;
+
+    private Curve? CurveOf(Clip clip, int track) => Mode switch
+    {
+        EditMode.Volume => track < 0 ? clip.Volume : clip.Tracks[track].Volume,
+        EditMode.Tempo when track < 0 => clip.Tempo,
+        _ => null
+    };
+
+    private double ToY(double value, Rect plot) => Mode == EditMode.Tempo
+        ? plot.Bottom - Math.Log2(Math.Clamp(value, MinTempo, MaxTempo) / MinTempo) / Math.Log2(MaxTempo / MinTempo) * plot.Height
+        : plot.Bottom - Math.Clamp(value, 0, MaxVolume) / MaxVolume * plot.Height;
+
+    private double ToValue(double y, Rect plot)
+    {
+        double share = Math.Clamp((plot.Bottom - y) / plot.Height, 0, 1);
+        double value = Mode == EditMode.Tempo ? MinTempo * Math.Pow(MaxTempo / MinTempo, share) : share * MaxVolume;
+        // The original is easy to hit.
+        return Math.Abs(ToY(1, plot) - y) < 3 ? 1 : value;
+    }
+
+    private void DrawCurve(DrawingContext context, Clip clip, TimeMap time, double heardIn, int track, Rect plot)
+    {
+        // Fades are worth seeing in every mode, tempo and empty curves in their own.
+        bool own = CurveOf(clip, track) is not null;
+        if (!own)
+            return;
+        Curve curve = CurveOf(clip, track)!;
+        double unity = ToY(1, plot);
+        context.DrawLine(UnityPen, new Point(Math.Max(0, plot.X), unity), new Point(Math.Min(Bounds.Width, plot.Right), unity));
+        if (curve.IsEmpty)
+            return;
+
+        // Straight in the tune's time, so bent where the tempo changes.
+        int from = (int)Math.Max(plot.X, 0), to = (int)Math.Min(plot.Right, Bounds.Width);
+        Point? last = null;
+        for (int x = from; x <= to; x += 3)
+        {
+            var point = new Point(x, ToY(curve.At(time.ToArranged(ToSeconds(x) - clip.Start + heardIn)), plot));
+            if (last is { } start)
+                context.DrawLine(CurvePen, start, point);
+            last = point;
+        }
+        foreach (CurvePoint point in curve.Points)
+        {
+            var center = new Point(ToX(clip.Start + time.ToHeard(point.At) - heardIn), ToY(point.Value, plot));
+            context.DrawEllipse(point == _point ? Accent : CurveBrush, null, center, PointRadius, PointRadius);
+        }
+        if (_drag == Drag.Point && _clip == clip && _track == track && _point is not null)
+        {
+            string value = Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{_point.Value * clip.Speed * bpm:F1} BPM" : $"{_point.Value:P0}";
+            double x = ToX(clip.Start + time.ToHeard(_point.At) - heardIn);
+            context.DrawText(Format(value, 11, Accent), new Point(x + 8, Math.Clamp(ToY(_point.Value, plot) - 7, plot.Y, plot.Bottom - 14)));
+        }
+    }
+
+    private static void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound)
+    {
+        (Rect mute, Rect solo) = Buttons(strip);
+        Track? voice = track < 0 ? null : clip.Tracks[track];
+        DrawButton(context, mute, "M", voice?.Mute ?? clip.Mute, MuteOn);
+        DrawButton(context, solo, "S", voice?.Solo ?? clip.Solo, Accent);
+        double x = solo.Right + 6;
+        if (track >= 0)
+        {
+            string chip = clip.Tracks.Count > Mixing.Clip.TracksPerChip ? $"{track / Mixing.Clip.TracksPerChip + 1}." : "";
+            FormattedText name = Format(track % 4 == 3 ? $"{chip}samples" : $"{chip}{track % 4 + 1}", 11, Text);
+            // The wave runs behind it.
+            context.FillRectangle(StripBack, new Rect(mute.X - 2, strip.Y + 1, x + name.Width + 5 - mute.X, strip.Height - 3));
+            DrawButton(context, mute, "M", voice!.Mute, MuteOn);
+            DrawButton(context, solo, "S", voice.Solo, Accent);
+            context.DrawText(name, new Point(x, strip.Y + 7));
+            return;
+        }
+
+        FormattedText title = Format(clip.Title, 12, Text, FontWeight.SemiBold);
+        context.DrawText(title, new Point(x, strip.Y + 2));
+        x += title.Width + 10;
+        string facts = string.Join("  ", new[]
+        {
+            clip.Bpm is double bpm ? $"{bpm * clip.Speed * clip.Tempo.At(clip.In):F1} BPM" : null,
+            TuneKey(clip)
+        }.OfType<string>());
+        FormattedText detail = Format(facts, 11, Soft);
+        context.DrawText(detail, new Point(x, strip.Y + 3));
+        x += detail.Width + 10;
+        if (sound.Error is { } error)
+            context.DrawText(Format(error, 11, ErrorText), new Point(x, strip.Y + 3));
+        else if (sound.Sound is not { IsLive: false })
+            context.DrawText(Format($"rendering {sound.Progress:P0}", 11, Accent), new Point(x, strip.Y + 3));
+    }
+
+    /// <summary>The key as it is heard, with every change of pitch in it.</summary>
+    public static string? TuneKey(Clip clip) => Sid.TuneAnalysis.Shift(clip.Key,
+        clip.Semitones + (clip.KeepPitch ? 0 : 12 * Math.Log2(clip.Speed * clip.Tempo.At(clip.In))));
+
+    private static void DrawButton(DrawingContext context, Rect at, string letter, bool on, IBrush color)
+    {
+        context.DrawRectangle(on ? color : ButtonBack, null, new RoundedRect(at, 3));
+        FormattedText text = Format(letter, 10, on ? Dark : Soft, FontWeight.Bold);
+        context.DrawText(text, new Point(at.Center.X - text.Width / 2, at.Center.Y - text.Height / 2));
+    }
+
+    private static FormattedText Format(string text, double size, IBrush brush, FontWeight weight = FontWeight.Normal) =>
+        new(text, CultureInfo.InvariantCulture, FlowDirection.LeftToRight, new Typeface(Face.FontFamily, weight: weight), size, brush);
+
+    // ---- mouse --------------------------------------------------------------------
+
+    private double ToArranged(Clip clip, double x)
+    {
+        var time = new TimeMap(clip.Speed, clip.Tempo);
+        return time.ToArranged(ToSeconds(x) - clip.Start + time.ToHeard(clip.In));
+    }
+
+    private double ToX(Clip clip, double arranged)
+    {
+        var time = new TimeMap(clip.Speed, clip.Tempo);
+        return ToX(clip.Start + time.ToHeard(arranged) - time.ToHeard(clip.In));
+    }
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (_document is null || _drag != Drag.None)
+            return;
+        Focus();
+        Point at = e.GetPosition(this);
+        PointerPointProperties buttons = e.GetCurrentPoint(this).Properties;
+        e.Handled = true;
+        _pressed = at;
+        if (at.Y < RulerHeight)
+        {
+            if (buttons.IsLeftButtonPressed)
+            {
+                Capture(e, Drag.Playhead);
+                SeekRequested?.Invoke(Math.Max(0, ToSeconds(at.X)));
+            }
+            return;
+        }
+
+        if (HitTest(at) is not { } hit)
+        {
+            _document.Select(null);
+            return;
+        }
+        (Clip clip, int track, Rect strip) = hit;
+        _document.Select(clip);
+        (_clip, _track) = (clip, track);
+        if (buttons.IsRightButtonPressed)
+        {
+            RightClick(clip, track, strip, at);
+            return;
+        }
+        if (!buttons.IsLeftButtonPressed)
+            return;
+
+        (Rect mute, Rect solo) = Buttons(strip);
+        if (mute.Contains(at) || solo.Contains(at))
+        {
+            bool isMute = mute.Contains(at);
+            _document.Edit(() =>
+            {
+                if (track < 0 && isMute) clip.Mute = !clip.Mute;
+                else if (track < 0) clip.Solo = !clip.Solo;
+                else if (isMute) clip.Tracks[track].Mute = !clip.Tracks[track].Mute;
+                else clip.Tracks[track].Solo = !clip.Tracks[track].Solo;
+            });
+            return;
+        }
+
+        Rect plot = Plot(track, strip);
+        if (CurveOf(clip, track) is { } curve && at.Y >= plot.Y)
+            PressCurve(e, clip, curve, plot, at);
+        else if (Mode == EditMode.Loop && at.Y >= plot.Y)
+            PressLoop(e, clip, track, at);
+        else
+        {
+            Rect area = Area(clip);
+            (_originalStart, _originalLane, _originalIn, _originalOut) = (clip.Start, clip.Lane, clip.In, clip.Out);
+            _grabbed = ToSeconds(at.X) - clip.Start;
+            Capture(e, Math.Abs(at.X - area.X) <= Grip ? Drag.TrimLeft : Math.Abs(at.X - area.Right) <= Grip ? Drag.TrimRight : Drag.Clip);
+        }
+    }
+
+    private void Capture(PointerPressedEventArgs e, Drag drag)
+    {
+        _drag = drag;
+        if (drag != Drag.Playhead)
+            _document!.Begin();
+        e.Pointer.Capture(this);
+    }
+
+    private CurvePoint? PointAt(Clip clip, Curve curve, Rect plot, Point at) => curve.Points
+        .Where(p => Math.Abs(ToX(clip, p.At) - at.X) <= 8 && Math.Abs(ToY(p.Value, plot) - at.Y) <= 10)
+        .MinBy(p => Math.Abs(ToX(clip, p.At) - at.X));
+
+    private void PressCurve(PointerPressedEventArgs e, Clip clip, Curve curve, Rect plot, Point at)
+    {
+        Capture(e, Drag.Point);
+        _curve = curve;
+        _point = PointAt(clip, curve, plot, at);
+        if (_point is null)
+        {
+            // Ends to bend between: a single point would move the whole line.
+            if (curve.IsEmpty)
+            {
+                curve.Add(clip.In, 1);
+                curve.Add(clip.Out, 1);
+            }
+            _point = curve.Add(Math.Clamp(ToArranged(clip, at.X), clip.In, clip.Out), ToValue(at.Y, plot));
+        }
+        _document!.Touch();
+    }
+
+    private void PressLoop(PointerPressedEventArgs e, Clip clip, int track, Point at)
+    {
+        Drag drag = Drag.LoopNew;
+        if (LoopOf(clip, track) is (double from, double to, double end))
+        {
+            double x = at.X;
+            if (Math.Abs(x - ToX(clip, end)) <= Grip) drag = Drag.LoopEnd;
+            else if (Math.Abs(x - ToX(clip, to)) <= Grip) drag = Drag.LoopTo;
+            else if (Math.Abs(x - ToX(clip, from)) <= Grip) drag = Drag.LoopFrom;
+        }
+        _anchor = ToArranged(clip, at.X);
+        Capture(e, drag);
+    }
+
+    private void RightClick(Clip clip, int track, Rect strip, Point at)
+    {
+        Rect plot = Plot(track, strip);
+        if (CurveOf(clip, track) is { } curve && PointAt(clip, curve, plot, at) is { } point)
+        {
+            _document!.Edit(() =>
+            {
+                curve.Points.Remove(point);
+                // The ends that came with the first point go with the last.
+                if (curve.Points.All(p => p.Value == 1))
+                    curve.Points.Clear();
+            });
+        }
+        else if (Mode == EditMode.Loop && LoopOf(clip, track) is not null)
+        {
+            _document!.Edit(() =>
+            {
+                if (track < 0) clip.SetLoop(null);
+                else clip.Tracks[track].Loop = null;
+            });
+        }
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        Point at = e.GetPosition(this);
+        if (_drag == Drag.None || _document is null)
+        {
+            Cursor = CursorAt(at);
+            return;
+        }
+        bool snap = SnapToBeat && !e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (_drag == Drag.Playhead)
+        {
+            SeekRequested?.Invoke(Math.Max(0, ToSeconds(at.X)));
+            return;
+        }
+        // A click is no drag.
+        if (_clip is not { } clip || _drag != Drag.Point && Math.Abs(at.X - _pressed.X) < 3 && Math.Abs(at.Y - _pressed.Y) < 3)
+            return;
+
+        switch (_drag)
+        {
+            case Drag.Clip:
+                clip.Start = Math.Max(0, ToSeconds(at.X) - _grabbed);
+                if (snap)
+                    clip.Start = SnapStart(clip, clip.Start);
+                clip.Lane = LaneAt(at.Y - (_pressed.Y - LaneTop(_originalLane)) + HeaderHeight / 2);
+                break;
+            case Drag.TrimLeft:
+            {
+                // What stays keeps its place in the mix.
+                var time = new TimeMap(clip.Speed, clip.Tempo);
+                double wanted = time.ToArranged(ToSeconds(at.X) - _originalStart + time.ToHeard(_originalIn));
+                if (snap) wanted = Beats.Snap(clip, wanted);
+                wanted = Math.Clamp(wanted, 0, _originalOut - 0.1);
+                double start = _originalStart + time.ToHeard(wanted) - time.ToHeard(_originalIn);
+                if (start < 0)
+                    (wanted, start) = (time.ToArranged(time.ToHeard(_originalIn) - _originalStart), 0);
+                (clip.In, clip.Start) = (wanted, start);
+                break;
+            }
+            case Drag.TrimRight:
+            {
+                double wanted = ToArranged(clip, at.X);
+                if (snap) wanted = Beats.Snap(clip, wanted);
+                // Past its end a tune is silent, unless a voice goes on in a loop.
+                double most = clip.Tracks.Any(t => t.Loop is not null) ? clip.ArrangedLength + 600 : clip.ArrangedLength;
+                double old = clip.Out;
+                clip.Out = Math.Clamp(wanted, clip.In + 0.1, most);
+                foreach (Track track in clip.Tracks.Where(t => t.Loop?.Until == old))
+                    track.Loop = track.Loop! with { Until = Math.Max(clip.Out, track.Loop.To) };
+                break;
+            }
+            case Drag.Point:
+                DragPoint(clip, at);
+                break;
+            default:
+                DragLoop(clip, at, snap);
+                break;
+        }
+        _document.Touch();
+    }
+
+    private void DragPoint(Clip clip, Point at)
+    {
+        Rect plot = Plot(_track, Strips(clip, Area(clip)).First(s => s.Track == _track).Strip);
+        int index = _curve!.Points.IndexOf(_point!);
+        if (index < 0)
+            return;
+        double value = ToValue(at.Y, plot);
+        double low = index == 0 ? 0 : _curve.Points[index - 1].At + 0.001;
+        double high = index == _curve.Points.Count - 1 ? Math.Max(clip.Out, low) : _curve.Points[index + 1].At - 0.001;
+        // Where the pointer is depends on the tempo, which this very point changes:
+        // the value goes first, and the time is worked out with it.
+        _curve.Points[index] = _point = _point! with { Value = value };
+        double wanted = ToArranged(clip, at.X);
+        _curve.Points[index] = _point = _point with { At = Math.Clamp(wanted, low, Math.Max(low, high)) };
+    }
+
+    private void DragLoop(Clip clip, Point at, bool snap)
+    {
+        double here = ToArranged(clip, at.X);
+        double Snapped(double value) => snap ? Beats.Snap(clip, value) : value;
+        double shortest = 0.02;
+        if (_track >= 0)
+        {
+            Track track = clip.Tracks[_track];
+            VoiceLoop? loop = track.Loop;
+            double longest = Math.Max(clip.Out, clip.ArrangedLength);
+            switch (_drag)
+            {
+                case Drag.LoopNew:
+                    double from = Math.Max(0, Snapped(Math.Min(_anchor, here))), to = Math.Min(clip.ArrangedLength, Snapped(Math.Max(_anchor, here)));
+                    if (to - from >= shortest)
+                        track.Loop = new VoiceLoop(from, to, Math.Max(to, clip.Out));
+                    break;
+                case Drag.LoopFrom when loop is not null:
+                    track.Loop = loop with { From = Math.Clamp(Snapped(here), 0, loop.To - shortest) };
+                    break;
+                case Drag.LoopTo when loop is not null:
+                    double end = Math.Clamp(Snapped(here), loop.From + shortest, clip.ArrangedLength);
+                    track.Loop = loop with { To = end, Until = Math.Max(end, loop.Until) };
+                    break;
+                case Drag.LoopEnd when loop is not null:
+                    track.Loop = loop with { Until = Math.Clamp(Snapped(here), loop.To, longest) };
+                    break;
+            }
+            return;
+        }
+
+        TuneLoop? whole = clip.Loop;
+        switch (_drag)
+        {
+            case Drag.LoopNew:
+                double first = Math.Max(0, Snapped(Math.Min(_anchor, here))), last = Snapped(Math.Max(_anchor, here));
+                if (whole is not null)
+                {
+                    // Start over without the old loop; the pointer is meant in its time.
+                    (first, last) = (clip.ToTune(first), clip.ToTune(last));
+                    _anchor = clip.ToTune(_anchor);
+                }
+                last = Math.Min(last, clip.Length);
+                if (last - first >= shortest)
+                    clip.SetLoop(new TuneLoop(first, last, 2));
+                break;
+            case Drag.LoopFrom when whole is not null:
+                clip.SetLoop(whole with { From = Math.Clamp(Snapped(here), 0, whole.To - shortest) });
+                break;
+            case Drag.LoopTo when whole is not null:
+                clip.SetLoop(whole with { To = Math.Clamp(Snapped(Math.Min(here, clip.Length)), whole.From + shortest, clip.Length) });
+                break;
+            case Drag.LoopEnd when whole is not null:
+                clip.SetLoop(whole with { Times = Math.Clamp((int)Math.Round((here - whole.From) / (whole.To - whole.From)), 1, 999) });
+                break;
+        }
+    }
+
+    /// <summary>To the edges of other clips and the playhead, else beat on beat.</summary>
+    private double SnapStart(Clip clip, double start)
+    {
+        double length = MixPlan.EndOf(clip) - clip.Start, reach = 8 / _scale;
+        double[] marks = [0, _document!.Player.Position, .. _document.Mix.Clips.Where(c => c != clip).SelectMany(c => new[] { c.Start, MixPlan.EndOf(c) })];
+        double best = marks.Concat(marks.Select(m => m - length)).Where(m => m >= 0).MinBy(m => Math.Abs(m - start));
+        if (Math.Abs(best - start) <= reach)
+            return best;
+        double[] aligned = [.. _document.Mix.Clips.Where(c => c != clip).Select(c => Beats.Align(clip, start, c)).OfType<double>()];
+        return aligned.Length == 0 ? start : Math.Max(0, aligned.MinBy(a => Math.Abs(a - start)));
+    }
+
+    private Cursor CursorAt(Point at)
+    {
+        StandardCursorType type = StandardCursorType.Arrow;
+        if (HitTest(at) is { } hit)
+        {
+            Rect area = Area(hit.Clip);
+            if (Mode == EditMode.Move && (Math.Abs(at.X - area.X) <= Grip || Math.Abs(at.X - area.Right) <= Grip))
+                type = StandardCursorType.SizeWestEast;
+            else if (Mode == EditMode.Loop && at.Y >= Plot(hit.Track, hit.Strip).Y)
+                type = LoopOf(hit.Clip, hit.Track) is (double from, double to, double end)
+                    && new[] { from, to, end }.Any(edge => Math.Abs(at.X - ToX(hit.Clip, edge)) <= Grip) ? StandardCursorType.SizeWestEast : StandardCursorType.Ibeam;
+            else if (CurveOf(hit.Clip, hit.Track) is not null && at.Y >= Plot(hit.Track, hit.Strip).Y)
+                type = StandardCursorType.Cross;
+        }
+        if (_cursorType != type)
+            (_cursorType, _cursor) = (type, new Cursor(type));
+        return _cursor;
+    }
+
+    private StandardCursorType _cursorType = StandardCursorType.Arrow;
+    private Cursor _cursor = new(StandardCursorType.Arrow);
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        e.Pointer.Capture(null);
+        Finish();
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        base.OnPointerCaptureLost(e);
+        Finish();
+    }
+
+    private void Finish()
+    {
+        if (_drag == Drag.None)
+            return;
+        Drag done = _drag;
+        (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
+        if (done != Drag.Playhead)
+            _document!.End();
+    }
+
+    protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
+    {
+        base.OnPointerWheelChanged(e);
+        e.Handled = true;
+        if ((e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+            Zoom(Math.Pow(1.25, e.Delta.Y), e.GetPosition(this).X);
+        else if (e.KeyModifiers.HasFlag(KeyModifiers.Alt))
+            OffsetY = Math.Min(Math.Max(0, ContentHeight - Bounds.Height), OffsetY - e.Delta.Y * 40);
+        else
+            OffsetX -= (e.Delta.Y + e.Delta.X) * 80 / _scale;
+    }
+
+    // ---- dropping -------------------------------------------------------------------
+
+    /// <summary>Shows where a tune dragged over the timeline would go; null hides it.</summary>
+    public void ShowDrop(Point? at)
+    {
+        _dropAt = at is { } point ? Math.Max(0, ToSeconds(point.X)) : null;
+        if (at is { } p)
+            _dropLane = LaneAt(p.Y);
+        InvalidateVisual();
+    }
+
+    public (double Start, int Lane) DropPlace(Point at) => (Math.Max(0, ToSeconds(at.X)), LaneAt(at.Y));
+}
+
+/// <summary>The line at the playing position, on top of the timeline.</summary>
+internal sealed class Playhead : Control
+{
+    private static readonly Pen Pen = new(Brush.Parse("#FFF0C8"), 1.5);
+    private static readonly IBrush Head = Brush.Parse("#FFF0C8");
+    private double _x = -1;
+
+    public Playhead() => IsHitTestVisible = false;
+
+    public void MoveTo(double x)
+    {
+        if (Math.Abs(x - _x) < 0.1)
+            return;
+        _x = x;
+        InvalidateVisual();
+    }
+
+    public override void Render(DrawingContext context)
+    {
+        if (_x < 0 || _x > Bounds.Width)
+            return;
+        context.DrawLine(Pen, new Point(_x, 0), new Point(_x, Bounds.Height));
+        context.DrawGeometry(Head, null, new PolylineGeometry([new Point(_x - 6, 0), new Point(_x + 6, 0), new Point(_x, 9)], true));
+    }
+}

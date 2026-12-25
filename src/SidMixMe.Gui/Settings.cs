@@ -1,0 +1,36 @@
+using System.Text.Json;
+
+namespace SidMixMe.Gui;
+
+internal sealed class Settings
+{
+    public string? HvscFolder { get; set; }
+    public List<string> Folders { get; set; } = [];
+    public bool Snap { get; set; } = true;
+
+    private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
+
+    public static Settings Load()
+    {
+        Settings settings;
+        try { settings = JsonSerializer.Deserialize<Settings>(File.ReadAllText(FilePath)) ?? new(); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { settings = new(); }
+        string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        settings.HvscFolder ??= new[] { @"C:\C64\C64Music", @"C:\HVSC\C64Music", Path.Combine(home, "C64Music"), Path.Combine(home, "HVSC", "C64Music") }
+            .FirstOrDefault(Directory.Exists);
+        return settings;
+    }
+
+    public void Save()
+    {
+        try
+        {
+            Directory.CreateDirectory(AppFolders.Data);
+            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            // The program works without; the settings are asked for again.
+        }
+    }
+}

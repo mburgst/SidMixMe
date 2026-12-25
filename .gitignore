@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+.idea/
+*.user
+native/build*/
+native/out/
+artifacts/
+
+# Commodore ROMs are copyrighted and must not be redistributed.
+/roms/

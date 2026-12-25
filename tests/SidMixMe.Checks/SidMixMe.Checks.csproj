@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\SidMixMe.Core\SidMixMe.Core.csproj" />
+    <ProjectReference Include="..\..\src\SidMixMe.Gui\SidMixMe.Gui.csproj" />
+    <!-- Drives the real window without a screen. -->
+    <PackageReference Include="Avalonia.Headless" Version="12.2.2" />
+    <PackageReference Include="Avalonia.Skia" Version="12.2.2" />
+  </ItemGroup>
+</Project>

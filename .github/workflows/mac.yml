@@ -1,0 +1,80 @@
+name: macOS
+
+# By hand only: minutes on a Mac count tenfold in a private repository.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install build tools
+        run: |
+          for tool in autoconf automake libtool pkgconf ninja xa; do
+            brew list "$tool" >/dev/null 2>&1 || brew install --quiet "$tool"
+          done
+
+      - name: Cache libsidplayfp and libresidfp
+        id: libs
+        uses: actions/cache@v6
+        with:
+          path: ~/.local/sidfp
+          key: sidfp-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/bootstrap-libsidplayfp-unix.sh', 'scripts/lib/sidfp-deps.sh') }}
+
+      - name: Build libsidplayfp and libresidfp
+        if: steps.libs.outputs.cache-hit != 'true'
+        run: ./scripts/bootstrap-libsidplayfp-unix.sh
+
+      - name: Build the native bridge
+        run: ./scripts/build-native-unix.sh
+
+      # Nothing may point back to where the libraries were built.
+      - name: Libraries stand on their own
+        run: |
+          otool -L native/out/macos/*.dylib
+          ! otool -L native/out/macos/*.dylib | grep -E "^\s+(/Users|/opt|/usr/local)"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Build
+        run: dotnet build SidMixMe.slnx -c Release
+
+      # No tunes and no ROMs here: the checks make their own tunes.
+      - name: Check the core
+        timeout-minutes: 5
+        run: tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks
+
+      - name: Check the mixer
+        if: ${{ !cancelled() }}
+        timeout-minutes: 5
+        run: tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks --mix
+
+      - name: Check the window
+        if: ${{ !cancelled() }}
+        timeout-minutes: 10
+        run: tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks --gui "$RUNNER_TEMP/gui"
+
+      # With the real windowing system instead of the one without a screen.
+      - name: Start the program
+        if: ${{ !cancelled() }}
+        run: |
+          export SIDMIXME_DIR="$RUNNER_TEMP/start"
+          src/SidMixMe.Gui/bin/Release/net10.0/SidMixMe.Gui & pid=$!
+          sleep 12
+          screencapture -x "$RUNNER_TEMP/gui/desktop.png" || true
+          kill -0 $pid
+          kill $pid
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/gui/*.png

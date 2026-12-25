@@ -1,0 +1,152 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:gui="using:SidMixMe.Gui"
+        x:Class="SidMixMe.Gui.MainWindow"
+        Title="SidMixMe" Width="1360" Height="860" MinWidth="960" MinHeight="600"
+        DragDrop.AllowDrop="True">
+  <Window.Styles>
+    <Style Selector="Border.panel">
+      <Setter Property="Background" Value="#1A1104" />
+      <Setter Property="BorderBrush" Value="#4A340E" />
+      <Setter Property="BorderThickness" Value="1" />
+      <Setter Property="CornerRadius" Value="6" />
+    </Style>
+    <Style Selector="TextBlock.soft">
+      <Setter Property="Foreground" Value="#C99A45" />
+      <Setter Property="FontSize" Value="12" />
+    </Style>
+    <!-- Not focusable: the keys belong to the timeline wherever the last click was. -->
+    <Style Selector="Button.tool, RadioButton.tool, CheckBox.tool">
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="RadioButton.tool, CheckBox.tool">
+      <Setter Property="Margin" Value="0,0,6,0" />
+    </Style>
+    <Style Selector="Slider">
+      <Setter Property="Focusable" Value="False" />
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Padding" Value="8,3" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="Auto,*,6,290,Auto" Margin="8">
+    <WrapPanel ItemSpacing="6" LineSpacing="4" Margin="0,0,0,8">
+      <Button x:Name="PlayButton" Classes="tool accent" Content="Play" Width="74" HorizontalContentAlignment="Center" ToolTip.Tip="Play or stop (Space)" />
+      <Button x:Name="ToStartButton" Classes="tool" Content="|◀" ToolTip.Tip="To the start (Home)" />
+      <TextBlock x:Name="TimeText" Text="0:00.0" FontSize="20" Width="84" Margin="8,0" VerticalAlignment="Center" />
+      <ProgressBar x:Name="PeakBar" Width="70" Height="8" MinWidth="0" Maximum="1" VerticalAlignment="Center" ToolTip.Tip="Output level. Above 0.8 the limiter works." />
+      <Slider x:Name="MasterSlider" Width="96" Maximum="1.5" ToolTip.Tip="Master volume" VerticalAlignment="Center" />
+      <Border Width="1" Height="24" Background="#4A340E" Margin="6,0" />
+      <RadioButton x:Name="MoveMode" Classes="tool" GroupName="mode" Content="Move" IsChecked="True" ToolTip.Tip="Place and trim tunes (1)" />
+      <RadioButton x:Name="VolumeMode" Classes="tool" GroupName="mode" Content="Volume" ToolTip.Tip="Volume curves (2)" />
+      <RadioButton x:Name="TempoMode" Classes="tool" GroupName="mode" Content="Tempo" ToolTip.Tip="Tempo curves (3)" />
+      <RadioButton x:Name="LoopMode" Classes="tool" GroupName="mode" Content="Loop" ToolTip.Tip="Loops for a voice or the tune (4)" />
+      <CheckBox x:Name="SnapBox" Classes="tool" Content="Snap" ToolTip.Tip="Snap to beats, edges and the playhead (hold Shift to turn it round)" />
+      <Border Width="1" Height="24" Background="#4A340E" Margin="6,0" />
+      <Button x:Name="UndoButton" Classes="tool" Content="Undo" ToolTip.Tip="Ctrl+Z" />
+      <Button x:Name="RedoButton" Classes="tool" Content="Redo" ToolTip.Tip="Ctrl+Y" />
+      <Button x:Name="FitButton" Classes="tool" Content="Fit" ToolTip.Tip="Show the whole mix (F)" />
+      <Border Width="1" Height="24" Background="#4A340E" Margin="6,0" />
+      <Button x:Name="NewButton" Classes="tool" Content="New" />
+      <Button x:Name="OpenButton" Classes="tool" Content="Open…" ToolTip.Tip="Ctrl+O" />
+      <Button x:Name="SaveButton" Classes="tool" Content="Save" ToolTip.Tip="Ctrl+S; with Shift under another name" />
+      <Button x:Name="ExportButton" Classes="tool" Content="Export WAV…" ToolTip.Tip="Ctrl+E" />
+    </WrapPanel>
+
+    <Border Grid.Row="1" Classes="panel" ClipToBounds="True">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+        <gui:TimelineView x:Name="Timeline" />
+        <gui:Playhead x:Name="PlayheadLine" />
+        <ScrollBar x:Name="VerticalBar" Grid.Column="1" Orientation="Vertical" AllowAutoHide="False" />
+        <ScrollBar x:Name="HorizontalBar" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" />
+      </Grid>
+    </Border>
+    <GridSplitter Grid.Row="2" Background="Transparent" />
+
+    <Grid Grid.Row="3" ColumnDefinitions="*,8,520">
+      <Border Classes="panel" Padding="8">
+        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
+          <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="6">
+            <TextBox x:Name="SearchBox" PlaceholderText="Search: title, author, 1985-1989, author:hubbard, stil:…" />
+            <Button x:Name="ListenButton" Grid.Column="1" Classes="tool" Content="Listen" ToolTip.Tip="Play the marked tune (Enter), again to stop" />
+            <Button x:Name="AddButton" Grid.Column="2" Classes="tool" Content="Add" ToolTip.Tip="Put the marked tune at the end of the mix (double-click)" />
+            <Button x:Name="HvscButton" Grid.Column="3" Classes="tool" Content="HVSC…" ToolTip.Tip="Choose the folder of the High Voltage SID Collection" />
+            <Button x:Name="FoldersButton" Grid.Column="4" Classes="tool" Content="Folders">
+              <Button.Flyout>
+                <Flyout Placement="TopEdgeAlignedRight">
+                  <StackPanel Spacing="6" Width="420">
+                    <TextBlock Text="Own folders that are searched too" />
+                    <StackPanel x:Name="FolderList" Spacing="4" />
+                    <Button x:Name="AddFolderButton" Content="Add folder…" />
+                  </StackPanel>
+                </Flyout>
+              </Button.Flyout>
+            </Button>
+          </Grid>
+          <TextBlock x:Name="SearchStatus" Grid.Row="1" Classes="soft" TextTrimming="CharacterEllipsis" />
+          <ListBox x:Name="TuneList" Grid.Row="2" Background="Transparent">
+            <ListBox.ItemTemplate>
+              <DataTemplate x:DataType="gui:TuneItem">
+                <Grid ColumnDefinitions="2*,3*" ColumnSpacing="10" Background="Transparent" ToolTip.Tip="{Binding File}">
+                  <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                </Grid>
+              </DataTemplate>
+            </ListBox.ItemTemplate>
+          </ListBox>
+        </Grid>
+      </Border>
+
+      <Border Grid.Column="2" Classes="panel" Padding="10,8">
+        <Panel>
+          <TextBlock x:Name="NothingSelected" Classes="soft" Text="Click a tune in the timeline to change it here." />
+          <ScrollViewer x:Name="Inspector" IsVisible="False">
+            <StackPanel Spacing="6" Margin="0,0,14,0">
+              <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">
+                  <Button x:Name="DuplicateButton" Classes="tool" Content="Duplicate" ToolTip.Tip="Ctrl+D" />
+                  <Button x:Name="RemoveButton" Classes="tool" Content="Remove" ToolTip.Tip="Del" />
+                </StackPanel>
+                <StackPanel>
+                  <TextBlock x:Name="ClipTitle" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock x:Name="ClipFacts" Classes="soft" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+              </DockPanel>
+              <Grid ColumnDefinitions="76,*,92" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
+                <TextBlock Text="Volume" VerticalAlignment="Center" />
+                <Slider x:Name="GainSlider" Grid.Column="1" Maximum="1.5" />
+                <TextBlock x:Name="GainText" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Text="Tempo" VerticalAlignment="Center" />
+                <Slider x:Name="SpeedSlider" Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="1.5" ToolTip.Tip="Double-click for the original tempo" />
+                <TextBlock x:Name="SpeedText" Grid.Row="1" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="2" Text="Pitch" VerticalAlignment="Center" />
+                <Slider x:Name="PitchSlider" Grid.Row="2" Grid.Column="1" Minimum="-12" Maximum="12" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip.Tip="Semitones; double-click for the original pitch" />
+                <TextBlock x:Name="PitchText" Grid.Row="2" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+              </Grid>
+              <WrapPanel ItemSpacing="8" LineSpacing="4">
+                <CheckBox x:Name="KeepPitchBox" Classes="tool" Content="Keep pitch" ToolTip.Tip="On: the tempo leaves the pitch alone. Off: both change together, as on a turntable." />
+                <Button x:Name="MatchButton" Classes="tool" Content="Match tempo" ToolTip.Tip="Take the tempo of the tune before and put beat on beat" />
+                <Button x:Name="HalfButton" Classes="tool" Content="BPM ÷2" ToolTip.Tip="When the beat was found twice as fast as it is" />
+                <Button x:Name="DoubleButton" Classes="tool" Content="BPM ×2" ToolTip.Tip="When the beat was found half as fast as it is" />
+              </WrapPanel>
+              <StackPanel Orientation="Horizontal" Spacing="8">
+                <TextBlock Text="Song" VerticalAlignment="Center" />
+                <NumericUpDown x:Name="SongBox" Minimum="1" Increment="1" FormatString="0" Width="120" />
+                <TextBlock x:Name="SongCount" Classes="soft" VerticalAlignment="Center" />
+              </StackPanel>
+              <StackPanel x:Name="VoiceRows" Spacing="0" />
+            </StackPanel>
+          </ScrollViewer>
+        </Panel>
+      </Border>
+    </Grid>
+
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="2,6,2,0">
+      <TextBlock x:Name="StatusText" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+      <ProgressBar x:Name="WorkBar" Grid.Column="1" Width="160" Height="6" MinWidth="0" Maximum="1" IsVisible="False" VerticalAlignment="Center" />
+      <Button x:Name="CancelButton" Grid.Column="2" Content="Cancel" IsVisible="False" Padding="8,2" />
+    </Grid>
+  </Grid>
+</Window>

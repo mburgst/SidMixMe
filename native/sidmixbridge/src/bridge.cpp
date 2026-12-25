@@ -1,0 +1,404 @@
+#include "sidmix_bridge.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include <residfp/residfp.h>
+#include <sidplayfp/SidConfig.h>
+#include <sidplayfp/SidInfo.h>
+#include <sidplayfp/SidTune.h>
+#include <sidplayfp/SidTuneInfo.h>
+#include <sidplayfp/builders/residfp.h>
+#include <sidplayfp/sidbuilder.h>
+#include <sidplayfp/sidplayfp.h>
+
+// Internal to libsidplayfp: the base of every chip emulation. The headers come
+// from the sources of the very version that is linked, see CMakeLists.txt.
+#include "sidemu.h"
+
+static_assert(sizeof(SidMixWrite) == 16);
+static_assert(sizeof(SidMixRecordingInfo) == 64);
+
+namespace
+{
+    // libsidplayfp draws a random power-on delay by default. A fixed one makes
+    // every recording of a tune the same.
+    constexpr uint_least16_t PowerOnDelay = 0;
+    constexpr unsigned int StepCycles = 3000;
+
+    using libsidplayfp::event_clock_t;
+    using libsidplayfp::EVENT_CLOCK_PHI1;
+
+    thread_local std::string lastError;
+
+    /// Stands in for a SID chip: it notes the writes. Only when the tune reads the
+    /// chip does it run the digital half of one up to that moment, so that the
+    /// oscillator and envelope have their true values. Most tunes never do.
+    class TapSid final : public libsidplayfp::sidemu
+    {
+    public:
+        TapSid(sidbuilder* builder, uint8_t chip, std::vector<SidMixWrite>& log) :
+            sidemu(builder), chip_(chip), log_(log) {}
+
+        void clock() override
+        {
+            m_accessClk = now();
+        }
+
+        void model(SidConfig::sid_model_t model, bool) override
+        {
+            is8580 = model == SidConfig::MOS8580;
+            sid_.setChipModel(is8580 ? reSIDfp::CSG8580 : reSIDfp::MOS6581);
+        }
+
+        // The engine names the clock it derived from the tune only here.
+        void sampling(float systemClock, float, SidConfig::sampling_method_t) override { cpuHz = systemClock; }
+
+        event_clock_t now() const { return eventScheduler->getTime(EVENT_CLOCK_PHI1); }
+
+        bool is8580 = false;
+        double cpuHz = 0;
+
+    protected:
+        uint8_t read(uint_least8_t addr) override
+        {
+            clock();
+            catchUp();
+            return sid_.read(addr);
+        }
+
+        void write(uint_least8_t addr, uint8_t data) override
+        {
+            clock();
+            const SidMixWrite entry{ m_accessClk, chip_, addr, data, {} };
+            log_.push_back(entry);
+            pending_.push_back(entry);
+            if (pending_.size() >= MaxPending)
+                catchUp();
+        }
+
+        void reset(uint8_t volume) override
+        {
+            m_accessClk = 0;
+            sidClock_ = 0;
+            pending_.clear();
+            sid_.reset();
+            sid_.write(0x18, volume);
+            log_.erase(
+                std::remove_if(log_.begin(), log_.end(), [this](const SidMixWrite& w) { return w.chip == chip_; }),
+                log_.end());
+            log_.push_back(SidMixWrite{ 0, chip_, 0x18, volume, {} });
+        }
+
+    private:
+        static constexpr size_t MaxPending = 1 << 20;
+
+        void runTo(event_clock_t cycle)
+        {
+            if (cycle > sidClock_)
+                sid_.clockDigital(static_cast<unsigned int>(cycle - sidClock_));
+            sidClock_ = cycle;
+        }
+
+        void catchUp()
+        {
+            for (const SidMixWrite& w : pending_)
+            {
+                runTo(w.cycle);
+                sid_.write(w.reg, w.value);
+            }
+            pending_.clear();
+            runTo(m_accessClk);
+        }
+
+        uint8_t chip_;
+        std::vector<SidMixWrite>& log_;
+        std::vector<SidMixWrite> pending_;
+        event_clock_t sidClock_ = 0;
+        reSIDfp::residfp sid_;
+    };
+
+    class TapBuilder final : public sidbuilder
+    {
+    public:
+        explicit TapBuilder(std::vector<SidMixWrite>& log) : sidbuilder("SidMixMe tap"), log_(log) {}
+        ~TapBuilder() override
+        {
+            for (auto* sid : sidobjs)
+                delete sid;
+            sidobjs.clear();
+        }
+
+        // In the order libsidplayfp asked for them: first chip first.
+        std::vector<TapSid*> chips;
+
+    protected:
+        libsidplayfp::sidemu* create() override
+        {
+            auto* sid = new TapSid(this, static_cast<uint8_t>(chips.size()), log_);
+            chips.push_back(sid);
+            return sid;
+        }
+
+        const char* getCredits() const override { return "SidMixMe"; }
+
+    private:
+        std::vector<SidMixWrite>& log_;
+    };
+
+    struct Recording
+    {
+        SidMixRecordingInfo info{};
+        std::vector<SidMixWrite> writes;
+    };
+
+    [[noreturn]] void fail(const std::string& why) { throw std::runtime_error(why); }
+
+    /// Configures the engine and loads the tune. The configuration comes first:
+    /// libsidplayfp powers a tune that is already loaded up before it takes the
+    /// new power-on delay.
+    void start(sidplayfp& engine, SidTune& tune, sidbuilder& builder, int32_t song, int sampleRate,
+        const uint8_t* kernal, const uint8_t* basic, const uint8_t* chargen)
+    {
+        if (!tune.getStatus())
+            fail(tune.statusString());
+        tune.selectSong(static_cast<unsigned int>(std::max(0, song)));
+
+        engine.setRoms(kernal, basic, chargen);
+        SidConfig config;
+        config.frequency = static_cast<uint_least32_t>(sampleRate);
+        config.samplingMethod = SidConfig::RESAMPLE_INTERPOLATE;
+        config.powerOnDelay = PowerOnDelay;
+        config.sidEmulation = &builder;
+        if (!engine.config(config) || !engine.load(&tune))
+            fail(engine.error());
+    }
+
+    template <typename T, typename F> T guarded(T failed, F&& body)
+    {
+        try
+        {
+            lastError.clear();
+            return body();
+        }
+        catch (const std::exception& e) { lastError = e.what(); }
+        catch (...) { lastError = "Unknown error in the SID library."; }
+        return failed;
+    }
+}
+
+int32_t sidmix_abi_version(void) { return SIDMIX_ABI_VERSION; }
+const char* sidmix_last_error(void) { return lastError.c_str(); }
+
+SidMixRecording sidmix_record(
+    const uint8_t* sid, int32_t sidLength, int32_t song, double seconds,
+    const uint8_t* kernal, const uint8_t* basic, const uint8_t* chargen,
+    const volatile int32_t* cancel)
+{
+    return guarded<SidMixRecording>(nullptr, [&]() -> SidMixRecording
+    {
+        if (sid == nullptr || sidLength <= 0 || !(seconds > 0))
+            fail("Nothing to record.");
+
+        auto recording = std::make_unique<Recording>();
+        SidTune tune(sid, static_cast<uint_least32_t>(sidLength));
+        // Declared before the engine: the engine gives its chips back when it goes.
+        TapBuilder builder(recording->writes);
+        sidplayfp engine;
+        start(engine, tune, builder, song, 44100, kernal, basic, chargen);
+        if (builder.chips.empty())
+            fail("The tune uses no SID chip.");
+
+        SidMixRecordingInfo& info = recording->info;
+        const SidTuneInfo* tuneInfo = tune.getInfo();
+        info.cpuHz = builder.chips[0]->cpuHz;
+        info.startCycle = builder.chips[0]->now();
+        info.endCycle = info.startCycle + static_cast<int64_t>(std::llround(seconds * info.cpuHz));
+        info.chips = static_cast<int32_t>(std::min<size_t>(3, engine.installedSIDs()));
+        for (int i = 0; i < info.chips; i++)
+            info.models[i] = builder.chips[static_cast<size_t>(i)]->is8580 ? 1 : 0;
+        info.hasOpl = engine.installedOpl() ? 1 : 0;
+        info.songs = static_cast<int32_t>(tuneInfo->songs());
+        info.song = static_cast<int32_t>(tuneInfo->currentSong());
+
+        while (builder.chips[0]->now() < info.endCycle)
+        {
+            if (cancel != nullptr && *cancel != 0)
+                fail("Cancelled.");
+            if (engine.play(StepCycles) < 0)
+                fail(engine.error());
+        }
+
+        info.writeCount = static_cast<int64_t>(recording->writes.size());
+        return recording.release();
+    });
+}
+
+void sidmix_recording_info(SidMixRecording recording, SidMixRecordingInfo* info)
+{
+    *info = static_cast<Recording*>(recording)->info;
+}
+
+const SidMixWrite* sidmix_recording_writes(SidMixRecording recording)
+{
+    return static_cast<Recording*>(recording)->writes.data();
+}
+
+void sidmix_recording_free(SidMixRecording recording) { delete static_cast<Recording*>(recording); }
+
+int64_t sidmix_render(
+    const SidMixWrite* writes, int64_t writeCount,
+    double cpuHz, int64_t startCycle, int64_t endCycle,
+    int32_t chip, int32_t model, uint32_t voices, int32_t sampleRate,
+    int16_t* output, int64_t capacity,
+    const volatile int32_t* cancel, volatile int64_t* progress)
+{
+    return guarded<int64_t>(-1, [&]() -> int64_t
+    {
+        reSIDfp::residfp sid;
+        sid.reset();
+        if (!sid.setChipModel(model == 1 ? reSIDfp::CSG8580 : reSIDfp::MOS6581)
+            || !sid.setSamplingParameters(cpuHz, reSIDfp::RESAMPLE, sampleRate))
+            fail("The chip emulation refused its settings.");
+
+        std::vector<short> block(static_cast<size_t>(std::ceil(StepCycles / cpuHz * sampleRate)) + 16);
+        int64_t now = 0;
+        int64_t produced = 0;
+        bool cancelled = false;
+
+        // Runs the chip up to a cycle. What sounds before startCycle is dropped.
+        const auto advance = [&](int64_t target)
+        {
+            while (now < target && !cancelled)
+            {
+                cancelled = cancel != nullptr && *cancel != 0;
+                int64_t step = std::min<int64_t>(target - now, StepCycles);
+                if (now < startCycle)
+                    step = std::min(step, startCycle - now);
+                const int count = sid.clock(static_cast<unsigned int>(step), block.data());
+                if (now >= startCycle)
+                {
+                    const int64_t take = std::min<int64_t>(count, capacity - produced);
+                    std::copy_n(block.data(), take, output + produced);
+                    produced += take;
+                }
+                now += step;
+                if (progress != nullptr)
+                    *progress = produced;
+            }
+        };
+
+        for (int64_t i = 0; i < writeCount && writes[i].cycle < endCycle; i++)
+        {
+            const SidMixWrite& w = writes[i];
+            if (w.chip != chip)
+                continue;
+            advance(w.cycle);
+            if (cancelled)
+                break;
+            uint8_t value = w.value;
+            // A silent voice loses its waveform and gate, and keeps test, ring and
+            // sync: that is all its neighbour hears of it.
+            if ((w.reg == 0x04 && !(voices & 1u)) || (w.reg == 0x0b && !(voices & 2u)) || (w.reg == 0x12 && !(voices & 4u)))
+                value &= 0x0e;
+            sid.write(w.reg, value);
+        }
+        advance(endCycle);
+        if (cancelled)
+        {
+            lastError = "Cancelled.";
+            return -2;
+        }
+        return produced;
+    });
+}
+
+int64_t sidmix_reference(
+    const uint8_t* sidData, int32_t sidLength, int32_t song, int32_t sampleRate,
+    const uint8_t* kernal, const uint8_t* basic, const uint8_t* chargen,
+    int16_t* output, int64_t capacity)
+{
+    return guarded<int64_t>(-1, [&]() -> int64_t
+    {
+        SidTune tune(sidData, static_cast<uint_least32_t>(sidLength));
+        ReSIDfpBuilder builder("reference");
+        sidplayfp engine;
+        start(engine, tune, builder, song, sampleRate, kernal, basic, chargen);
+
+        int64_t produced = 0;
+        while (produced < capacity)
+        {
+            const int count = engine.play(StepCycles);
+            if (count < 0)
+                fail(engine.error());
+            short* buffers[8] = {};
+            engine.buffers(buffers);
+            const int64_t take = std::min<int64_t>(count, capacity - produced);
+            std::copy_n(buffers[0], take, output + produced);
+            produced += take;
+        }
+        return produced;
+    });
+}
+
+namespace
+{
+    struct Preview
+    {
+        std::vector<uint8_t> data;
+        std::unique_ptr<SidTune> tune;
+        std::unique_ptr<ReSIDfpBuilder> builder;
+        std::unique_ptr<sidplayfp> engine;   // last, so that it goes first
+        std::vector<short> mixed;
+        size_t used = 0;
+    };
+}
+
+SidMixPreview sidmix_preview_open(
+    const uint8_t* sid, int32_t sidLength, int32_t song, int32_t sampleRate,
+    const uint8_t* kernal, const uint8_t* basic, const uint8_t* chargen)
+{
+    return guarded<SidMixPreview>(nullptr, [&]() -> SidMixPreview
+    {
+        auto preview = std::make_unique<Preview>();
+        preview->data.assign(sid, sid + sidLength);
+        preview->tune = std::make_unique<SidTune>(preview->data.data(), static_cast<uint_least32_t>(sidLength));
+        preview->builder = std::make_unique<ReSIDfpBuilder>("preview");
+        preview->engine = std::make_unique<sidplayfp>();
+        start(*preview->engine, *preview->tune, *preview->builder, song, sampleRate, kernal, basic, chargen);
+        preview->engine->initMixer(false);
+        return preview.release();
+    });
+}
+
+int32_t sidmix_preview_read(SidMixPreview handle, int16_t* output, int32_t count)
+{
+    return guarded<int32_t>(-1, [&]() -> int32_t
+    {
+        auto& preview = *static_cast<Preview*>(handle);
+        int32_t done = 0;
+        while (done < count)
+        {
+            if (preview.used == preview.mixed.size())
+            {
+                const int frames = preview.engine->play(StepCycles);
+                if (frames <= 0)
+                    break;
+                preview.mixed.resize(static_cast<size_t>(frames));
+                preview.engine->mix(preview.mixed.data(), static_cast<unsigned int>(frames));
+                preview.used = 0;
+            }
+            const size_t take = std::min(preview.mixed.size() - preview.used, static_cast<size_t>(count - done));
+            std::copy_n(preview.mixed.data() + preview.used, take, output + done);
+            preview.used += take;
+            done += static_cast<int32_t>(take);
+        }
+        return done;
+    });
+}
+
+void sidmix_preview_close(SidMixPreview handle) { delete static_cast<Preview*>(handle); }
