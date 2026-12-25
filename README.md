@@ -1,7 +1,7 @@
 # SidMixMe
 
 Arrange C64 SID tunes on a timeline and mix them into a set, voice by voice.
-For Windows, Linux and macOS. **Early state: usable on Windows and Linux; never yet built on macOS.**
+For Windows, Linux and macOS. **Early state: usable, checked on Windows, Linux and macOS (Apple silicon).**
 
 - Search HVSC and your own folders, listen, and put tunes on the timeline.
 - Mute, solo and volume curves for the whole tune and for each SID voice.
