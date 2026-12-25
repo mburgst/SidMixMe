@@ -11,6 +11,6 @@
 
   <ItemGroup>
     <!-- Local copies of the C64 ROMs, which a few tunes need. Never published. -->
-    <Content Include="..\..\roms\**\*.*" Link="roms\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="..\..\roms\**\*.*" Link="roms\%(RecursiveDir)%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="Never" />
   </ItemGroup>
 </Project>

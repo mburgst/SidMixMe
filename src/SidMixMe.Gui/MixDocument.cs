@@ -22,7 +22,7 @@ internal sealed class MixDocument : IDisposable
     public MixDocument(Settings settings)
     {
         _settings = settings;
-        _roms = C64Roms.FromFolder(Path.Combine(AppContext.BaseDirectory, "roms"));
+        _roms = C64Roms.FromFolder(AppFolders.Roms, Path.Combine(AppContext.BaseDirectory, "roms"));
         StemService.Prune(20L << 30);
         Stems = new StemService(_roms, Player.SampleRate);
         _saved = Mix.ToJson();

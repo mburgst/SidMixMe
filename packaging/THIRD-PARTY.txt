@@ -1,0 +1,53 @@
+SidMixMe is made with the work of others. This is what the package contains.
+
+GPL-2.0-or-later, see LICENSE.txt
+  libsidplayfp 3.2     https://github.com/libsidplayfp/libsidplayfp
+  libresidfp 1.3       https://github.com/libsidplayfp/libresidfp
+  Their source is at these addresses, unchanged; scripts/ in source.zip builds them.
+
+MIT licence, below
+  .NET runtime         Copyright (c) .NET Foundation and Contributors
+                       https://github.com/dotnet/runtime, with its own list of third parties
+  Avalonia             Copyright (c) AvaloniaUI OU. All Rights Reserved.
+                       https://github.com/AvaloniaUI/Avalonia
+  SkiaSharp and HarfBuzzSharp
+                       Copyright (c) 2015-2016 Xamarin, Inc.
+                       Copyright (c) 2017-2018 Microsoft Corporation.
+                       https://github.com/mono/SkiaSharp
+  MicroCom.Runtime     Copyright (c) Nikita Tsukanov
+                       https://github.com/kekekeks/MicroCom
+
+Others
+  Skia                 BSD 3-Clause, Copyright (c) 2011 Google Inc.
+                       https://github.com/google/skia
+  HarfBuzz             "Old MIT" licence, https://github.com/harfbuzz/harfbuzz
+  Inter, the font      SIL Open Font License 1.1, Copyright (c) The Inter Project Authors
+                       https://github.com/rsms/inter, https://openfontlicense.org
+  miniaudio            Public domain or MIT No Attribution, David Reid
+                       https://github.com/mackron/miniaudio
+  ANGLE (Windows)      BSD 3-Clause, Copyright The ANGLE Project Authors
+                       https://github.com/google/angle
+  libgcc, libstdc++ (Windows)
+                       GPL-3.0 with the GCC Runtime Library Exception, https://gcc.gnu.org
+  winpthreads (Windows)
+                       MIT licence, Copyright (c) 2011 mingw-w64 project
+                       https://www.mingw-w64.org
+
+The MIT licence:
+
+Permission is hereby granted, free of charge, to any person obtaining a copy of
+this software and associated documentation files (the "Software"), to deal in
+the Software without restriction, including without limitation the rights to
+use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of
+the Software, and to permit persons to whom the Software is furnished to do so,
+subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.

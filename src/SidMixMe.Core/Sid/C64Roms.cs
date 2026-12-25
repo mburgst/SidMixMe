@@ -10,14 +10,14 @@ public sealed class C64Roms(byte[]? kernal, byte[]? basic, byte[]? chargen)
     public byte[]? Basic { get; } = Checked(basic, 0x2000);
     public byte[]? Chargen { get; } = Checked(chargen, 0x1000);
 
-    public static C64Roms FromFolder(string folder)
+    /// <summary>Each image is taken from the first folder that has it.</summary>
+    public static C64Roms FromFolder(params string[] folders)
     {
         return new C64Roms(Read("kernal-901227-03.bin"), Read("basic-901226-01.bin"), Read("chargen-901225-01.bin"));
 
         byte[]? Read(string name)
         {
-            string path = Path.Combine(folder, name);
-            return File.Exists(path) ? File.ReadAllBytes(path) : null;
+            return folders.Select(folder => Path.Combine(folder, name)).FirstOrDefault(File.Exists) is { } path ? File.ReadAllBytes(path) : null;
         }
     }
 
