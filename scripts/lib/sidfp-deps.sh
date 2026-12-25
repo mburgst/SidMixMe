@@ -103,7 +103,9 @@ sidfp_build_libs() {
 
   echo "==== libsidplayfp $LIBSIDPLAYFP_REF ===="
   cd "$WORK_DIR/libsidplayfp"
-  ./configure --prefix="$PREFIX"
+  # Without the drivers for real SID hardware: they would bind the library to a
+  # libusb that happens to be on the building computer and is missing elsewhere.
+  ./configure --prefix="$PREFIX" --with-usbsid=no --with-exsid=no
   make -j"$jobs"
   make install-strip   # without the debug info, which is most of the size
 }
