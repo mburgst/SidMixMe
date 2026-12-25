@@ -144,8 +144,8 @@ internal sealed class MixDocument : IDisposable
         {
             (clip.Song, clip.Length, clip.In, clip.Out) = (song, length, 0, length);
             (clip.Loop, clip.Bpm, clip.Key, clip.FirstBeat) = (null, null, null, 0);
-            clip.Volume = new Curve();
-            clip.Tempo = new Curve();
+            foreach (Curve curve in clip.Curves)
+                curve.Points.Clear();
             foreach (Track track in clip.Tracks)
                 (track.Loop, track.Volume) = (null, new Curve());
         });

@@ -18,10 +18,12 @@ public sealed class MixRenderer(int sampleRate)
         public float[] Gains = [];
         public long Grain = -2;
         public double Offset, PreviousOffset;
+        public ClipEffects? Effects;
+        public EffectSettings Settings;
     }
 
     private readonly Dictionary<string, ClipState> _states = [];
-    private readonly float[] _track = new float[Block], _other = new float[Block], _grain = new float[Block];
+    private readonly float[] _track = new float[Block], _other = new float[Block], _grain = new float[Block], _clip = new float[Block * 2];
     private readonly float[] _reference = new float[SearchLength], _candidates = new float[SearchLength + 2 * SearchRange], _sum = new float[SearchLength + 2 * SearchRange];
 
     /// <summary>Fills the interleaved stereo target from a frame of the timeline on.</summary>
@@ -67,6 +69,8 @@ public sealed class MixRenderer(int sampleRate)
         if (clip.Stretch)
             PrepareGrains(clip, state, heard);
 
+        Span<float> mixed = _clip.AsSpan(0, count * 2);
+        mixed.Clear();
         foreach (TrackPlan track in clip.Tracks)
         {
             float gain = goesOn ? state.Gains[track.Index] : (float)clip.GainAt(track, arranged);
@@ -86,12 +90,32 @@ public sealed class MixRenderer(int sampleRate)
             float slope = (gainEnd - gain) / count;
             for (int i = 0; i < count; i++)
             {
-                double fromStart = (double)(frame + i) / sampleRate - clip.Clip.Start, toEnd = clip.End - (double)(frame + i) / sampleRate;
-                double edge = Math.Clamp(Math.Min(fromStart, toEnd) / EdgeSeconds, 0, 1);
-                float value = sound[i] * (gain + slope * i) * (float)edge;
-                target[i * 2] += value * track.Left;
-                target[i * 2 + 1] += value * track.Right;
+                float value = sound[i] * (gain + slope * i);
+                mixed[i * 2] += value * track.Left;
+                mixed[i * 2 + 1] += value * track.Right;
             }
+        }
+
+        bool equaliser = clip.UsesEqualiser;
+        if (equaliser || clip.UsesFilter || state.Effects is not null)
+        {
+            EffectSettings settings = EffectSettings.Of(clip.Clip, arrangedEnd);
+            bool fresh = state.Effects is null;
+            state.Effects ??= new ClipEffects(sampleRate);
+            if (!goesOn)
+                state.Effects.Reset();
+            EffectSettings before = !goesOn ? EffectSettings.Of(clip.Clip, arranged) : fresh ? new EffectSettings(1, 1, 1, 0) : state.Settings;
+            settings = before.Toward(settings, (double)count / sampleRate);
+            state.Effects.Process(mixed, before, settings, equaliser);
+            state.Settings = settings;
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            double fromStart = (double)(frame + i) / sampleRate - clip.Clip.Start, toEnd = clip.End - (double)(frame + i) / sampleRate;
+            float edge = (float)Math.Clamp(Math.Min(fromStart, toEnd) / EdgeSeconds, 0, 1);
+            target[i * 2] += mixed[i * 2] * edge;
+            target[i * 2 + 1] += mixed[i * 2 + 1] * edge;
         }
     }
 

@@ -4,6 +4,11 @@
         x:Class="SidMixMe.Gui.MainWindow"
         Title="SidMixMe" Width="1360" Height="860" MinWidth="960" MinHeight="600"
         DragDrop.AllowDrop="True">
+  <Window.Resources>
+    <!-- Fluent leaves room for tick labels above and below every slider. -->
+    <GridLength x:Key="SliderPreContentMargin">4</GridLength>
+    <GridLength x:Key="SliderPostContentMargin">4</GridLength>
+  </Window.Resources>
   <Window.Styles>
     <Style Selector="Border.panel">
       <Setter Property="Background" Value="#1A1104" />
@@ -36,13 +41,14 @@
       <Button x:Name="PlayButton" Classes="tool accent" Content="Play" Width="74" HorizontalContentAlignment="Center" ToolTip.Tip="Play or stop (Space)" />
       <Button x:Name="ToStartButton" Classes="tool" Content="|◀" ToolTip.Tip="To the start (Home)" />
       <TextBlock x:Name="TimeText" Text="0:00.0" FontSize="20" Width="84" Margin="8,0" VerticalAlignment="Center" />
-      <ProgressBar x:Name="PeakBar" Width="70" Height="8" MinWidth="0" Maximum="1" VerticalAlignment="Center" ToolTip.Tip="Output level. Above 0.8 the limiter works." />
-      <Slider x:Name="MasterSlider" Width="96" Maximum="1.5" ToolTip.Tip="Master volume" VerticalAlignment="Center" />
+      <ProgressBar x:Name="PeakBar" Width="56" Height="8" MinWidth="0" Maximum="1" VerticalAlignment="Center" ToolTip.Tip="Output level. Above 0.8 the limiter works." />
+      <Slider x:Name="MasterSlider" Width="84" Maximum="1.5" ToolTip.Tip="Master volume" VerticalAlignment="Center" />
       <Border Width="1" Height="24" Background="#4A340E" Margin="6,0" />
       <RadioButton x:Name="MoveMode" Classes="tool" GroupName="mode" Content="Move" IsChecked="True" ToolTip.Tip="Place and trim tunes (1)" />
       <RadioButton x:Name="VolumeMode" Classes="tool" GroupName="mode" Content="Volume" ToolTip.Tip="Volume curves (2)" />
       <RadioButton x:Name="TempoMode" Classes="tool" GroupName="mode" Content="Tempo" ToolTip.Tip="Tempo curves (3)" />
       <RadioButton x:Name="LoopMode" Classes="tool" GroupName="mode" Content="Loop" ToolTip.Tip="Loops for a voice or the tune (4)" />
+      <RadioButton x:Name="EffectMode" Classes="tool" GroupName="mode" Content="Effect" ToolTip.Tip="Curves for bass, mid, treble and filter (5 to 8); choose which one beside the tune's sliders" />
       <CheckBox x:Name="SnapBox" Classes="tool" Content="Snap" ToolTip.Tip="Snap to beats, edges and the playhead (hold Shift to turn it round)" />
       <Border Width="1" Height="24" Background="#4A340E" Margin="6,0" />
       <Button x:Name="UndoButton" Classes="tool" Content="Undo" ToolTip.Tip="Ctrl+Z" />
@@ -52,7 +58,7 @@
       <Button x:Name="NewButton" Classes="tool" Content="New" />
       <Button x:Name="OpenButton" Classes="tool" Content="Open…" ToolTip.Tip="Ctrl+O" />
       <Button x:Name="SaveButton" Classes="tool" Content="Save" ToolTip.Tip="Ctrl+S; with Shift under another name" />
-      <Button x:Name="ExportButton" Classes="tool" Content="Export WAV…" ToolTip.Tip="Ctrl+E" />
+      <Button x:Name="ExportButton" Classes="tool" Content="Export…" ToolTip.Tip="Write the mix as a WAV file (Ctrl+E)" />
     </WrapPanel>
 
     <Border Grid.Row="1" Classes="panel" ClipToBounds="True">
@@ -114,7 +120,7 @@
                   <TextBlock x:Name="ClipFacts" Classes="soft" TextTrimming="CharacterEllipsis" />
                 </StackPanel>
               </DockPanel>
-              <Grid ColumnDefinitions="76,*,92" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
+              <Grid ColumnDefinitions="88,*,92" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
                 <TextBlock Text="Volume" VerticalAlignment="Center" />
                 <Slider x:Name="GainSlider" Grid.Column="1" Maximum="1.5" />
                 <TextBlock x:Name="GainText" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
@@ -124,6 +130,20 @@
                 <TextBlock Grid.Row="2" Text="Pitch" VerticalAlignment="Center" />
                 <Slider x:Name="PitchSlider" Grid.Row="2" Grid.Column="1" Minimum="-12" Maximum="12" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip.Tip="Semitones; double-click for the original pitch" />
                 <TextBlock x:Name="PitchText" Grid.Row="2" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+              </Grid>
+              <Grid x:Name="EffectRows" ColumnDefinitions="88,*,92" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
+                <RadioButton x:Name="BassCurve" Classes="tool" GroupName="effect" Content="Bass" MinWidth="0" ToolTip.Tip="Show the bass curve (5)" />
+                <Slider x:Name="BassSlider" Grid.Column="1" Maximum="2" ToolTip.Tip="Left end: out. Double-click for the original" />
+                <TextBlock x:Name="BassText" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+                <RadioButton x:Name="MidCurve" Grid.Row="1" Classes="tool" GroupName="effect" Content="Mid" MinWidth="0" ToolTip.Tip="Show the mid curve (6)" />
+                <Slider x:Name="MidSlider" Grid.Row="1" Grid.Column="1" Maximum="2" ToolTip.Tip="Left end: out. Double-click for the original" />
+                <TextBlock x:Name="MidText" Grid.Row="1" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+                <RadioButton x:Name="TrebleCurve" Grid.Row="2" Classes="tool" GroupName="effect" Content="Treble" MinWidth="0" ToolTip.Tip="Show the treble curve (7)" />
+                <Slider x:Name="TrebleSlider" Grid.Row="2" Grid.Column="1" Maximum="2" ToolTip.Tip="Left end: out. Double-click for the original" />
+                <TextBlock x:Name="TrebleText" Grid.Row="2" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+                <RadioButton x:Name="FilterCurve" Grid.Row="3" Classes="tool" GroupName="effect" Content="Filter" MinWidth="0" ToolTip.Tip="Show the filter curve (8)" />
+                <Slider x:Name="FilterSlider" Grid.Row="3" Grid.Column="1" Minimum="-1" Maximum="1" ToolTip.Tip="To the left the treble goes, to the right the bass. Double-click to open" />
+                <TextBlock x:Name="FilterText" Grid.Row="3" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
               </Grid>
               <WrapPanel ItemSpacing="8" LineSpacing="4">
                 <CheckBox x:Name="KeepPitchBox" Classes="tool" Content="Keep pitch" ToolTip.Tip="On: the tempo leaves the pitch alone. Off: both change together, as on a turntable." />

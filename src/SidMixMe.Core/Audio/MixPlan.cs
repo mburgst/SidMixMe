@@ -13,6 +13,8 @@ internal sealed class ClipPlan
     public required TrackPlan[] Tracks { get; init; }
     public double HeardIn { get; init; }
     public double End { get; init; }
+    public bool UsesEqualiser { get; init; }
+    public bool UsesFilter { get; init; }
 
     /// <summary>Played by stretching the original, until the exact rendering is there.</summary>
     public bool Stretch => !IsExact && Clip.KeepPitch && Clip.ChangesTempo;
@@ -86,7 +88,7 @@ public sealed class MixPlan
             plans.Add(new ClipPlan
             {
                 Clip = clip, Time = time, Sound = sound.Sound, IsExact = sound.IsExact, Tracks = tracks,
-                HeardIn = time.ToHeard(clip.In), End = end
+                HeardIn = time.ToHeard(clip.In), End = end, UsesEqualiser = clip.UsesEqualiser, UsesFilter = clip.UsesFilter
             });
         }
         return new MixPlan([.. plans], mix.Gain, length);

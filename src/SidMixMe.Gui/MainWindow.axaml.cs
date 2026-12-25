@@ -94,7 +94,10 @@ internal sealed partial class MainWindow : Window
         PlayButton.Click += (_, _) => TogglePlay();
         ToStartButton.Click += (_, _) => Seek(0);
         foreach ((RadioButton button, EditMode mode) in Modes)
-            button.IsCheckedChanged += (_, _) => { if (button.IsChecked == true) Timeline.SetMode(mode); };
+            button.IsCheckedChanged += (_, _) => { if (button.IsChecked == true) ShowEffect(mode); };
+        EffectMode.IsCheckedChanged += (_, _) => { if (EffectMode.IsChecked == true) ShowEffect(_effect); };
+        foreach ((RadioButton button, EditMode mode) in Effects)
+            button.IsCheckedChanged += (_, _) => { if (button.IsChecked == true) ShowEffect(mode); };
         SnapBox.IsCheckedChanged += (_, _) => _settings.Snap = Timeline.SnapToBeat = SnapBox.IsChecked == true;
         UndoButton.Click += (_, _) => _document.Undo();
         RedoButton.Click += (_, _) => _document.Redo();
@@ -110,6 +113,25 @@ internal sealed partial class MainWindow : Window
     }
 
     private (RadioButton, EditMode)[] Modes => [(MoveMode, EditMode.Move), (VolumeMode, EditMode.Volume), (TempoMode, EditMode.Tempo), (LoopMode, EditMode.Loop)];
+
+    private (RadioButton, EditMode)[] Effects => [(BassCurve, EditMode.Bass), (MidCurve, EditMode.Mid), (TrebleCurve, EditMode.Treble), (FilterCurve, EditMode.Filter)];
+
+    private EditMode _effect = EditMode.Filter;
+
+    /// <summary>Changes the mode and keeps both groups of buttons in step with it.</summary>
+    private void ShowEffect(EditMode mode)
+    {
+        if (Timeline.Mode == mode)
+            return;
+        Timeline.SetMode(mode);
+        if (mode >= EditMode.Bass)
+        {
+            _effect = mode;
+            EffectMode.IsChecked = true;
+        }
+        foreach ((RadioButton button, EditMode effect) in Effects)
+            button.IsChecked = effect == mode;
+    }
 
     private void TogglePlay()
     {
@@ -209,6 +231,10 @@ internal sealed partial class MainWindow : Window
             case Key.D2: VolumeMode.IsChecked = true; break;
             case Key.D3: TempoMode.IsChecked = true; break;
             case Key.D4: LoopMode.IsChecked = true; break;
+            case Key.D5: ShowEffect(EditMode.Bass); break;
+            case Key.D6: ShowEffect(EditMode.Mid); break;
+            case Key.D7: ShowEffect(EditMode.Treble); break;
+            case Key.D8: ShowEffect(EditMode.Filter); break;
             case Key.Add or Key.OemPlus: Timeline.Zoom(1.25, Timeline.Bounds.Width / 2); break;
             case Key.Subtract or Key.OemMinus: Timeline.Zoom(0.8, Timeline.Bounds.Width / 2); break;
             default: e.Handled = false; break;
@@ -414,6 +440,10 @@ internal sealed partial class MainWindow : Window
         WireSlider(GainSlider, 1, value => OnClip(c => c.Gain = value));
         WireSlider(SpeedSlider, 1, value => OnClip(c => c.Speed = Math.Abs(value - 1) < 0.002 ? 1 : value));
         WireSlider(PitchSlider, 0, value => OnClip(c => c.Semitones = Math.Round(value)));
+        WireSlider(BassSlider, 1, value => OnClip(c => c.Bass.Gain = Centred(value, 1)));
+        WireSlider(MidSlider, 1, value => OnClip(c => c.Mid.Gain = Centred(value, 1)));
+        WireSlider(TrebleSlider, 1, value => OnClip(c => c.Treble.Gain = Centred(value, 1)));
+        WireSlider(FilterSlider, 0, value => OnClip(c => c.Filter = Centred(value, 0)));
         KeepPitchBox.IsCheckedChanged += (_, _) => OnClip(c => _document.Edit(() => c.KeepPitch = KeepPitchBox.IsChecked == true));
         MatchButton.Click += (_, _) => OnClip(_document.MatchLeader);
         HalfButton.Click += (_, _) => OnClip(c => _document.Edit(() => c.Bpm /= 2));
@@ -425,6 +455,11 @@ internal sealed partial class MainWindow : Window
             if (SongBox.Value is { } song && (int)song != c.Song) _document.ChangeSong(c, (int)song);
         });
     }
+
+    /// <summary>The middle of a knob is easy to hit.</summary>
+    private static double Centred(double value, double middle) => Math.Abs(value - middle) < 0.02 ? middle : value;
+
+    private static string Decibels(double gain) => gain == 1 ? "original" : gain < 0.003 ? "out" : $"{20 * Math.Log10(gain):+0.0;-0.0} dB";
 
     private void ShowState()
     {
@@ -463,6 +498,9 @@ internal sealed partial class MainWindow : Window
         SpeedText.Text = clip.Bpm is double bpm ? $"{bpm * clip.Speed:F1} BPM" : $"{clip.Speed:P1}";
         PitchSlider.Value = clip.Semitones;
         PitchText.Text = clip.Semitones == 0 ? "original" : $"{clip.Semitones:+0;-0} st";
+        (BassSlider.Value, MidSlider.Value, TrebleSlider.Value, FilterSlider.Value) = (clip.Bass.Gain, clip.Mid.Gain, clip.Treble.Gain, clip.Filter);
+        (BassText.Text, MidText.Text, TrebleText.Text) = (Decibels(clip.Bass.Gain), Decibels(clip.Mid.Gain), Decibels(clip.Treble.Gain));
+        FilterText.Text = TimelineView.FilterText(clip.Filter);
         KeepPitchBox.IsChecked = clip.KeepPitch;
         MatchButton.IsEnabled = clip.Bpm is not null && _document.Leader(clip) is not null;
         HalfButton.IsEnabled = DoubleButton.IsEnabled = clip.Bpm is not null;
@@ -491,7 +529,7 @@ internal sealed partial class MainWindow : Window
         WireSlider(slider, 1, value => { if (_document.Selected is { } clip && track < clip.Tracks.Count) clip.Tracks[track].Gain = value; });
         return new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("76,*,92"), ColumnSpacing = 8,
+            ColumnDefinitions = new ColumnDefinitions("88,*,92"), ColumnSpacing = 8,
             Children = { new TextBlock { Text = severalChips ? $"{track / 4 + 1}: {name}" : name, VerticalAlignment = VerticalAlignment.Center }, slider }
         };
     }

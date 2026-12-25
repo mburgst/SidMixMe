@@ -20,6 +20,7 @@ internal static class MixChecks
         {
             Times();
             Pieces();
+            Effects();
             string tone = Path.Combine(folder, "tone.sid"), beat = Path.Combine(folder, "beat.sid");
             File.WriteAllBytes(tone, Tune(beat: false));
             File.WriteAllBytes(beat, Tune(beat: true));
@@ -79,6 +80,94 @@ internal static class MixChecks
         Check("a voice loop runs on past the end of the tune", fits && voice[^1].To == 14);
     }
 
+    private static void Effects()
+    {
+        var open = new EffectSettings(1, 1, 1, 0);
+        double[] tones = [50, 120, 250, 500, 1000, 2500, 5000, 10000];
+        double worst = tones.Max(hz => Math.Abs(Response(open, true, hz)));
+        Check($"equaliser, all bands open: flat within {worst:F3} dB", worst < 0.02);
+        double bass = Response(open with { Bass = 0 }, true, 60), mid = Response(open with { Bass = 0 }, true, 1000);
+        Check($"bass out: 60 Hz {bass:F0} dB, 1 kHz {mid:F2} dB", bass < -45 && Math.Abs(mid) < 0.2);
+        double middle = Response(open with { Mid = 0 }, true, 800), below = Response(open with { Mid = 0 }, true, 60);
+        Check($"mid out: 800 Hz {middle:F0} dB, 60 Hz {below:F2} dB", middle < -25 && Math.Abs(below) < 0.2);
+        double treble = Response(open with { Treble = 0 }, true, 10000), under = Response(open with { Treble = 0 }, true, 500);
+        Check($"treble out: 10 kHz {treble:F0} dB, 500 Hz {under:F2} dB", treble < -45 && Math.Abs(under) < 0.2);
+        double boost = Response(open with { Bass = 2 }, true, 60);
+        Check($"bass at 200 %: {boost:F2} dB", Math.Abs(boost - 6.02) < 0.2);
+        double cut = ClipEffects.CutOff(-0.6), over = Response(open with { Filter = -0.6 }, false, cut * 4), kept = Response(open with { Filter = -0.6 }, false, cut / 4);
+        Check($"filter down to {cut:F0} Hz: two octaves above {over:F0} dB, below {kept:F1} dB", over < -40 && Math.Abs(kept) < 1);
+        cut = ClipEffects.CutOff(0.6);
+        (over, kept) = (Response(open with { Filter = 0.6 }, false, cut / 4), Response(open with { Filter = 0.6 }, false, cut * 4));
+        Check($"filter up to {cut:F0} Hz: two octaves below {over:F0} dB, above {kept:F1} dB", over < -40 && Math.Abs(kept) < 1);
+
+        // Everything torn from one end to the other: a 200 Hz tone must not click, that
+        // is, jump from sample to sample much more than it does by itself.
+        var effects = new ClipEffects(Rate);
+        EffectSettings now = open;
+        var random = new Random(1);
+        EffectSettings target = open;
+        double last = 0, jump = 0, most = 0;
+        var block = new float[128];
+        for (int n = 0; n < 4 * Rate / 64; n++)
+        {
+            if (n % 40 == 0) target = new(random.Next(2), random.Next(2), random.Next(2), random.Next(-1, 2));
+            for (int i = 0; i < 64; i++) block[i * 2] = block[i * 2 + 1] = (float)(0.5 * Math.Sin(2 * Math.PI * 200 * (n * 64 + i) / Rate));
+            EffectSettings next = now.Toward(target, 64.0 / Rate);
+            effects.Process(block, now, next, n / 300 % 2 == 0);
+            now = next;
+            for (int i = 0; i < 64; i++)
+            {
+                if (n + i > 0) jump = Math.Max(jump, Math.Abs(block[i * 2] - last));
+                last = block[i * 2];
+                most = Math.Max(most, Math.Abs(last));
+            }
+        }
+        double own = 0.5 * 2 * Math.PI * 200 / Rate;
+        Check($"knobs torn about: no jump beyond {jump / own:F1} times the tone's own, peak {most:F2}", jump < 3 * own && most < 1.2);
+
+        var clock = Stopwatch.StartNew();
+        for (int n = 0; n < 20 * Rate / 64; n++) effects.Process(block, target with { Filter = 0.5 }, target with { Filter = 0.5 }, true);
+        Console.WriteLine($"      effects run at {20 / clock.Elapsed.TotalSeconds:F0} times real time");
+        Check("a clip without effects uses none", new Clip() is { UsesEqualiser: false, UsesFilter: false });
+    }
+
+    private static double Tone(float[] mono, double hz)
+    {
+        double sin = 0, cos = 0;
+        int from = (int)(3.2 * Rate), count = Rate;
+        for (int i = 0; i < count; i++)
+        {
+            double window = 1 - Math.Cos(2 * Math.PI * i / count), angle = 2 * Math.PI * hz * i / Rate;
+            sin += mono[from + i] * Math.Sin(angle) * window;
+            cos += mono[from + i] * Math.Cos(angle) * window;
+        }
+        return Math.Sqrt(sin * sin + cos * cos) * 2 / count;
+    }
+
+    /// <summary>How much louder a tone comes out, in dB.</summary>
+    private static double Response(EffectSettings settings, bool equaliser, double hz)
+    {
+        var effects = new ClipEffects(Rate);
+        var block = new float[128];
+        double sin = 0, cos = 0;
+        int counted = 0;
+        for (int n = 0; n < 2 * Rate / 64; n++)
+        {
+            for (int i = 0; i < 64; i++) block[i * 2] = block[i * 2 + 1] = (float)(0.5 * Math.Sin(2 * Math.PI * hz * (n * 64 + i) / Rate));
+            effects.Process(block, settings, settings, equaliser);
+            // The second half, a whole second: whole periods of whole frequencies.
+            for (int i = 0; i < 64; i++)
+            {
+                int at = n * 64 + i;
+                if (at < Rate / 2 || at >= Rate / 2 + Rate) continue;
+                sin += block[i * 2 + 1] * Math.Sin(2 * Math.PI * hz * at / Rate);
+                cos += block[i * 2 + 1] * Math.Cos(2 * Math.PI * hz * at / Rate);
+                counted++;
+            }
+        }
+        return 20 * Math.Log10(Math.Sqrt(sin * sin + cos * cos) * 2 / counted / 0.5 + 1e-9);
+    }
+
     private static async Task Sound(StemService stems, string file)
     {
         Clip clip = NewClip(file, 4);
@@ -103,6 +192,24 @@ internal static class MixChecks
         Check($"half way down the fade: {half:F3}", Math.Abs(half - 0.5) < 0.01);
         clip.Volume = new Curve();
 
+        // Through the whole mixer: the tone is a middle one, so the bass band does not
+        // hold it, the mid band does, and a filter closing on it takes it away.
+        double Against(double from, double to) => 20 * Math.Log10(Level(Render(MixPlan.Create(mix, stems), 5), from, to) / Level(plain, from, to) + 1e-9);
+        clip.Mid.Gain = 0.5;
+        clip.Bass.Gain = 0.5;
+        clip.Treble.Gain = 0.5;
+        double halved = Against(2, 4.5);
+        Check($"all three bands at half: {halved:F2} dB", Math.Abs(halved + 6.02) < 0.1);
+        (clip.Bass, clip.Mid, clip.Treble) = (new Band(), new Band(), new Band());
+        clip.FilterCurve.Add(1, 0);
+        clip.FilterCurve.Add(2, -1);
+        // The tone itself, not the level: the chip's constant offset passes a low-pass.
+        double before = Against(1.3, 1.9);
+        double after = 20 * Math.Log10(Tone(Render(MixPlan.Create(mix, stems), 5), ToneHz) / Tone(plain, ToneHz));
+        Check($"filter curve: {before:F2} dB before it, {after:F0} dB behind it", Math.Abs(before) < 0.1 && after < -50);
+        clip.FilterCurve = new Curve();
+        Check("effects taken out again: the same samples as before", Render(MixPlan.Create(mix, stems), 5.2).SequenceEqual(plain));
+
         clip.Speed = 1.25;
         clip.KeepPitch = false;
         Pitch("turntable, 25 % faster", Render(MixPlan.Create(mix, stems), 4), 2, 4, ToneHz * 1.25);
@@ -116,6 +223,31 @@ internal static class MixChecks
         Console.WriteLine($"      stretching runs at {4 / clock.Elapsed.TotalSeconds:F0} times real time");
         Pitch("stretched preview, 25 % faster", stretched, 2, 4, ToneHz);
         Check($"the preview keeps its level ({Level(stretched, 2, 4) / Level(plain, 2, 4):F3})", Math.Abs(Level(stretched, 2, 4) / Level(plain, 2, 4) - 1) < 0.03);
+        // The same with a filter and a tempo curve on top, begun anywhere in the clip.
+        clip.FilterCurve.Add(0, 0);
+        clip.FilterCurve.Add(2.4, -0.82);
+        clip.FilterCurve.Add(4, 0);
+        clip.Tempo.Add(0, 1);
+        clip.Tempo.Add(3, 1.2);
+        clip.Tempo.Add(4, 1);
+        MixPlan swept = MixPlan.Create(mix, _ => original with { IsFinal = false });
+        int bad = 0, silent = 0;
+        for (int begin = 0; begin < 60; begin++)
+        {
+            var renderer = new MixRenderer(Rate);
+            var block = new float[1024];
+            float peak = 0;
+            for (int n = 0; n < 40; n++)
+            {
+                renderer.Render(swept, (long)((1.3 + begin * 0.03) * Rate) + n * 512, block);
+                bad += block.Count(v => !float.IsFinite(v));
+                peak = Math.Max(peak, block.Max(Math.Abs));
+            }
+            if (!(peak > 0.005)) silent++;
+        }
+        Check($"filter on a stretched preview: {bad} invalid samples, silent {silent} times of 60", bad == 0 && silent == 0);
+        (clip.FilterCurve, clip.Tempo) = (new Curve(), new Curve());
+
         await stems.Finish(mix.Clips, null, default);
         Check("the exact rendering replaces the preview", stems.Get(clip).IsExact);
         Pitch("exact, 25 % faster", Render(MixPlan.Create(mix, stems), 4), 2, 4, ToneHz);

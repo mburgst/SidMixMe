@@ -8,7 +8,7 @@ using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
 
-internal enum EditMode { Move, Volume, Tempo, Loop }
+internal enum EditMode { Move, Volume, Tempo, Loop, Bass, Mid, Treble, Filter }
 
 /// <summary>
 /// The timeline: lanes with clips, each clip a header for the whole tune and a strip
@@ -20,7 +20,7 @@ internal sealed class TimelineView : Control
     public const double RulerHeight = 26;
     private const double HeaderHeight = 52, TitleHeight = 18, StripHeight = 28, LaneGap = 8, EmptyLane = 60;
     private const double Grip = 6, PointRadius = 4.5, ButtonSize = 16;
-    private const double MaxVolume = 1.25, MinTempo = 0.5, MaxTempo = 2;
+    private const double MaxVolume = 1.25, MaxBand = 2, MinTempo = 0.5, MaxTempo = 2;
 
     private static readonly IBrush Back = Brush.Parse("#0F0A02"), LaneBack = Brush.Parse("#160E03"), ClipBack = Brush.Parse("#2A1C07"),
         SelectedBack = Brush.Parse("#3A270A"), StripBack = Brush.Parse("#1C1305"), Wave = Brush.Parse("#C48F33"), WaveOff = Brush.Parse("#5A4014"),
@@ -94,6 +94,8 @@ internal sealed class TimelineView : Control
         {
             EditMode.Volume => "Volume: click a tune's header or a voice to set a point, drag it, right-click removes it.",
             EditMode.Tempo => "Tempo: click a tune's header to set a point, drag it, right-click removes it.",
+            EditMode.Bass or EditMode.Mid or EditMode.Treble => $"{mode}: click a tune's header to set a point, drag it to the bottom to take the {mode.ToString().ToLowerInvariant()} out, right-click removes it.",
+            EditMode.Filter => "Filter: click a tune's header to set a point. Below the middle the treble goes, above it the bass. Right-click removes it.",
             EditMode.Loop => "Loop: drag across a voice, or across the header for the whole tune. Drag its edges and its end, right-click removes it.",
             _ => "Drag tunes to place them and their edges to trim. Shift turns snapping off, Ctrl and the wheel zoom."
         });
@@ -402,19 +404,29 @@ internal sealed class TimelineView : Control
     {
         EditMode.Volume => track < 0 ? clip.Volume : clip.Tracks[track].Volume,
         EditMode.Tempo when track < 0 => clip.Tempo,
+        EditMode.Bass when track < 0 => clip.Bass.Curve,
+        EditMode.Mid when track < 0 => clip.Mid.Curve,
+        EditMode.Treble when track < 0 => clip.Treble.Curve,
+        EditMode.Filter when track < 0 => clip.FilterCurve,
         _ => null
     };
 
+    /// <summary>The value at which a curve changes nothing.</summary>
+    private double Neutral => Mode == EditMode.Filter ? 0 : 1;
+
+    private double Highest => Mode is EditMode.Bass or EditMode.Mid or EditMode.Treble ? MaxBand : MaxVolume;
+
     private double ToY(double value, Rect plot) => Mode == EditMode.Tempo
         ? plot.Bottom - Math.Log2(Math.Clamp(value, MinTempo, MaxTempo) / MinTempo) / Math.Log2(MaxTempo / MinTempo) * plot.Height
-        : plot.Bottom - Math.Clamp(value, 0, MaxVolume) / MaxVolume * plot.Height;
+        : Mode == EditMode.Filter ? plot.Bottom - (Math.Clamp(value, -1, 1) + 1) / 2 * plot.Height
+        : plot.Bottom - Math.Clamp(value, 0, Highest) / Highest * plot.Height;
 
     private double ToValue(double y, Rect plot)
     {
         double share = Math.Clamp((plot.Bottom - y) / plot.Height, 0, 1);
-        double value = Mode == EditMode.Tempo ? MinTempo * Math.Pow(MaxTempo / MinTempo, share) : share * MaxVolume;
+        double value = Mode == EditMode.Tempo ? MinTempo * Math.Pow(MaxTempo / MinTempo, share) : Mode == EditMode.Filter ? share * 2 - 1 : share * Highest;
         // The original is easy to hit.
-        return Math.Abs(ToY(1, plot) - y) < 3 ? 1 : value;
+        return Math.Abs(ToY(Neutral, plot) - y) < 3 ? Neutral : value;
     }
 
     private void DrawCurve(DrawingContext context, Clip clip, TimeMap time, double heardIn, int track, Rect plot)
@@ -424,8 +436,13 @@ internal sealed class TimelineView : Control
         if (!own)
             return;
         Curve curve = CurveOf(clip, track)!;
-        double unity = ToY(1, plot);
+        double unity = ToY(Neutral, plot);
         context.DrawLine(UnityPen, new Point(Math.Max(0, plot.X), unity), new Point(Math.Min(Bounds.Width, plot.Right), unity));
+        if (Mode >= EditMode.Bass)
+        {
+            FormattedText name = Format(Mode.ToString(), 11, Accent);
+            context.DrawText(name, new Point(Math.Min(plot.Right, Bounds.Width) - name.Width - 6, plot.Y - 13));
+        }
         if (curve.IsEmpty)
             return;
 
@@ -434,7 +451,7 @@ internal sealed class TimelineView : Control
         Point? last = null;
         for (int x = from; x <= to; x += 3)
         {
-            var point = new Point(x, ToY(curve.At(time.ToArranged(ToSeconds(x) - clip.Start + heardIn)), plot));
+            var point = new Point(x, ToY(curve.At(time.ToArranged(ToSeconds(x) - clip.Start + heardIn), Neutral), plot));
             if (last is { } start)
                 context.DrawLine(CurvePen, start, point);
             last = point;
@@ -446,10 +463,20 @@ internal sealed class TimelineView : Control
         }
         if (_drag == Drag.Point && _clip == clip && _track == track && _point is not null)
         {
-            string value = Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{_point.Value * clip.Speed * bpm:F1} BPM" : $"{_point.Value:P0}";
+            string value = Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{_point.Value * clip.Speed * bpm:F1} BPM"
+                : Mode == EditMode.Filter ? FilterText(clip.Filter + _point.Value) : $"{_point.Value:P0}";
             double x = ToX(clip.Start + time.ToHeard(_point.At) - heardIn);
             context.DrawText(Format(value, 11, Accent), new Point(x + 8, Math.Clamp(ToY(_point.Value, plot) - 7, plot.Y, plot.Bottom - 14)));
         }
+    }
+
+    /// <summary>A setting of the filter in words.</summary>
+    public static string FilterText(double position)
+    {
+        position = Math.Clamp(position, -1, 1);
+        if (position == 0) return "open";
+        double hz = Audio.ClipEffects.CutOff(position);
+        return (position < 0 ? "below " : "above ") + (hz < 1000 ? $"{hz:F0} Hz" : $"{hz / 1000:F1} kHz");
     }
 
     private static void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound)
@@ -477,7 +504,7 @@ internal sealed class TimelineView : Control
         string facts = string.Join("  ", new[]
         {
             clip.Bpm is double bpm ? $"{bpm * clip.Speed * clip.Tempo.At(clip.In):F1} BPM" : null,
-            TuneKey(clip)
+            TuneKey(clip), clip.UsesEqualiser ? "EQ" : null, clip.UsesFilter ? "Filter" : null
         }.OfType<string>());
         FormattedText detail = Format(facts, 11, Soft);
         context.DrawText(detail, new Point(x, strip.Y + 3));
@@ -602,8 +629,8 @@ internal sealed class TimelineView : Control
             // Ends to bend between: a single point would move the whole line.
             if (curve.IsEmpty)
             {
-                curve.Add(clip.In, 1);
-                curve.Add(clip.Out, 1);
+                curve.Add(clip.In, Neutral);
+                curve.Add(clip.Out, Neutral);
             }
             _point = curve.Add(Math.Clamp(ToArranged(clip, at.X), clip.In, clip.Out), ToValue(at.Y, plot));
         }
@@ -633,7 +660,7 @@ internal sealed class TimelineView : Control
             {
                 curve.Points.Remove(point);
                 // The ends that came with the first point go with the last.
-                if (curve.Points.All(p => p.Value == 1))
+                if (curve.Points.All(p => p.Value == Neutral))
                     curve.Points.Clear();
             });
         }

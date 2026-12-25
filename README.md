@@ -8,12 +8,14 @@ For Windows, Linux and macOS. **Early state: usable, checked on Windows, Linux a
 - Tempo curves, with the pitch kept or following like on a turntable; semitones on top.
 - Loops for the whole tune or for one voice alone, snapped to the beat.
 - Tempo and key are estimated; *Match tempo* takes over the tempo of the tune before.
+- Equaliser (bass, mid, treble) and a filter for each tune, as sliders and as curves.
 - Export as WAV.
 
 | Key | |
 |---|---|
 | Space, Home | play or stop, to the start |
 | 1 2 3 4 | move, volume, tempo, loop |
+| 5 6 7 8 | curves for bass, mid, treble, filter |
 | Ctrl+Z, Ctrl+Y | undo, redo |
 | Ctrl+wheel, F | zoom, show everything |
 | Shift while dragging | no snapping |

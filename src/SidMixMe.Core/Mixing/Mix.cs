@@ -48,6 +48,18 @@ public sealed record TuneLoop(double From, double To, int Times);
 /// </summary>
 public sealed record VoiceLoop(double From, double To, double Until);
 
+/// <summary>One band of a clip's equaliser: 1 leaves it alone, 0 takes it out.</summary>
+public sealed class Band
+{
+    public double Gain { get; set; } = 1;
+    public Curve Curve { get; set; } = new();
+
+    [JsonIgnore]
+    public bool IsNeutral => Gain == 1 && Curve.Points.All(p => p.Value == 1);
+
+    public double At(double position) => Gain * Curve.At(position);
+}
+
 public sealed class Track
 {
     public bool Mute { get; set; }
@@ -95,6 +107,24 @@ public sealed class Clip
     public TuneLoop? Loop { get; set; }
     public List<Track> Tracks { get; set; } = [];
 
+    public Band Bass { get; set; } = new();
+    public Band Mid { get; set; } = new();
+    public Band Treble { get; set; } = new();
+
+    /// <summary>0 is open. Towards -1 only the bass is left, towards 1 only the treble. The curve is added.</summary>
+    public double Filter { get; set; }
+    public Curve FilterCurve { get; set; } = new();
+
+    [JsonIgnore]
+    public bool UsesEqualiser => !(Bass.IsNeutral && Mid.IsNeutral && Treble.IsNeutral);
+
+    [JsonIgnore]
+    public bool UsesFilter => Filter != 0 || FilterCurve.Points.Any(p => p.Value != 0);
+
+    /// <summary>Every curve that belongs to the whole tune.</summary>
+    [JsonIgnore]
+    public IEnumerable<Curve> Curves => [Volume, Tempo, Bass.Curve, Mid.Curve, Treble.Curve, FilterCurve];
+
     public double? Bpm { get; set; }
     public double FirstBeat { get; set; }
     public string? Key { get; set; }
@@ -131,7 +161,7 @@ public sealed class Clip
 
         In = Move(In);
         Out = Math.Max(In + 0.1, Move(Out));
-        foreach (Curve curve in Tracks.Select(t => t.Volume).Append(Volume).Append(Tempo))
+        foreach (Curve curve in Tracks.Select(t => t.Volume).Concat(Curves))
             curve.Points = [.. curve.Points.Select(p => p with { At = Move(p.At) })];
         foreach (Track track in Tracks.Where(t => t.Loop is not null))
             track.Loop = new VoiceLoop(Move(track.Loop!.From), Move(track.Loop.To), Move(track.Loop.Until));

@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="SidMixMe.Checks" />
+    <InternalsVisibleTo Include="SidMixMe.Gui" />
   </ItemGroup>
 
   <ItemGroup>

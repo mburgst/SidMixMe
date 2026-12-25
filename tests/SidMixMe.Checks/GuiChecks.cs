@@ -84,7 +84,7 @@ internal static class GuiChecks
             Check($"playable after {clock.Elapsed.TotalSeconds:F1} s, while it is rendered", early);
             Key(PhysicalKey.Space);
             Wait(1.5);
-            Check($"plays meanwhile, at {document.Player.Position:F2} s, peak {document.Player.TakePeak():F2}", document.Player.IsPlaying && document.Player.TakePeak() >= 0);
+            Check($"plays meanwhile, at {document.Player.Position:F2} s, peak {Named<ProgressBar>("PeakBar").Value:F2}", document.Player.IsPlaying && Named<ProgressBar>("PeakBar").Value > 0.005);
             Key(PhysicalKey.Space);
             Picture("2b-growing");
             StemSet growing = document.Stems.Peek(a).Sound!;
@@ -177,6 +177,24 @@ internal static class GuiChecks
         Click(timeline, OnClip(timeline, b, 5, 35), MouseButton.Right);
         Check("right-click removes it", b.Loop is null && Math.Abs(b.Out - length) < 1e-6);
 
+        // Effects: a filter sweep on the header, and the bass of the second tune taken out.
+        Key(PhysicalKey.Digit8);
+        timeline.ZoomToFit();
+        Drag(timeline, At(timeline, a, 0.6, 35), At(timeline, a, 0.6, 48));
+        Check($"filter curve, {a.FilterCurve.At(a.Length * 0.6, 0):F2} at its point, open at the end",
+            a.FilterCurve.Points.Count == 3 && a.FilterCurve.Points[1].Value < -0.8 && a.FilterCurve.Points[2].Value == 0 && a.UsesFilter && !a.UsesEqualiser);
+        Picture("7b-filter");
+        Named<RadioButton>("BassCurve").IsChecked = true;
+        Check("the button beside the slider chooses the curve", timeline.Mode == EditMode.Bass && Named<RadioButton>("EffectMode").IsChecked == true);
+        Drag(timeline, At(timeline, b, 0.5, 35), At(timeline, b, 0.5, 51));
+        Check($"bass out in the middle of the second tune ({b.Bass.At(b.Bass.Curve.Points[1].At):F2})", b.Bass.Curve.Points.Count == 3 && b.Bass.Curve.Points[1].Value == 0 && b.UsesEqualiser);
+        Named<ScrollViewer>("Inspector").Offset = new Vector(0, 60);
+        Picture("7c-bass");
+        Click(timeline, At(timeline, b, 0.5, 51), MouseButton.Right);
+        Check("right-click removes the point", b.Bass.Curve.IsEmpty && !b.UsesEqualiser);
+        Key(PhysicalKey.Digit1);
+        Check("back to moving", Named<RadioButton>("MoveMode").IsChecked == true && Named<RadioButton>("BassCurve").IsChecked != true && timeline.Mode == EditMode.Move);
+
         document.MatchLeader(b);
         double heard = b.Bpm!.Value * b.Speed;
         Check($"matched tempo {heard:F2} BPM", b.Speed is > 0.7 and < 1.42);
@@ -189,10 +207,11 @@ internal static class GuiChecks
         Key(PhysicalKey.Space);
         bool plays = WaitFor(() => document.Player.IsPlaying, 5);
         clock.Restart();
-        float heardPeak = 0;
+        // From the bar on the screen: the window takes the player's level for itself.
+        double heardPeak = 0;
         for (int i = 0; i < 6; i++)
         {
-            WaitFor(() => { heardPeak = Math.Max(heardPeak, document.Player.TakePeak()); return false; }, 0.5);
+            WaitFor(() => { heardPeak = Math.Max(heardPeak, Named<ProgressBar>("PeakBar").Value); return false; }, 0.5);
             Console.WriteLine($"      after {clock.Elapsed.TotalSeconds:F2} s at {document.Player.Position - from:F2}, underruns {document.Player.Underruns}");
         }
         double moved = document.Player.Position - from;
@@ -211,11 +230,11 @@ internal static class GuiChecks
 
         // Listening to a tune of the list, and adding it.
         list.SelectedIndex = 0;
-        document.Player.TakePeak();
+        WaitFor(() => Named<ProgressBar>("PeakBar").Value < 0.005, 3);
         Named<Button>("ListenButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Check("Listen plays the marked tune", WaitFor(() => document.Player.IsAuditioning, 5));
-        float loudest = 0;
-        WaitFor(() => (loudest = Math.Max(loudest, document.Player.TakePeak())) > 0.01, 4);
+        double loudest = 0;
+        WaitFor(() => (loudest = Math.Max(loudest, Named<ProgressBar>("PeakBar").Value)) > 0.01, 4);
         Check($"and it can be heard, peak {loudest:F2}", loudest > 0.01);
         Named<Button>("ListenButton").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
         Check("again stops it", WaitFor(() => !document.Player.IsAuditioning, 3));
