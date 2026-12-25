@@ -43,5 +43,17 @@ if [ "$OS" = macos ]; then
   done
 fi
 
+# libtool leaves the path of this very computer in libsidplayfp.
+if [ "$OS" = linux ]; then
+  for file in "$OUT_DIR"/*.so*; do
+    readelf -d "$file" | grep -qE '\((RPATH|RUNPATH)\).*\[/' || continue
+    if command -v patchelf > /dev/null; then
+      patchelf --set-rpath '$ORIGIN' "$file"
+    else
+      echo "patchelf is missing: $(basename "$file") keeps a search path of this computer. Fine here, not for a package." >&2
+    fi
+  done
+fi
+
 echo "Collected in $OUT_DIR:"
 ls -1 "$OUT_DIR"

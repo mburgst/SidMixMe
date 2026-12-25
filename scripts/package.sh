@@ -60,6 +60,22 @@ if [ -d roms ]; then
   done
 fi
 
+# Nor inside the program, which is one file with everything managed in it.
+if [ -d roms ]; then
+  "$(command -v python3 || command -v python)" - "$PROGRAM/SidMixMe$EXE" roms/* <<'PYTHON'
+import sys
+program = open(sys.argv[1], 'rb').read()
+for rom in sys.argv[2:]:
+    image = open(rom, 'rb').read()
+    if any(program.find(image[at:at + 64]) >= 0 for at in (1024, 3000)):
+        sys.exit(f'The program holds {rom}. Nothing was packaged.')
+PYTHON
+fi
+
+if [ "$OS" = linux ] && readelf -d "$PROGRAM"/native/* | grep -E '\((RPATH|RUNPATH)\).*\[/'; then
+  echo "WARNING: a library searches a folder of this computer. Install patchelf and build the bridge again before passing this on." >&2
+fi
+
 for stem in sidmixbridge sidplayfp residfp; do
   ls "$PROGRAM"/native/*"$stem"* > /dev/null 2>&1 || { echo "$stem is missing from the package." >&2; exit 1; }
 done
