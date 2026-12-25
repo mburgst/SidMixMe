@@ -19,7 +19,7 @@ cd "lame-$VERSION"
 
 # The list of exports names a function that is defined nowhere, and the decoder, which
 # is left out here; Apple's linker minds.
-sed -i.old -e '/lame_init_old/d' -e '/decode/d' include/libmp3lame.sym
+sed -i.old -e '/lame_init_old/d' -e '/decode/d' -e '/^hip_/d' include/libmp3lame.sym
 ./configure --prefix="$PREFIX" --disable-static --enable-shared --disable-frontend --disable-decoder --disable-dependency-tracking
 make -j"$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 2)"
 make install
