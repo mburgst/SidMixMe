@@ -304,6 +304,28 @@ internal static class MixChecks
 
     // ---- helpers ----------------------------------------------------------------
 
+    public static void Sample(string folder)
+    {
+        Directory.CreateDirectory(folder);
+        string tone = Path.Combine(folder, "tone.sid");
+        File.WriteAllBytes(tone, Tune(beat: false));
+        Clip clip = NewClip(tone, 4);
+        (clip.Start, clip.Speed) = (1, 1.25);
+        clip.Tracks[0].Gain = 0.5;
+        File.WriteAllText(Path.Combine(folder, "sample.sidmix"), new Mix { Clips = [clip] }.ToJson());
+    }
+
+    /// <summary>Whether what a package exported from the sample is right.</summary>
+    public static int Package(string sample, string wav)
+    {
+        byte[] file = File.ReadAllBytes(wav);
+        var left = new float[(file.Length - 44) / 4];
+        for (int i = 0; i < left.Length; i++) left[i] = BitConverter.ToInt16(file, 44 + i * 4) / 32768f;
+        Check($"{sample}: {left.Length / (double)Rate:F2} s, expected 4.20", Math.Abs(left.Length / (double)Rate - 4.2) < 0.01);
+        Pitch("the package's own export, 25 % faster", left, 2, 4, ToneHz);
+        return _failures == 0 ? 0 : 1;
+    }
+
     private static Clip NewClip(string file, double length) => new()
     {
         File = file, Song = 1, Length = length, Out = length, Tracks = [new Track(), new Track(), new Track(), new Track()]

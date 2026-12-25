@@ -1,4 +1,6 @@
 using Avalonia;
+using SidMixMe.Audio;
+using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
 
@@ -7,8 +9,26 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (args is ["--export", { } mix, { } wav])
+            return Export(mix, wav);
         LinuxFonts.BindHarfBuzz();
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
+    }
+
+    /// <summary>Writes a mix as WAV without opening a window.</summary>
+    private static int Export(string mix, string wav)
+    {
+        try
+        {
+            using var stems = new StemService(MixDocument.FindRoms(), Player.SampleRate);
+            MixExport.ToWav(Mix.Load(mix), stems, wav, null, default).GetAwaiter().GetResult();
+            return 0;
+        }
+        catch (Exception e)
+        {
+            Console.Error.WriteLine(e.Message);
+            return 1;
+        }
     }
 
     public static AppBuilder BuildAvaloniaApp() =>

@@ -22,7 +22,7 @@ internal sealed class MixDocument : IDisposable
     public MixDocument(Settings settings)
     {
         _settings = settings;
-        _roms = C64Roms.FromFolder(AppFolders.Roms, Path.Combine(AppContext.BaseDirectory, "roms"));
+        _roms = FindRoms();
         StemService.Prune(20L << 30);
         Stems = new StemService(_roms, Player.SampleRate);
         _saved = Mix.ToJson();
@@ -36,6 +36,8 @@ internal sealed class MixDocument : IDisposable
         };
         Stems.Changed += () => Dispatcher.UIThread.Post(() => { if (!_settle.IsEnabled) _settle.Start(); });
     }
+
+    public static C64Roms FindRoms() => C64Roms.FromFolder(AppFolders.Roms, Path.Combine(AppContext.BaseDirectory, "roms"));
 
     public Mix Mix { get; private set; } = new();
     public StemService Stems { get; }
@@ -237,15 +239,7 @@ internal sealed class MixDocument : IDisposable
 
     public bool Open(string path) => Try(() =>
     {
-        Mix mix = Mix.FromJson(File.ReadAllText(path));
-        string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        foreach (Clip clip in mix.Clips)
-        {
-            // A tune that lay beside the mix may have moved with it.
-            string beside = Path.Combine(folder, Path.GetFileName(clip.File.Replace('\\', '/')));
-            if (!File.Exists(clip.File) && File.Exists(beside))
-                clip.File = beside;
-        }
+        Mix mix = Mix.Load(path);
         Player.Stop();
         Reset(mix, path);
     });

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Unpacks the newest package somewhere else, exports a mix with it, which takes the
+# whole way from the tune to the sound, and starts its window for a moment.
+#   try-package.sh [picture.png]
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+PICTURE="${1:-}"
+CHECKS=(dotnet "$ROOT_DIR/tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll")
+WORK="$(mktemp -d)"
+trap 'rm -rf "$WORK"' EXIT
+archive="$(ls -t "$ROOT_DIR"/artifacts/release/SidMixMe-* | head -1)"
+echo "Trying $archive"
+case "$(uname -s)" in
+  Darwin) ditto -x -k "$archive" "$WORK"; program="$(echo "$WORK"/SidMixMe-*/SidMixMe.app/Contents/MacOS/SidMixMe)" ;;
+  Linux)  tar -xzf "$archive" -C "$WORK"; program="$(echo "$WORK"/SidMixMe-*/SidMixMe)" ;;
+  *)      WORK="$(cygpath -m "$WORK")"
+          powershell.exe -NoProfile -Command "Expand-Archive -Path '$(cygpath -m "$archive")' -DestinationPath '$WORK'"
+          program="$(echo "$WORK"/SidMixMe-*/SidMixMe.exe)" ;;
+esac
+export SIDMIXME_DIR="$WORK/data"
+"${CHECKS[@]}" --sample "$WORK/sample"
+"$program" --export "$WORK/sample/sample.sidmix" "$WORK/sample/out.wav"
+"${CHECKS[@]}" --package "$(basename "$archive")" "$WORK/sample/out.wav"
+
+"$program" & pid=$!
+sleep 12
+if [ -n "$PICTURE" ]; then
+  case "$(uname -s)" in
+    Darwin) screencapture -x "$PICTURE" || true ;;
+    Linux)  import -window root "$PICTURE" || true ;;
+  esac
+fi
+kill -0 "$pid"
+kill "$pid"
+wait "$pid" 2>/dev/null || true
+echo "The window ran."

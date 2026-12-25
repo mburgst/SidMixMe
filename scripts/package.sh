@@ -41,9 +41,10 @@ fi
 mkdir -p "$PROGRAM" "$TEXTS"
 
 # One file for everything managed; what is native stays beside it. Compiled ahead of
-# time, so that it starts quickly.
+# time, so that it starts quickly; not together with .NET, which is so already and
+# would keep every core busy for minutes.
 dotnet publish src/SidMixMe.Gui/SidMixMe.Gui.csproj -c Release -r "$RID" --self-contained -o "$PROGRAM" \
-  -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:DebugType=None -p:DebugSymbols=false -v quiet -nologo
+  -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false -p:DebugType=None -p:DebugSymbols=false -v quiet -nologo
 mv "$PROGRAM/SidMixMe.Gui$EXE" "$PROGRAM/SidMixMe$EXE"
 rm -f "$PROGRAM"/*.pdb
 

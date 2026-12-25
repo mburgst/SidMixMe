@@ -181,6 +181,20 @@ public sealed class Mix
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
 
+    /// <summary>Opens a file. A tune that lay beside the mix may have moved with it.</summary>
+    public static Mix Load(string path)
+    {
+        Mix mix = FromJson(File.ReadAllText(path));
+        string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
+        foreach (Clip clip in mix.Clips)
+        {
+            string beside = Path.Combine(folder, Path.GetFileName(clip.File.Replace('\\', '/')));
+            if (!File.Exists(clip.File) && File.Exists(beside))
+                clip.File = beside;
+        }
+        return mix;
+    }
+
     public static Mix FromJson(string json)
     {
         Mix mix = JsonSerializer.Deserialize<Mix>(json, Json) ?? throw new InvalidDataException("The file holds no mix.");

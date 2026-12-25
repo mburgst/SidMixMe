@@ -98,6 +98,14 @@ if (args is ["--audio", ..])
     return bad == 0 ? 0 : 1;
 }
 
+if (args is ["--sample", var sampleFolder])
+{
+    // For trying a finished package: its program can export this mix.
+    MixChecks.Sample(sampleFolder);
+    return 0;
+}
+if (args is ["--package", var samplePath, var wavPath])
+    return MixChecks.Package(samplePath, wavPath);
 if (args is ["--mix", ..])
     return await MixChecks.Run();
 if (args is ["--gui", ..])

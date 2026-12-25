@@ -65,6 +65,14 @@ dotnet run --project tests/SidMixMe.Checks -c Release -- --mix
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <picture folder> a.sid b.sid
 ```
 
+**Packages** that need nothing installed: `scripts/package.sh` builds the one of the system it
+runs on (in Git Bash on Windows) into `artifacts/release`, and `scripts/try-package.sh`
+unpacks it, exports a mix with it and starts it. The workflow *Packages* does both on
+GitHub for Linux and macOS. `SidMixMe --export mix.sidmix out.wav` works without a window.
+
+A few tunes need the ROMs of the C64: put them into `roms` below SidMixMe's folder in the
+application data. They are never part of a package.
+
 ## Licence
 
 GPL-2.0-or-later, like the libraries it uses.
