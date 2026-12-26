@@ -107,6 +107,16 @@ internal sealed class MixDocument : IDisposable
         End();
     }
 
+    /// <summary>Takes back what was done since <see cref="Begin"/>.</summary>
+    public void Cancel()
+    {
+        if (_before is null)
+            return;
+        Mix = Mix.FromJson(_before);
+        _before = null;
+        Touch();
+    }
+
     public void Undo() => Step(_undo, _redo);
     public void Redo() => Step(_redo, _undo);
 
@@ -146,7 +156,7 @@ internal sealed class MixDocument : IDisposable
             Title = info.Title.Length > 0 ? info.Title : Path.GetFileNameWithoutExtension(file),
             Start = Math.Max(0, start ?? (last is null ? 0 : MixPlan.EndOf(last) - overlap)),
             Lane = lane ?? (last is null ? 0 : last.Lane == 0 ? 1 : 0),
-            Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
+            Colour = Colours.Next(Mix), Sound = _settings.NewTunes, Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
         };
         Edit(() => Mix.Clips.Add(clip));
         Select(clip);
@@ -201,6 +211,15 @@ internal sealed class MixDocument : IDisposable
         _analysing.Remove(clip.Id);
         Changed?.Invoke();
     }
+
+    /// <summary>Gives tunes the sound of other chips. They are rendered anew for it.</summary>
+    public void SetSound(IEnumerable<Clip> clips, ChipSound sound) => Edit(() =>
+    {
+        // The window with the settings may have been open while an undo replaced the objects.
+        HashSet<string> wanted = [.. clips.Select(c => c.Id)];
+        foreach (Clip clip in Mix.Clips.Where(c => wanted.Contains(c.Id)))
+            clip.Sound = sound.Reduced;
+    });
 
     public void Remove(Clip clip) => Edit(() => Mix.Clips.Remove(clip));
 
@@ -288,6 +307,67 @@ internal sealed class MixDocument : IDisposable
         return clip.Start + time.ToHeard(arranged) - time.ToHeard(clip.In);
     }
 
+    /// <summary>An arranged position for a cut, on the beat if wanted, and only well inside the clip.</summary>
+    private static double? CutIn(Clip clip, double seconds, bool snap)
+    {
+        if (PositionIn(clip, seconds) is not double at)
+            return null;
+        if (snap)
+            at = Beats.Snap(clip, at);
+        return at > clip.In + 0.1 && at < clip.Out - 0.1 ? at : null;
+    }
+
+    /// <summary>Takes off what lies before a place, or behind it. What stays keeps its place in the mix.</summary>
+    public void Trim(Clip clip, double seconds, bool start, bool snap)
+    {
+        if (CutIn(clip, seconds, snap) is not double at)
+            Failed?.Invoke("The playhead is not inside the chosen tune.");
+        else if (start)
+            Edit(() => (clip.Start, clip.In) = (PlaceOf(clip, at), at));
+        else
+            Edit(() => clip.Out = at);
+    }
+
+    /// <summary>Makes two clips of one, which together sound as before.</summary>
+    public void Split(Clip clip, double seconds, bool snap)
+    {
+        if (CutIn(clip, seconds, snap) is not double at)
+        {
+            Failed?.Invoke("The playhead is not inside the chosen tune.");
+            return;
+        }
+        Clip rest = clip.Copy();
+        rest.Id = Guid.NewGuid().ToString("N");
+        Edit(() =>
+        {
+            clip.Colour = rest.Colour = Array.IndexOf(Colours.Tunes, Colours.OfClip(Mix, clip));
+            (rest.Start, rest.In, rest.FadeIn) = (PlaceOf(clip, at), at, null);
+            (clip.Out, clip.FadeOut) = (at, null);
+            Mix.Clips.Insert(Mix.Clips.IndexOf(clip) + 1, rest);
+        });
+        Select(rest);
+    }
+
+    /// <summary>Plays four bars from a place twice, or takes the tune's loop away.</summary>
+    public void ToggleLoop(Clip clip, double seconds, bool snap)
+    {
+        if (clip.Loop is not null)
+        {
+            Edit(() => clip.SetLoop(null));
+            return;
+        }
+        if (CutIn(clip, seconds, snap) is not double at)
+        {
+            Failed?.Invoke("The playhead is not inside the chosen tune.");
+            return;
+        }
+        double length = clip.Bpm is double bpm ? 16 * 60 / bpm : 8;
+        if (at + length > clip.Length)
+            Failed?.Invoke("There are no four bars left from here.");
+        else
+            Edit(() => clip.SetLoop(new TuneLoop(at, at + length, 2)));
+    }
+
     /// <summary>Counts the bars from here on; with snapping from the nearest beat.</summary>
     public void SetBar(Clip clip, double seconds, bool snap)
     {
@@ -340,11 +420,11 @@ internal sealed class MixDocument : IDisposable
 
     // ---- playing ---------------------------------------------------------------
 
-    public void Audition(string file, int song = 0) => Try(() =>
+    public void Audition(string file, int song = 0, ChipSound? sound = null) => Try(() =>
     {
         byte[] data = StemService.ReadSid(file);
         _ = SidFile.Parse(data);
-        Player.Audition(data, song, _roms);
+        Player.Audition(data, song, _roms, sound ?? _settings.NewTunes);
     });
 
     // ---- files -----------------------------------------------------------------

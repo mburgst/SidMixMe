@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run from MSYS2 UCRT64. Builds and installs libresidfp + libsidplayfp into /ucrt64.
+# Run from MSYS2 UCRT64. Builds libresidfp + libsidplayfp and installs them into
+# native/build-libs, where they are in nobody's way.
 # You still need xa/xa65 available for libsidplayfp's generated 6502 code.
 #
 # Override with:  LIBRESIDFP_REF=... LIBSIDPLAYFP_REF=... ./scripts/bootstrap-libsidplayfp-msys2.sh
 
-PREFIX="${SIDFP_PREFIX:-/ucrt64}"
-WORK_DIR="${SIDFP_WORK:-${1:-$HOME}}"
-
+NATIVE_DIR="$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/../native" >/dev/null && pwd)"
+PREFIX="${SIDFP_PREFIX:-$NATIVE_DIR/build-libs}"
+WORK_DIR="${SIDFP_WORK:-${1:-$NATIVE_DIR/build-libs/src}}"
 
 if [ "${MSYSTEM:-}" != "UCRT64" ]; then
   echo "Warning: MSYSTEM is '${MSYSTEM:-unset}', expected UCRT64. Start the 'MSYS2 UCRT64' shell." >&2
@@ -36,7 +37,7 @@ export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 
 # The pins, the checkout, the version gate and the build are shared with the
 # other bootstrap script.
-. "$(dirname "${BASH_SOURCE[0]}")/lib/sidfp-deps.sh"
+. "$NATIVE_DIR/../scripts/lib/sidfp-deps.sh"
 sidfp_fetch_sources
 sidfp_build_libs "$(nproc)"
 

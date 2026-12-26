@@ -135,5 +135,4 @@ int32_t sidmix_audio_write(SidMixAudio handle, const float* stereo, int32_t fram
 
 int32_t sidmix_audio_queued(SidMixAudio handle) { return static_cast<int32_t>(ma_pcm_rb_available_read(&static_cast<Audio*>(handle)->ring)); }
 int32_t sidmix_audio_underruns(SidMixAudio handle) { return static_cast<Audio*>(handle)->underruns.load(std::memory_order_relaxed); }
-const char* sidmix_audio_backend(SidMixAudio handle) { return ma_get_backend_name(static_cast<Audio*>(handle)->context.backend); }
 void sidmix_audio_close(SidMixAudio handle) { delete static_cast<Audio*>(handle); }

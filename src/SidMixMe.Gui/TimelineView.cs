@@ -3,6 +3,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
 
@@ -22,17 +23,17 @@ internal sealed class TimelineView : Control
     private const double Grip = 6, PointRadius = 4.5, ButtonSize = 16;
     private const double MaxVolume = 1.25, MaxBand = 2, MinTempo = 0.5, MaxTempo = 2;
 
-    private static readonly IBrush Back = Brush.Parse("#0F0A02"), LaneBack = Brush.Parse("#160E03"), ClipBack = Brush.Parse("#2A1C07"),
-        SelectedBack = Brush.Parse("#3A270A"), StripBack = Brush.Parse("#1C1305"), Wave = Brush.Parse("#C48F33"), WaveOff = Brush.Parse("#5A4014"),
-        Text = Brush.Parse("#FFCB66"), Soft = Brush.Parse("#C99A45"), Accent = Brush.Parse("#FFB000"), Dark = Brush.Parse("#1A1104"),
-        LoopFill = Brush.Parse("#40FFB000"), RepeatFill = Brush.Parse("#1CFFB000"), MuteOn = Brush.Parse("#FF7A5C"), ButtonBack = Brush.Parse("#4A340E"),
-        CurveBrush = Brush.Parse("#FFF0C8"), Cue = Brush.Parse("#FF7A5C"), ErrorText = Brush.Parse("#FF7A5C");
-    private static readonly Pen Line = new(Brush.Parse("#4A340E")), BeatLine = new(Brush.Parse("#30FFCB66")), BarLine = new(Brush.Parse("#60FFCB66")),
-        CurvePen = new(CurveBrush, 1.6), LoopPen = new(Accent, 1.5), SelectedPen = new(Accent, 1.5), UnityPen = new(Brush.Parse("#50FFF0C8"), 1, DashStyle.Dash);
-    private static readonly Pen CuePen = new(Brush.Parse("#FF7A5C"), 1.2);
+    private static readonly IBrush Back = Brush.Parse(Colours.Ground), LaneBack = Brush.Parse("#181B21"), StripBack = Brush.Parse("#60101217"),
+        Text = Brush.Parse(Colours.Text), Soft = Brush.Parse(Colours.Soft), Accent = Brush.Parse(Colours.Accent), Dark = Brush.Parse(Colours.Panel), Ink = Brush.Parse("#0E1116"),
+        MuteOn = Brush.Parse(Colours.Bad), SoloOn = Brush.Parse(Colours.Warning), ButtonBack = Brush.Parse(Colours.Outline), Cue = Brush.Parse("#FFFFFF"), ErrorText = Brush.Parse(Colours.Bad);
+    private static readonly Color LoopColour = Colours.OfMode(EditMode.Loop);
+    private static readonly IBrush LoopBrush = new SolidColorBrush(LoopColour), LoopFill = new SolidColorBrush(LoopColour, 0.32), RepeatFill = new SolidColorBrush(LoopColour, 0.13);
+    private static readonly Pen Line = new(Brush.Parse(Colours.Outline)), BeatLine = new(Brush.Parse("#26FFFFFF")), BarLine = new(Brush.Parse("#5CFFFFFF")),
+        LoopPen = new(LoopBrush, 1.5), SelectedPen = new(Brush.Parse("#FFFFFF"), 1.6), UnityPen = new(Brush.Parse("#60FFFFFF"), 1, DashStyle.Dash),
+        CuePen = new(Cue, 1.2), CurveEdge = new(Brush.Parse("#C0101217"), 4.5), PointEdge = new(Brush.Parse("#101217"), 1.5);
     private static readonly Typeface Face = new("Inter, $Default");
 
-    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead }
+    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead, Pan }
 
     /// <param name="Track">-1 for the header.</param>
     private readonly record struct Hit(Clip Clip, int Track, Rect Strip);
@@ -64,6 +65,9 @@ internal sealed class TimelineView : Control
     public EditMode Mode { get; private set; }
     public bool SnapToBeat { get; set; } = true;
 
+    /// <summary>Where the playhead stands, for snapping to it.</summary>
+    public double Playhead { get; set; }
+
     /// <summary>Seconds at the left edge.</summary>
     public double OffsetX { get => _offsetX; set { _offsetX = Math.Max(0, value); Moved(); } }
     public double OffsetY { get => _offsetY; set { _offsetY = Math.Max(0, value); Moved(); } }
@@ -75,10 +79,19 @@ internal sealed class TimelineView : Control
     public event Action<double>? SeekRequested;
     public event Action<string>? Hint;
 
+    /// <summary>A right-click that has removed nothing: the clip, if one was hit, and the second of the timeline.</summary>
+    public event Action<Clip?, double>? MenuRequested;
+
+    private readonly DispatcherTimer _edge = new() { Interval = TimeSpan.FromMilliseconds(30) };
+    private Point _pointer;
+    private bool _free;
+    private Vector _panned;
+
     public TimelineView()
     {
         ClipToBounds = true;
         Focusable = true;
+        _edge.Tick += (_, _) => ScrollAtEdge();
     }
 
     private void Moved()
@@ -107,6 +120,17 @@ internal sealed class TimelineView : Control
         double seconds = _offsetX + atX / _scale;
         _scale = Math.Clamp(_scale * factor, 0.5, 2000);
         _offsetX = Math.Max(0, seconds - atX / _scale);
+        Moved();
+    }
+
+    /// <summary>Scrolls as little as needed to have a clip in view.</summary>
+    public void Reveal(Clip clip)
+    {
+        Rect area = Area(clip);
+        if (area.X < 0 || area.X > Bounds.Width - 60)
+            _offsetX = Math.Max(0, clip.Start - 40 / _scale);
+        if (area.Y < RulerHeight || area.Bottom > Bounds.Height)
+            _offsetY = Math.Clamp(area.Y + _offsetY - RulerHeight - 4, 0, Math.Max(0, ContentHeight - Bounds.Height));
         Moved();
     }
 
@@ -258,7 +282,8 @@ internal sealed class TimelineView : Control
         }
 
         using DrawingContext.PushedState _ = context.PushClip(new RoundedRect(area, 5));
-        context.FillRectangle(selected ? SelectedBack : ClipBack, area);
+        Colours.Tune colours = Colours.OfClip(_document.Mix, clip);
+        context.FillRectangle(selected ? colours.SelectedBack : colours.Back, area);
         var time = new TimeMap(clip.Speed, clip.Tempo);
         double heardIn = time.ToHeard(clip.In);
         StemSet? original = sound.IsExact ? _document.Stems.Peek(Plain(clip)).Sound : sound.Sound;
@@ -274,14 +299,14 @@ internal sealed class TimelineView : Control
             Track? voice = track < 0 ? null : clip.Tracks[track];
             bool on = clipOn && (voice is null || !voice.Mute && (!voiceSolo || voice.Solo));
             if (original is not null)
-                DrawWave(context, clip, time, heardIn, original, track, plot, on ? Wave : WaveOff);
+                DrawWave(context, clip, time, heardIn, original, track, plot, !on ? colours.Off : CurveOf(clip, track) is null ? colours.Wave : colours.Dimmed);
         }
         DrawBeats(context, clip, time, heardIn, area);
         foreach ((int track, Rect strip) in Strips(clip, area))
         {
             DrawLoop(context, clip, time, heardIn, track, Plot(track, strip));
             DrawCurve(context, clip, time, heardIn, track, Plot(track, strip));
-            DrawLabels(context, clip, track, strip, sound);
+            DrawLabels(context, clip, track, strip, sound, colours);
         }
         foreach (double cue in clip.Cues.Where(c => c >= clip.In && c <= clip.Out))
         {
@@ -294,7 +319,7 @@ internal sealed class TimelineView : Control
     }
 
     /// <summary>The clip as it is before tempo and loops: the waveform is drawn from that.</summary>
-    private static Clip Plain(Clip clip) => new() { File = clip.File, Song = clip.Song, Length = clip.Length, Title = clip.Title };
+    private static Clip Plain(Clip clip) => new() { File = clip.File, Song = clip.Song, Length = clip.Length, Title = clip.Title, Sound = clip.Sound };
 
     private void DrawWave(DrawingContext context, Clip clip, TimeMap time, double heardIn, StemSet stems, int track, Rect plot, IBrush brush)
     {
@@ -383,8 +408,10 @@ internal sealed class TimelineView : Control
         foreach (double edge in new[] { from, to, end })
             context.DrawLine(LoopPen, new Point(X(edge), plot.Y), new Point(X(edge), plot.Bottom));
         double count = (end - from) / (to - from);
-        FormattedText label = Format($"× {count:0.#}", 11, Accent);
-        context.DrawText(label, new Point(X(to) + 4, plot.Bottom - label.Height - 1));
+        FormattedText label = Format($"× {count:0.#}", 11, LoopBrush);
+        var corner = new Point(X(to) + 4, plot.Bottom - label.Height - 1);
+        context.FillRectangle(Dark, new Rect(corner, new Size(label.Width, label.Height)).Inflate(new Thickness(2, 0)));
+        context.DrawText(label, corner);
     }
 
     /// <summary>A loop in arranged time, the tune's own as well as a voice's.</summary>
@@ -423,16 +450,14 @@ internal sealed class TimelineView : Control
 
     private void DrawCurve(DrawingContext context, Clip clip, TimeMap time, double heardIn, int track, Rect plot)
     {
-        // Fades are worth seeing in every mode, tempo and empty curves in their own.
-        bool own = CurveOf(clip, track) is not null;
-        if (!own)
+        if (CurveOf(clip, track) is not { } curve)
             return;
-        Curve curve = CurveOf(clip, track)!;
+        var brush = new SolidColorBrush(Colours.OfMode(Mode));
         double unity = ToY(Neutral, plot);
         context.DrawLine(UnityPen, new Point(Math.Max(0, plot.X), unity), new Point(Math.Min(Bounds.Width, plot.Right), unity));
         if (Mode >= EditMode.Bass)
         {
-            FormattedText name = Format(Mode.ToString(), 11, Accent);
+            FormattedText name = Format(Mode.ToString(), 11, brush);
             context.DrawText(name, new Point(Math.Min(plot.Right, Bounds.Width) - name.Width - 6, plot.Y - 13));
         }
         if (curve.IsEmpty)
@@ -440,25 +465,22 @@ internal sealed class TimelineView : Control
 
         // Straight in the tune's time, so bent where the tempo changes.
         int from = (int)Math.Max(plot.X, 0), to = (int)Math.Min(plot.Right, Bounds.Width);
-        Point? last = null;
-        for (int x = from; x <= to; x += 3)
-        {
-            var point = new Point(x, ToY(curve.At(time.ToArranged(ToSeconds(x) - clip.Start + heardIn), Neutral), plot));
-            if (last is { } start)
-                context.DrawLine(CurvePen, start, point);
-            last = point;
-        }
+        var line = new PolylineGeometry([.. Enumerable.Range(0, Math.Max(0, to - from) / 3 + 1).Select(i => from + i * 3)
+            .Select(x => new Point(x, ToY(curve.At(time.ToArranged(ToSeconds(x) - clip.Start + heardIn), Neutral), plot)))], false);
+        // The dark edge keeps it apart from a waveform of any colour.
+        context.DrawGeometry(null, CurveEdge, line);
+        context.DrawGeometry(null, new Pen(brush, 2), line);
         foreach (CurvePoint point in curve.Points)
         {
             var center = new Point(ToX(clip.Start + time.ToHeard(point.At) - heardIn), ToY(point.Value, plot));
-            context.DrawEllipse(point == _point ? Accent : CurveBrush, null, center, PointRadius, PointRadius);
+            context.DrawEllipse(point == _point ? Text : brush, PointEdge, center, PointRadius, PointRadius);
         }
         if (_drag == Drag.Point && _clip == clip && _track == track && _point is not null)
         {
             string value = Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{_point.Value * clip.Speed * bpm:F1} BPM"
                 : Mode == EditMode.Filter ? FilterText(clip.Filter + _point.Value) : $"{_point.Value:P0}";
             double x = ToX(clip.Start + time.ToHeard(_point.At) - heardIn);
-            context.DrawText(Format(value, 11, Accent), new Point(x + 8, Math.Clamp(ToY(_point.Value, plot) - 7, plot.Y, plot.Bottom - 14)));
+            context.DrawText(Format(value, 11, Text), new Point(x + 8, Math.Clamp(ToY(_point.Value, plot) - 7, plot.Y, plot.Bottom - 14)));
         }
     }
 
@@ -471,26 +493,26 @@ internal sealed class TimelineView : Control
         return (position < 0 ? "below " : "above ") + (hz < 1000 ? $"{hz:F0} Hz" : $"{hz / 1000:F1} kHz");
     }
 
-    private static void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound)
+    private static void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound, Colours.Tune colours)
     {
         (Rect mute, Rect solo) = Buttons(strip);
         Track? voice = track < 0 ? null : clip.Tracks[track];
         DrawButton(context, mute, "M", voice?.Mute ?? clip.Mute, MuteOn);
-        DrawButton(context, solo, "S", voice?.Solo ?? clip.Solo, Accent);
+        DrawButton(context, solo, "S", voice?.Solo ?? clip.Solo, SoloOn);
         double x = solo.Right + 6;
         if (track >= 0)
         {
             string chip = clip.Tracks.Count > Mixing.Clip.TracksPerChip ? $"{track / Mixing.Clip.TracksPerChip + 1}." : "";
             FormattedText name = Format(track % 4 == 3 ? $"{chip}samples" : $"{chip}{track % 4 + 1}", 11, Text);
             // The wave runs behind it.
-            context.FillRectangle(StripBack, new Rect(mute.X - 2, strip.Y + 1, x + name.Width + 5 - mute.X, strip.Height - 3));
+            context.FillRectangle(colours.Back, new Rect(mute.X - 2, strip.Y + 1, x + name.Width + 5 - mute.X, strip.Height - 3));
             DrawButton(context, mute, "M", voice!.Mute, MuteOn);
-            DrawButton(context, solo, "S", voice.Solo, Accent);
+            DrawButton(context, solo, "S", voice.Solo, SoloOn);
             context.DrawText(name, new Point(x, strip.Y + 7));
             return;
         }
 
-        FormattedText title = Format(clip.Title, 12, Text, FontWeight.SemiBold);
+        FormattedText title = Format(clip.Title, 12, colours.Title, FontWeight.SemiBold);
         context.DrawText(title, new Point(x, strip.Y + 2));
         x += title.Width + 10;
         string facts = string.Join("  ", new[]
@@ -510,7 +532,7 @@ internal sealed class TimelineView : Control
     private static void DrawButton(DrawingContext context, Rect at, string letter, bool on, IBrush color)
     {
         context.DrawRectangle(on ? color : ButtonBack, null, new RoundedRect(at, 3));
-        FormattedText text = Format(letter, 10, on ? Dark : Soft, FontWeight.Bold);
+        FormattedText text = Format(letter, 10, on ? Ink : Soft, FontWeight.Bold);
         context.DrawText(text, new Point(at.Center.X - text.Width / 2, at.Center.Y - text.Height / 2));
     }
 
@@ -551,9 +573,18 @@ internal sealed class TimelineView : Control
             return;
         }
 
+        if (buttons.IsMiddleButtonPressed)
+        {
+            _panned = new Vector(_offsetX, _offsetY);
+            Capture(e, Drag.Pan);
+            return;
+        }
+
         if (HitTest(at) is not { } hit)
         {
             _document.Select(null);
+            if (buttons.IsRightButtonPressed)
+                MenuRequested?.Invoke(null, ToSeconds(at.X));
             return;
         }
         (Clip clip, int track, Rect strip) = hit;
@@ -598,9 +629,12 @@ internal sealed class TimelineView : Control
     private void Capture(PointerPressedEventArgs e, Drag drag)
     {
         _drag = drag;
-        if (drag != Drag.Playhead)
+        _pointer = e.GetPosition(this);
+        if (drag is not (Drag.Playhead or Drag.Pan))
             _document!.Begin();
         e.Pointer.Capture(this);
+        if (drag != Drag.Pan)
+            _edge.Start();
     }
 
     private CurvePoint? PointAt(Clip clip, Curve curve, Rect plot, Point at) => curve.Points
@@ -644,13 +678,7 @@ internal sealed class TimelineView : Control
         Rect plot = Plot(track, strip);
         if (CurveOf(clip, track) is { } curve && PointAt(clip, curve, plot, at) is { } point)
         {
-            _document!.Edit(() =>
-            {
-                curve.Points.Remove(point);
-                // The ends that came with the first point go with the last.
-                if (curve.Points.All(p => p.Value == Neutral))
-                    curve.Points.Clear();
-            });
+            _document!.Edit(() => Take(curve, point));
         }
         else if (Mode == EditMode.Loop && LoopOf(clip, track) is not null)
         {
@@ -660,6 +688,8 @@ internal sealed class TimelineView : Control
                 else clip.Tracks[track].Loop = null;
             });
         }
+        else
+            MenuRequested?.Invoke(clip, ToSeconds(at.X));
     }
 
     protected override void OnPointerMoved(PointerEventArgs e)
@@ -671,7 +701,88 @@ internal sealed class TimelineView : Control
             Cursor = CursorAt(at);
             return;
         }
-        bool snap = SnapToBeat && !e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        (_pointer, _free) = (at, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        DragTo(at);
+    }
+
+    /// <summary>A drag held at the edge of the window moves the mix along under it.</summary>
+    private void ScrollAtEdge()
+    {
+        const double Edge = 24;
+        double beyond = _pointer.X < Edge ? _pointer.X - Edge : Math.Max(0, _pointer.X - (Bounds.Width - Edge));
+        if (_drag == Drag.None || beyond == 0 || beyond < 0 && _offsetX == 0 || Math.Abs(_pointer.X - _pressed.X) < 3)
+            return;
+        OffsetX += Math.Clamp(beyond, -60, 60) * 0.5 / _scale;
+        DragTo(_pointer);
+    }
+
+    public bool IsDragging => _drag != Drag.None;
+
+    /// <summary>
+    /// Moves the curve shown of a whole tune by a step at a place, for work by key.
+    /// 0 takes the point there away. Returns what the curve says there now.
+    /// </summary>
+    public string BendCurve(Clip clip, double at, int direction)
+    {
+        Curve curve = CurveOf(clip, -1)!;
+        CurvePoint? there = curve.Points.Where(p => Math.Abs(p.At - at) < 0.05).MinBy(p => Math.Abs(p.At - at));
+        if (direction == 0 && there is null)
+            return "The curve has no point here.";
+        _document!.Edit(() =>
+        {
+            if (direction == 0)
+            {
+                Take(curve, there!);
+                return;
+            }
+            double now = curve.At(at, Neutral);
+            if (curve.IsEmpty)
+            {
+                curve.Add(clip.In, Neutral);
+                curve.Add(clip.Out, Neutral);
+                there = curve.Points.FirstOrDefault(p => Math.Abs(p.At - at) < 0.05);
+            }
+            double next = Mode == EditMode.Tempo ? Math.Clamp(now * (direction > 0 ? 1.01 : 1 / 1.01), MinTempo, MaxTempo)
+                : Math.Clamp(now + direction * 0.05, Mode == EditMode.Filter ? -1 : 0, Mode == EditMode.Filter ? 1 : Highest);
+            if (Math.Abs(next - Neutral) < 0.004)
+                next = Neutral;
+            if (there is null) curve.Add(at, next);
+            else curve.Points[curve.Points.IndexOf(there)] = there with { Value = next };
+        });
+        double value = curve.At(at, Neutral);
+        return $"{Mode}: " + (Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{value * clip.Speed * bpm:F1} BPM" : Mode == EditMode.Filter ? FilterText(clip.Filter + value) : $"{value:P0}");
+    }
+
+    private void Take(Curve curve, CurvePoint point)
+    {
+        curve.Points.Remove(point);
+        // The ends that came with the first point go with the last.
+        if (curve.Points.All(p => p.Value == Neutral))
+            curve.Points.Clear();
+    }
+
+    /// <summary>Gives up a drag and puts everything back.</summary>
+    public bool CancelDrag()
+    {
+        if (_drag == Drag.None)
+            return false;
+        bool edits = _drag is not (Drag.Playhead or Drag.Pan);
+        (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
+        _edge.Stop();
+        if (edits)
+            _document!.Cancel();
+        return true;
+    }
+
+    private void DragTo(Point at)
+    {
+        bool snap = SnapToBeat && !_free;
+        if (_drag == Drag.Pan)
+        {
+            OffsetX = _panned.X - (at.X - _pressed.X) / _scale;
+            OffsetY = Math.Min(Math.Max(0, ContentHeight - Bounds.Height), _panned.Y - (at.Y - _pressed.Y));
+            return;
+        }
         if (_drag == Drag.Playhead)
         {
             SeekRequested?.Invoke(Math.Max(0, ToSeconds(at.X)));
@@ -721,7 +832,7 @@ internal sealed class TimelineView : Control
                 DragLoop(clip, at, snap);
                 break;
         }
-        _document.Touch();
+        _document!.Touch();
     }
 
     private void DragPoint(Clip clip, Point at)
@@ -802,7 +913,7 @@ internal sealed class TimelineView : Control
     private double SnapStart(Clip clip, double start)
     {
         double length = MixPlan.EndOf(clip) - clip.Start, reach = 8 / _scale;
-        double[] marks = [0, _document!.Player.Position, .. _document.Mix.Clips.Where(c => c != clip).SelectMany(c => c.Cues.Where(q => q > c.In && q < c.Out).Select(q => MixDocument.PlaceOf(c, q)).Append(c.Start).Append(MixPlan.EndOf(c)))];
+        double[] marks = [0, Playhead, .. _document!.Mix.Clips.Where(c => c != clip).SelectMany(c => c.Cues.Where(q => q > c.In && q < c.Out).Select(q => MixDocument.PlaceOf(c, q)).Append(c.Start).Append(MixPlan.EndOf(c)))];
         // The clip takes hold with its start, its end and its cues.
         double[] holds = [0, length, .. clip.Cues.Where(c => c > clip.In && c < clip.Out).Select(c => MixDocument.PlaceOf(clip, c) - clip.Start)];
         double best = marks.SelectMany(m => holds.Select(h => m - h)).Where(m => m >= 0).MinBy(m => Math.Abs(m - start));
@@ -860,7 +971,8 @@ internal sealed class TimelineView : Control
             return;
         Drag done = _drag;
         (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
-        if (done != Drag.Playhead)
+        _edge.Stop();
+        if (done is not (Drag.Playhead or Drag.Pan))
             _document!.End();
     }
 
@@ -893,8 +1005,8 @@ internal sealed class TimelineView : Control
 /// <summary>The line at the playing position, on top of the timeline.</summary>
 internal sealed class Playhead : Control
 {
-    private static readonly Pen Pen = new(Brush.Parse("#FFF0C8"), 1.5);
-    private static readonly IBrush Head = Brush.Parse("#FFF0C8");
+    private static readonly Pen Pen = new(Brush.Parse("#FFFFFF"), 1.5);
+    private static readonly IBrush Head = Brush.Parse("#FFFFFF");
     private double _x = -1;
 
     public Playhead() => IsHitTestVisible = false;

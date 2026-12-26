@@ -20,7 +20,7 @@ public sealed record ClipSound(StemSet? Sound, bool IsExact, bool IsFinal, doubl
 /// </summary>
 public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
 {
-    private const int FormatVersion = 2;
+    private const int FormatVersion = 3;
 
     private sealed class Job
     {
@@ -152,7 +152,7 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
             await _turns.WaitAsync(cancel);
             try
             {
-                SidRecording recording = await Record(clip.File, clip.Song, clip.Length);
+                SidRecording recording = (await Record(clip.File, clip.Song, clip.Length)).With(clip.Sound?.Reduced);
                 Func<SidRecording, int?, SidRecording>? arrange = null;
                 if (arranged)
                 {
@@ -209,7 +209,11 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
     private static string Text(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 
     private string OriginalKey(Clip clip, double semitones) =>
-        $"{Fingerprint(clip.File)}-{clip.Song}-{Text(clip.Length)}-{Text(semitones)}-{sampleRate}-v{FormatVersion}";
+        $"{Fingerprint(clip.File)}-{clip.Song}-{Text(clip.Length)}-{Text(semitones)}-{sampleRate}-v{FormatVersion}{SoundName(clip)}";
+
+    private static string SoundName(Clip clip) => clip.Sound?.Reduced is { } sound ? "-" + ShortHash(JsonSerializer.Serialize(sound)) : "";
+
+    private static string ShortHash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..24].ToLowerInvariant();
 
     private string ArrangedKey(Clip clip)
     {
@@ -217,7 +221,7 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
         {
             clip.Speed, clip.Tempo.Points, clip.Loop, Loops = clip.Tracks.Select(t => t.Loop)
         });
-        string name = OriginalKey(clip, clip.Semitones) + "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(shape)))[..24].ToLowerInvariant();
+        string name = OriginalKey(clip, clip.Semitones) + "-" + ShortHash(shape);
         return $"{name}-{Text(EndFor(name, clip))}";
     }
 

@@ -1,4 +1,5 @@
 using SidMixMe.Interop;
+using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
 namespace SidMixMe.Audio;
@@ -18,7 +19,7 @@ public sealed unsafe class Player : IDisposable
 
     private abstract record Request;
     private sealed record PlayMix(double From) : Request;
-    private sealed record PlayTune(byte[] Sid, int Song, C64Roms Roms) : Request;
+    private sealed record PlayTune(byte[] Sid, int Song, C64Roms Roms, ChipSound? Sound) : Request;
     private sealed record StopAll : Request;
 
     private readonly Thread _thread;
@@ -56,7 +57,7 @@ public sealed unsafe class Player : IDisposable
     public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
 
     public void Play(double from) => Ask(new PlayMix(Math.Max(0, from)));
-    public void Audition(byte[] sid, int song, C64Roms roms) => Ask(new PlayTune(sid, song, roms));
+    public void Audition(byte[] sid, int song, C64Roms roms, ChipSound? sound = null) => Ask(new PlayTune(sid, song, roms, sound?.Reduced));
     public void Stop() => Ask(new StopAll());
 
     private void Ask(Request request)
@@ -93,8 +94,10 @@ public sealed unsafe class Player : IDisposable
                         throw new InvalidOperationException("No audio device can be opened.");
                     if (request is PlayTune play)
                     {
+                        NativeSound sound = new(play.Sound ?? ChipSound.Default);
                         fixed (byte* data = play.Sid, kernal = play.Roms.Kernal, basic = play.Roms.Basic, chargen = play.Roms.Chargen)
-                            tune = SidMixNative.sidmix_preview_open(data, play.Sid.Length, play.Song, SampleRate, kernal, basic, chargen);
+                            tune = SidMixNative.sidmix_preview_open(data, play.Sid.Length, play.Song, SampleRate, kernal, basic, chargen,
+                                play.Sound is null ? null : &sound, (int)(play.Sound?.Chip ?? 0) - 1);
                         if (tune == 0)
                             throw new InvalidDataException(SidMixNative.LastError);
                         _auditioning = true;

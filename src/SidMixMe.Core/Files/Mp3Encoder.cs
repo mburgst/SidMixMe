@@ -3,7 +3,7 @@ using SidMixMe.Interop;
 
 namespace SidMixMe.Files;
 
-/// <summary>Writes 16-bit stereo as MP3 with 320 kbit/s, the most the format has.</summary>
+/// <summary>Writes stereo as MP3 with 320 kbit/s, the most the format has.</summary>
 internal sealed unsafe class Mp3Encoder : IDisposable
 {
     public const int Kilobits = 320;
@@ -47,14 +47,14 @@ internal sealed unsafe class Mp3Encoder : IDisposable
         _file.Write(text);
     }
 
-    public void Write(ReadOnlySpan<short> stereo)
+    public void Write(ReadOnlySpan<float> stereo)
     {
         int frames = stereo.Length / 2, most = frames * 5 / 4 + 7200;
         if (_buffer.Length < most)
             _buffer = new byte[most];
-        fixed (short* input = stereo)
+        fixed (float* input = stereo)
         fixed (byte* output = _buffer)
-            Take(Lame.lame_encode_buffer_interleaved(_lame, input, frames, output, _buffer.Length));
+            Take(Lame.lame_encode_buffer_interleaved_ieee_float(_lame, input, frames, output, _buffer.Length));
     }
 
     public void Finish()

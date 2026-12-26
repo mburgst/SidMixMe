@@ -32,7 +32,7 @@ internal static unsafe partial class Lame
     [LibraryImport(Library)] public static partial int lame_set_quality(nint lame, int quality);
     [LibraryImport(Library)] public static partial int lame_set_bWriteVbrTag(nint lame, int write);
     [LibraryImport(Library)] public static partial int lame_init_params(nint lame);
-    [LibraryImport(Library)] public static partial int lame_encode_buffer_interleaved(nint lame, short* stereo, int frames, byte* output, int size);
+    [LibraryImport(Library)] public static partial int lame_encode_buffer_interleaved_ieee_float(nint lame, float* stereo, int frames, byte* output, int size);
     [LibraryImport(Library)] public static partial int lame_encode_flush(nint lame, byte* output, int size);
     [LibraryImport(Library)] public static partial nuint lame_get_lametag_frame(nint lame, byte* output, nuint size);
     [LibraryImport(Library)] public static partial int lame_close(nint lame);

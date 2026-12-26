@@ -6,7 +6,7 @@ using System.Text;
 namespace SidMixMe.Files;
 
 /// <summary>
-/// Writes 16-bit stereo as FLAC (RFC 9639). Each block is tried as left and right and
+/// Writes stereo of 16 or 24 bits as FLAC (RFC 9639). Each block is tried as left and right and
 /// as middle and side, each channel with the fixed predictors and with linear
 /// prediction, and the smallest is written. The blocks do not depend on each other, so
 /// all processors work on them.
@@ -16,17 +16,18 @@ internal sealed class FlacEncoder : IDisposable
     private const int BlockSize = 4096, MaxOrder = 10, Precision = 14, MaxPartitionOrder = 6;
 
     private readonly Stream _file;
-    private readonly int _sampleRate;
+    private readonly int _sampleRate, _width;
+    private byte[] _packed = [];
     private readonly IncrementalHash _md5 = IncrementalHash.CreateHash(HashAlgorithmName.MD5);
     private readonly Block[] _batch;
     private int _full;
     private long _frames, _blocks;
     private int _smallest = int.MaxValue, _largest;
 
-    public FlacEncoder(Stream file, int sampleRate, string title)
+    public FlacEncoder(Stream file, int sampleRate, int width, string title)
     {
-        (_file, _sampleRate) = (file, sampleRate);
-        _batch = [.. Enumerable.Range(0, Environment.ProcessorCount * 2).Select(_ => new Block(sampleRate))];
+        (_file, _sampleRate, _width) = (file, sampleRate, width);
+        _batch = [.. Enumerable.Range(0, Environment.ProcessorCount * 2).Select(_ => new Block(sampleRate, width))];
         file.Write("fLaC"u8);
         file.Write([0, 0, 0, 34]);
         file.Write(new byte[34]);   // filled in at the end
@@ -41,9 +42,13 @@ internal sealed class FlacEncoder : IDisposable
         file.Write(tags);
     }
 
-    public void Write(ReadOnlySpan<short> stereo)
+    public void Write(ReadOnlySpan<int> stereo)
     {
-        _md5.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(stereo));
+        int bytes = stereo.Length * _width / 8;
+        if (_packed.Length < bytes)
+            _packed = new byte[bytes];
+        WavFile.Pack(stereo, _width, _packed);
+        _md5.AppendData(_packed.AsSpan(0, bytes));
         while (stereo.Length > 0)
         {
             Block block = _batch[_full];
@@ -83,7 +88,7 @@ internal sealed class FlacEncoder : IDisposable
             (info[7], info[8], info[9]) = ((byte)(_largest >> 16), (byte)(_largest >> 8), (byte)_largest);
         }
         // 20 bits of rate, 3 of channels less one, 5 of bits less one, 36 of length.
-        BinaryPrimitives.WriteUInt64BigEndian(info.AsSpan(10), (ulong)_sampleRate << 44 | 1UL << 41 | 15UL << 36 | (ulong)_frames);
+        BinaryPrimitives.WriteUInt64BigEndian(info.AsSpan(10), (ulong)_sampleRate << 44 | 1UL << 41 | (ulong)(_width - 1) << 36 | (ulong)_frames);
         _md5.GetHashAndReset(info.AsSpan(18));
         _file.Position = 8;
         _file.Write(info);
@@ -92,9 +97,9 @@ internal sealed class FlacEncoder : IDisposable
 
     public void Dispose() => _md5.Dispose();
 
-    private sealed class Block(int sampleRate)
+    private sealed class Block(int sampleRate, int width)
     {
-        public readonly short[] Pending = new short[BlockSize * 2];
+        public readonly int[] Pending = new int[BlockSize * 2];
         public int Filled;
         private readonly double[] _window = new double[BlockSize];
         private readonly Channel[] _channels = [new(), new(), new(), new()];
@@ -114,7 +119,7 @@ internal sealed class FlacEncoder : IDisposable
                 _channels[3].Samples[i] = left - right;
             }
             for (int i = 0; i < 4; i++)
-                Analyse(_channels[i], count, i == 3 ? 17 : 16);
+                Analyse(_channels[i], count, i == 3 ? width + 1 : width);
 
             long l = _channels[0].Bits, r = _channels[1].Bits, m = _channels[2].Bits, s = _channels[3].Bits;
             long best = Math.Min(Math.Min(l + r, l + s), Math.Min(s + r, m + s));
@@ -126,14 +131,14 @@ internal sealed class FlacEncoder : IDisposable
             _bits.Write(count == BlockSize ? 12u : 7u, 4);
             _bits.Write(sampleRate == 44100 ? 9u : 0u, 4);
             _bits.Write((uint)code, 4);
-            _bits.Write(4, 3);   // 16 bits
+            _bits.Write(width == 24 ? 6u : 4u, 3);
             _bits.Write(0, 1);
             WriteNumber(number);
             if (count != BlockSize)
                 _bits.Write((uint)(count - 1), 16);
             _bits.Write(Crc8(_bits.Bytes), 8);
-            WriteChannel(_channels[first], count, first == 3 ? 17 : 16);
-            WriteChannel(_channels[second], count, second == 3 ? 17 : 16);
+            WriteChannel(_channels[first], count, first == 3 ? width + 1 : width);
+            WriteChannel(_channels[second], count, second == 3 ? width + 1 : width);
             _bits.Align();
             _bits.Write(Crc16(_bits.Bytes), 16);
         }

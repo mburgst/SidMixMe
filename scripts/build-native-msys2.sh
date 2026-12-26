@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Run in an MSYS2 UCRT64 shell. libresidfp and libsidplayfp must be installed there,
-# which bootstrap-libsidplayfp-msys2.sh does.
+# Run in an MSYS2 UCRT64 shell, after bootstrap-libsidplayfp-msys2.sh.
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/native/build-ucrt64"
 OUT_DIR="$ROOT_DIR/native/out/windows"
-PREFIX="${SIDFP_PREFIX:-/ucrt64}"
+PREFIX="${SIDFP_PREFIX:-$ROOT_DIR/native/build-libs}"
 export PKG_CONFIG_PATH="$PREFIX/lib/pkgconfig:${PKG_CONFIG_PATH:-}"
 
-cmake -S "$ROOT_DIR/native/sidmixbridge" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
+# --fresh: what pkg-config said about an older library stays in the cache otherwise.
+cmake --fresh -S "$ROOT_DIR/native/sidmixbridge" -B "$BUILD_DIR" -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DSIDPLAYFP_SOURCE_DIR="${SIDPLAYFP_SOURCE_DIR:-}"
 cmake --build "$BUILD_DIR"
 

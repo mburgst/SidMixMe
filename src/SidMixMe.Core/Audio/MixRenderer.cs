@@ -26,8 +26,28 @@ public sealed class MixRenderer(int sampleRate)
     private readonly float[] _track = new float[Block], _other = new float[Block], _grain = new float[Block], _clip = new float[Block * 2];
     private readonly float[] _reference = new float[SearchLength], _candidates = new float[SearchLength + 2 * SearchRange], _sum = new float[SearchLength + 2 * SearchRange];
 
+    private readonly Limiter _limiter = new();
+    private readonly float[] _ahead = new float[Limiter.Delay * 2];
+    private long _next = -1;
+
     /// <summary>Fills the interleaved stereo target from a frame of the timeline on.</summary>
     public void Render(MixPlan plan, long frame, Span<float> target)
+    {
+        // The limiter is always a little ahead of what is heard.
+        if (frame != _next)
+        {
+            _limiter.Reset();
+            Sum(plan, frame, _ahead);
+            for (int i = 0; i < _ahead.Length; i += 2)
+                _limiter.Next(_ahead[i], _ahead[i + 1]);
+        }
+        Sum(plan, frame + Limiter.Delay, target);
+        for (int i = 0; i < target.Length; i += 2)
+            (target[i], target[i + 1]) = _limiter.Next(target[i], target[i + 1]);
+        _next = frame + target.Length / 2;
+    }
+
+    private void Sum(MixPlan plan, long frame, Span<float> target)
     {
         target.Clear();
         int frames = target.Length / 2;
@@ -43,14 +63,7 @@ public sealed class MixRenderer(int sampleRate)
             }
         }
         for (int i = 0; i < target.Length; i++)
-            target[i] = Limit((float)(target[i] * plan.Gain));
-    }
-
-    /// <summary>Leaves everything below 0.8 alone and bends the rest so that it stays below 1.</summary>
-    private static float Limit(float value)
-    {
-        float size = Math.Abs(value);
-        return size <= 0.8f ? value : MathF.CopySign(0.8f + 0.2f * MathF.Tanh((size - 0.8f) / 0.2f), value);
+            target[i] = (float)(target[i] * plan.Gain);
     }
 
     private void RenderClip(ClipPlan clip, long frame, Span<float> target)

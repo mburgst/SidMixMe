@@ -94,6 +94,12 @@ public sealed class Clip
     public int Lane { get; set; }
     public double In { get; set; }
     public double Out { get; set; }
+    /// <summary>The number of its colour in the timeline.</summary>
+    public int? Colour { get; set; }
+
+    /// <summary>How its chips sound; null is the normal way.</summary>
+    public ChipSound? Sound { get; set; }
+
     public bool Mute { get; set; }
     public bool Solo { get; set; }
     public double Gain { get; set; } = 1;
@@ -216,6 +222,7 @@ public sealed class Mix
         {
             if (!(clip.Length > 0) || !(clip.Out > clip.In) || !(clip.Speed > 0)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
+                || clip.Sound is { IsValid: false }
                 || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))
                 throw new InvalidDataException($"The mix is damaged at \"{clip.Title}\".");
         }

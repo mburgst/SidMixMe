@@ -1,5 +1,6 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
+using SidMixMe.Mixing;
 
 namespace SidMixMe.Interop;
 
@@ -29,10 +30,30 @@ internal unsafe struct NativeRecordingInfo
     private int _reserved;
 }
 
+/// <summary>The layout of SidMixSound in sidmix_bridge.h.</summary>
+[StructLayout(LayoutKind.Sequential)]
+internal struct NativeSound(ChipSound sound)
+{
+    public int Engine = (int)sound.Engine;
+    public int Capacitors6581 = (int)sound.Capacitors6581;
+    public int CombinedWaveforms = (int)sound.CombinedWaveforms;
+    public int Noise = sound.Noise;
+    public int StrongPulseSaw = sound.StrongPulseSaw ? 1 : 0;
+    public int DigiBoost = sound.DigiBoost ? 1 : 0;
+    public int FilterOff = sound.FilterOff ? 1 : 0;
+    private readonly int _reserved = 0;
+    public double Curve6581 = sound.Curve6581;
+    public double Range6581 = sound.Range6581;
+    public double Curve8580 = sound.Curve8580;
+    public double DacLeakage = sound.DacLeakage;
+    public double Offset6581 = sound.Offset6581;
+    public double DcBlocker = sound.DcBlocker;
+}
+
 internal static unsafe partial class SidMixNative
 {
     private const string Library = "sidmixbridge";
-    private const int AbiVersion = 2;
+    private const int AbiVersion = 3;
 
     static SidMixNative()
     {
@@ -76,7 +97,7 @@ internal static unsafe partial class SidMixNative
 
     [LibraryImport(Library)]
     public static partial long sidmix_render(SidWrite* writes, long writeCount,
-        double cpuHz, long startCycle, long endCycle, int chip, int model, uint voices, int sampleRate,
+        double cpuHz, long startCycle, long endCycle, int chip, int model, uint voices, int sampleRate, NativeSound* sound,
         short* output, long capacity, int* cancel, long* progress);
 
     [LibraryImport(Library)]
@@ -84,7 +105,8 @@ internal static unsafe partial class SidMixNative
         byte* kernal, byte* basic, byte* chargen, short* output, long capacity);
 
     [LibraryImport(Library)]
-    public static partial nint sidmix_preview_open(byte* sid, int sidLength, int song, int sampleRate, byte* kernal, byte* basic, byte* chargen);
+    public static partial nint sidmix_preview_open(byte* sid, int sidLength, int song, int sampleRate, byte* kernal, byte* basic, byte* chargen,
+        NativeSound* sound, int model);
 
     [LibraryImport(Library)]
     public static partial int sidmix_preview_read(nint preview, short* output, int count);
@@ -109,9 +131,6 @@ internal static unsafe partial class SidMixNative
 
     [LibraryImport(Library)]
     public static partial int sidmix_audio_underruns(nint audio);
-
-    [LibraryImport(Library)]
-    public static partial nint sidmix_audio_backend(nint audio);
 
     [LibraryImport(Library)]
     public static partial void sidmix_audio_close(nint audio);

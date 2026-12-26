@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.0 (2026-12-26)
+
+Better sound, more colour, and everything by key as well as by mouse.
+
+- *Chip sound* for every tune: all settings of libresidfp, 6581 or 8580, and SIDLite, the small emulation in libsidplayfp, as a second engine. Try them out on the playing tune, then take them over for one tune, for the whole mix or for all new ones
+- Full treble up to 19.5 kHz; before, the mixer took a little away from about 14 kHz on
+- A limiter that turns loud passages down instead of bending them
+- WAV and FLAC with 24 bits; MP3 is made without rounding to 16 bits first
+- libsidplayfp 3.3.0 and libresidfp 1.3.1
+- New colours: every tune and every kind of curve has its own
+- The whole timeline by key: choose, move, trim, divide and loop tunes, mute voices, bend curves. F1 shows all keys
+- A menu on right-click, trimming and dividing at the playhead, the view scrolls along while dragging, Esc gives up a drag
+- Fixed: the view jumped back to the playhead while you looked elsewhere; clips snapped to where the playhead had been; Del in the list of tunes removed one from the mix
+
 ## 0.2.1 (2026-12-26)
 
 Quicker with long mixes.

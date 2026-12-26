@@ -1,4 +1,5 @@
 using SidMixMe.Interop;
+using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;
 
@@ -21,16 +22,26 @@ public sealed unsafe class SidRecording
     /// <summary>The tune also plays an FM chip, which is not part of the recording.</summary>
     public bool HasOpl { get; init; }
 
+    /// <summary>How the chips are emulated; null is the normal way.</summary>
+    public ChipSound? Sound { get; private init; }
+
     public double Seconds => (EndCycle - StartCycle) / CpuHz;
 
     /// <summary>The same tune with other writes and another end.</summary>
-    public SidRecording With(SidWrite[] writes, long endCycle) => new()
+    public SidRecording With(SidWrite[] writes, long endCycle) => With(writes, endCycle, Chips, Sound);
+
+    /// <summary>The same tune on other chips.</summary>
+    public SidRecording With(ChipSound? sound) => With(Writes, EndCycle,
+        sound is null or { Chip: ChipChoice.AsTune } ? Chips : [.. Chips.Select(_ => sound.Chip == ChipChoice.Mos8580 ? SidModel.Mos8580 : SidModel.Mos6581)], sound);
+
+    private SidRecording With(SidWrite[] writes, long endCycle, IReadOnlyList<SidModel> chips, ChipSound? sound) => new()
     {
         Writes = writes,
         CpuHz = CpuHz,
         StartCycle = StartCycle,
         EndCycle = endCycle,
-        Chips = Chips,
+        Chips = chips,
+        Sound = sound,
         Songs = Songs,
         Song = Song,
         HasOpl = HasOpl
@@ -88,8 +99,8 @@ public sealed unsafe class SidRecording
         return samples;
     }
 
-    /// <summary>Room for a rendering of the whole recording.</summary>
-    internal short[] NewBuffer(int sampleRate) => new short[(long)Math.Ceiling(Seconds * sampleRate * 1.001) + 64];
+    /// <summary>Room for a rendering of the whole recording; SIDLite gives up to 0.2 % more than asked for.</summary>
+    internal short[] NewBuffer(int sampleRate) => new short[(long)Math.Ceiling(Seconds * sampleRate * 1.003) + 64];
 
     /// <summary>Renders into a buffer others may already read up to the progress. Returns the number of samples.</summary>
     internal int RenderInto(short[] samples, int chip, uint voices, int sampleRate, long* progress, CancellationToken cancel)
@@ -99,10 +110,11 @@ public sealed unsafe class SidRecording
         using CancellationTokenRegistration registration = cancel.Register(() => Volatile.Write(ref *stopAt, 1));
 
         long count;
+        NativeSound sound = new(Sound ?? ChipSound.Default);
         fixed (SidWrite* writes = Writes)
         fixed (short* output = samples)
             count = SidMixNative.sidmix_render(writes, Writes.Length, CpuHz, StartCycle, EndCycle,
-                chip, (int)Chips[chip], voices, sampleRate, output, samples.Length, stopAt, progress);
+                chip, (int)Chips[chip], voices, sampleRate, Sound is null ? null : &sound, output, samples.Length, stopAt, progress);
         cancel.ThrowIfCancellationRequested();
         if (count < 0)
             throw new InvalidOperationException(SidMixNative.LastError);

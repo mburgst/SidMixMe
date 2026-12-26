@@ -149,11 +149,11 @@ public static class SidStems
             throw new InvalidOperationException(first.Message, first);
     }
 
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double, int), double> Rates = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double, int, SoundEngine), double> Rates = new();
 
     /// <summary>The rate the resampler really gives, measured on a little silence. The
     /// length of a rendering tells it more exactly, but only when that is done.</summary>
-    private static double RateOf(SidRecording recording, int sampleRate) => Rates.GetOrAdd((recording.CpuHz, sampleRate), _ =>
+    private static double RateOf(SidRecording recording, int sampleRate) => Rates.GetOrAdd((recording.CpuHz, sampleRate, recording.Sound?.Engine ?? SoundEngine.ReSidFp), _ =>
     {
         SidRecording silence = recording.With([], recording.StartCycle + (long)(recording.CpuHz * 2));
         return silence.Render(0, 0, sampleRate).Length / silence.Seconds;

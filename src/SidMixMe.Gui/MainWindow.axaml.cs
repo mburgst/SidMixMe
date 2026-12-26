@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
+using Track = SidMixMe.Mixing.Track;
 
 namespace SidMixMe.Gui;
 
@@ -26,7 +27,7 @@ internal sealed partial class MainWindow : Window
     private readonly TuneBrowser _browser;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(33) };
     private readonly DispatcherTimer _typing = new() { Interval = TimeSpan.FromMilliseconds(150) };
-    private bool _showing, _closing;
+    private bool _showing, _closing, _byMouse;
     private int _search, _ticks;
     private double _cursor, _peak;
     private string? _rowsFor;
@@ -51,6 +52,7 @@ internal sealed partial class MainWindow : Window
         Timeline.ViewChanged += ShowScroll;
         Timeline.SizeChanged += (_, _) => ShowScroll();
         Timeline.SeekRequested += Seek;
+        Timeline.MenuRequested += ShowMenu;
         _browser.Grown += () => Dispatcher.UIThread.Post(Search);
 
         WireTools();
@@ -58,6 +60,9 @@ internal sealed partial class MainWindow : Window
         WireInspector();
         WireDrops();
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
+        // After a click on a button the keys go on working on the timeline. Whoever goes from button to button with Tab stays there.
+        AddHandler(PointerPressedEvent, (_, _) => _byMouse = true, RoutingStrategies.Tunnel);
+        AddHandler(Button.ClickEvent, (_, _) => { if (_byMouse) Timeline.Focus(); }, handledEventsToo: true);
 
         _tick.Tick += (_, _) => Tick();
         Opened += (_, _) =>
@@ -103,7 +108,8 @@ internal sealed partial class MainWindow : Window
         RedoButton.Click += (_, _) => _document.Redo();
         BlendAllButton.Click += (_, _) => _document.BlendAll();
         FitButton.Click += (_, _) => Timeline.ZoomToFit();
-        NewButton.Click += async (_, _) => { if (await MayDiscard()) _document.New(); };
+        NewButton.Click += async (_, _) => await New();
+        HelpButton.Click += (_, _) => _ = new HelpWindow().ShowDialog(this);
         OpenButton.Click += async (_, _) => await Open();
         SaveButton.Click += async (_, _) => await Save(false);
         ExportButton.Click += async (_, _) => await Export();
@@ -147,12 +153,22 @@ internal sealed partial class MainWindow : Window
             if (_cursor >= player.Plan.Length - 0.05)
                 _cursor = 0;
             player.Play(_cursor);
+            ShowCursor();
         }
+    }
+
+    /// <summary>Scrolls to the playhead when it is out of view.</summary>
+    private void ShowCursor()
+    {
+        double x = Timeline.ToX(_cursor);
+        if (!Timeline.IsDragging && (x < 0 || x > Timeline.Bounds.Width - 20))
+            Timeline.OffsetX = _cursor - 40 / Timeline.Scale;
     }
 
     private void Seek(double seconds)
     {
         _cursor = seconds;
+        ShowCursor();
         if (_document.Player.IsPlaying)
             _document.Player.Play(seconds);
     }
@@ -162,12 +178,13 @@ internal sealed partial class MainWindow : Window
         Player player = _document.Player;
         if (player.IsPlaying)
         {
+            // Turns the page when the playhead leaves the window, but not for someone who has scrolled away from it.
+            bool inView = Timeline.ToX(_cursor) is double x && x >= 0 && x <= Timeline.Bounds.Width - 20;
             _cursor = player.Position;
-            double x = Timeline.ToX(_cursor);
-            // Turns the page when the playhead leaves the window.
-            if (x > Timeline.Bounds.Width - 20 || x < 0)
-                Timeline.OffsetX = _cursor - 40 / Timeline.Scale;
+            if (inView)
+                ShowCursor();
         }
+        Timeline.Playhead = _cursor;
         PlayheadLine.MoveTo(Timeline.ToX(_cursor));
         PlayButton.Content = player.IsPlaying ? "Stop" : "Play";
         ListenButton.Content = player.IsAuditioning ? "Stop" : "Listen";
@@ -202,57 +219,197 @@ internal sealed partial class MainWindow : Window
         PlayheadLine.MoveTo(Timeline.ToX(_cursor));
     }
 
-    private async void OnKey(object? sender, KeyEventArgs e)
+    private void OnKey(object? sender, KeyEventArgs e)
     {
+        _byMouse = false;
         bool control = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
-        if (control)
+        bool shift = e.KeyModifiers.HasFlag(KeyModifiers.Shift), alt = e.KeyModifiers.HasFlag(KeyModifiers.Alt);
+        bool browsing = SearchBox.IsKeyboardFocusWithin || TuneList.IsKeyboardFocusWithin;
+        Action? always = e.Key switch
         {
-            switch (e.Key)
-            {
-                case Key.S: e.Handled = true; await Save(e.KeyModifiers.HasFlag(KeyModifiers.Shift)); return;
-                case Key.O: e.Handled = true; await Open(); return;
-                case Key.E: e.Handled = true; await Export(); return;
-                case Key.F: e.Handled = true; SearchBox.Focus(); SearchBox.SelectAll(); return;
-            }
-        }
+            Key.S when control && !alt => () => _ = Save(shift),
+            Key.O when control && !alt => () => _ = Open(),
+            Key.E when control && !alt => () => _ = Export(),
+            Key.N when control && !alt => () => _ = New(),
+            Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
+            Key.F1 => () => _ = new HelpWindow().ShowDialog(this),
+            Key.Enter when control && browsing => AddMarked,
+            Key.Escape when Timeline.CancelDrag() => () => Say("Put back."),
+            Key.Escape when !Timeline.IsFocused => () => Timeline.Focus(),
+            _ => null
+        };
         // The rest are plain keys, which a text field needs for itself.
-        if (FocusManager?.GetFocusedElement() is TextBox)
+        Action? act = always ?? (FocusManager?.GetFocusedElement() is TextBox ? null : ActionOf(e.Key, control, shift, alt));
+        if (act is null)
             return;
-        Clip? clip = _document.Selected;
         e.Handled = true;
-        switch (e.Key)
-        {
-            case Key.Z when control && e.KeyModifiers.HasFlag(KeyModifiers.Shift): _document.Redo(); break;
-            case Key.Z when control: _document.Undo(); break;
-            case Key.Y when control: _document.Redo(); break;
-            case Key.D when control && clip is not null: _document.Duplicate(clip); break;
-            case Key.Space: TogglePlay(); break;
-            case Key.Home: Seek(0); break;
-            case Key.Delete or Key.Back when clip is not null: _document.Remove(clip); break;
-            case Key.F: Timeline.ZoomToFit(); break;
-            case Key.X when clip is not null: _document.BlendIn(clip); break;
-            case Key.P when clip is not null: Hear(clip); break;
-            case Key.K when clip is not null: _document.MatchKey(clip); break;
-            case Key.C when clip is not null: _document.ToggleCue(clip, _cursor, Timeline.SnapToBeat); break;
-            case Key.B when clip is not null: _document.SetBar(clip, _cursor, !e.KeyModifiers.HasFlag(KeyModifiers.Shift)); break;
-            case Key.T when clip is not null: Tap(clip); break;
-            case Key.OemComma: JumpToCue(-1); break;
-            case Key.OemPeriod: JumpToCue(1); break;
-            case Key.Left or Key.Right when clip is not null && Timeline.IsFocused:
-                _document.Nudge(clip, e.Key == Key.Left ? -1 : 1, fine: e.KeyModifiers.HasFlag(KeyModifiers.Alt)); break;
-            case Key.D1: MoveMode.IsChecked = true; break;
-            case Key.D2: VolumeMode.IsChecked = true; break;
-            case Key.D3: TempoMode.IsChecked = true; break;
-            case Key.D4: LoopMode.IsChecked = true; break;
-            case Key.D5: ShowEffect(EditMode.Bass); break;
-            case Key.D6: ShowEffect(EditMode.Mid); break;
-            case Key.D7: ShowEffect(EditMode.Treble); break;
-            case Key.D8: ShowEffect(EditMode.Filter); break;
-            case Key.Add or Key.OemPlus: Timeline.Zoom(1.25, Timeline.Bounds.Width / 2); break;
-            case Key.Subtract or Key.OemMinus: Timeline.Zoom(0.8, Timeline.Bounds.Width / 2); break;
-            default: e.Handled = false; break;
-        }
+        act();
     }
+
+    /// <summary>What a key does outside of text fields.</summary>
+    private Action? ActionOf(Key key, bool control, bool shift, bool alt)
+    {
+        Clip? clip = _document.Selected;
+        bool snap = Timeline.SnapToBeat, onTimeline = Timeline.IsFocused;
+        if (control)
+            return key switch
+            {
+                Key.Z when shift => _document.Redo,
+                Key.Z => _document.Undo,
+                Key.Y => _document.Redo,
+                Key.D when clip is not null => () => _document.Duplicate(clip),
+                Key.Left or Key.Right when onTimeline => () => StepPlayhead(key == Key.Left ? -1 : 1, shift ? 4 : 1),
+                Key.Up or Key.Down when onTimeline && clip is not null => () =>
+                {
+                    _document.Edit(() => clip.Lane = Math.Max(0, clip.Lane + (key == Key.Up ? -1 : 1)));
+                    Timeline.Reveal(clip);
+                },
+                _ => null
+            };
+        if (alt)
+            return key switch
+            {
+                >= Key.D1 and <= Key.D8 when clip is not null => () => SwitchVoice(clip, key - Key.D1, shift),
+                Key.Left or Key.Right when onTimeline && clip is not null => () => _document.Nudge(clip, key == Key.Left ? -1 : 1, fine: true),
+                Key.Up or Key.Down when onTimeline && clip is not null => () => BendCurve(clip, key == Key.Up ? 1 : -1),
+                Key.Delete or Key.Back when onTimeline && clip is not null => () => BendCurve(clip, 0),
+                _ => null
+            };
+        return key switch
+        {
+            Key.Space => TogglePlay,
+            Key.Home => () => Seek(0),
+            Key.End => () => Seek(_document.Mix.Clips.Select(MixPlan.EndOf).DefaultIfEmpty(0).Max()),
+            // In the list of tunes it would look as if it took a tune out of there.
+            Key.Delete or Key.Back when clip is not null && !TuneList.IsKeyboardFocusWithin => () => _document.Remove(clip),
+            Key.F => Timeline.ZoomToFit,
+            Key.G => () => SnapBox.IsChecked = SnapBox.IsChecked != true,
+            Key.X when clip is not null => () => _document.BlendIn(clip),
+            Key.P when clip is not null => () => Hear(clip),
+            Key.H when clip is not null => () => _document.MatchLeader(clip),
+            Key.K when clip is not null => () => _document.MatchKey(clip),
+            Key.C when clip is not null => () => _document.ToggleCue(clip, _cursor, snap),
+            Key.B when clip is not null => () => _document.SetBar(clip, _cursor, !shift),
+            Key.T when clip is not null => () => Tap(clip),
+            Key.I or Key.O when clip is not null => () => _document.Trim(clip, _cursor, key == Key.I, snap),
+            Key.D when clip is not null => () => _document.Split(clip, _cursor, snap),
+            Key.L when clip is not null => () => _document.ToggleLoop(clip, _cursor, snap),
+            Key.E when clip is not null => () => ShowSound(clip),
+            Key.M when clip is not null => () => _document.Edit(() => clip.Mute = !clip.Mute),
+            Key.S when clip is not null => () => _document.Edit(() => clip.Solo = !clip.Solo),
+            Key.OemComma => () => JumpToCue(-1),
+            Key.OemPeriod => () => JumpToCue(1),
+            Key.Left or Key.Right when onTimeline && clip is not null => () => _document.Nudge(clip, key == Key.Left ? -1 : 1, fine: false),
+            Key.Left or Key.Right when onTimeline => () => StepPlayhead(key == Key.Left ? -1 : 1, 1),
+            Key.Up or Key.Down when onTimeline => () => Choose(key == Key.Up ? -1 : 1),
+            Key.PageUp or Key.PageDown when onTimeline => () => Timeline.OffsetX += (key == Key.PageUp ? -0.8 : 0.8) * Timeline.Bounds.Width / Timeline.Scale,
+            Key.D1 => () => MoveMode.IsChecked = true,
+            Key.D2 => () => VolumeMode.IsChecked = true,
+            Key.D3 => () => TempoMode.IsChecked = true,
+            Key.D4 => () => LoopMode.IsChecked = true,
+            Key.D5 => () => ShowEffect(EditMode.Bass),
+            Key.D6 => () => ShowEffect(EditMode.Mid),
+            Key.D7 => () => ShowEffect(EditMode.Treble),
+            Key.D8 => () => ShowEffect(EditMode.Filter),
+            Key.Add or Key.OemPlus => () => Timeline.Zoom(1.25, Timeline.Bounds.Width / 2),
+            Key.Subtract or Key.OemMinus => () => Timeline.Zoom(0.8, Timeline.Bounds.Width / 2),
+            _ => null
+        };
+    }
+
+    /// <summary>The next tune of the mix, or the one before, in the order they are heard.</summary>
+    private void Choose(int direction)
+    {
+        Clip[] clips = [.. _document.Mix.Clips.OrderBy(c => c.Start)];
+        if (clips.Length == 0)
+            return;
+        int now = Array.IndexOf(clips, _document.Selected);
+        Clip next = clips[now < 0 ? 0 : Math.Clamp(now + direction, 0, clips.Length - 1)];
+        _document.Select(next);
+        Timeline.Reveal(next);
+    }
+
+    private void StepPlayhead(int direction, int beats)
+    {
+        Clip? clip = _document.Selected ?? _document.Mix.Clips.FirstOrDefault(c => MixDocument.PositionIn(c, _cursor) is not null);
+        double beat = clip?.Bpm is double bpm ? 60 / bpm / new TimeMap(clip.Speed, clip.Tempo).TempoAt(MixDocument.PositionIn(clip, _cursor) ?? clip.In) : 0.5;
+        Seek(Math.Max(0, _cursor + direction * beats * beat));
+    }
+
+    private void SwitchVoice(Clip clip, int voice, bool solo)
+    {
+        if (voice >= clip.Tracks.Count)
+            return;
+        Track track = clip.Tracks[voice];
+        _document.Edit(() => { if (solo) track.Solo = !track.Solo; else track.Mute = !track.Mute; });
+    }
+
+    /// <summary>Raises or lowers the curve shown at the playhead by a step; 0 takes the point there away.</summary>
+    private void BendCurve(Clip clip, int direction)
+    {
+        if (Timeline.Mode is EditMode.Move or EditMode.Loop)
+            Say("Choose a curve first: 2 volume, 3 tempo, 5 to 8 bass, mid, treble and filter.");
+        else if (MixDocument.PositionIn(clip, _cursor) is not double at)
+            Say("The playhead is not inside the chosen tune.");
+        else
+            Say(Timeline.BendCurve(clip, at, direction));
+    }
+
+    /// <summary>What can be done with a tune, where the pointer is.</summary>
+    private void ShowMenu(Clip? clip, double at)
+    {
+        var menu = new ContextMenu();
+        void Item(string text, Action act, string? key = null, bool on = true)
+        {
+            var item = new MenuItem { Header = text, IsEnabled = on, InputGesture = key is null ? null : KeyGesture.Parse(key) };
+            item.Click += (_, _) => act();
+            menu.Items.Add(item);
+        }
+        bool snap = Timeline.SnapToBeat;
+        Item("Play from here", () => { _document.Player.Stop(); _cursor = at; TogglePlay(); });
+        if (clip is not null)
+        {
+            Clip? before = _document.Previous(clip);
+            Item(clip.Mute ? "Mute off" : "Mute", () => _document.Edit(() => clip.Mute = !clip.Mute), "M");
+            Item(clip.Solo ? "Solo off" : "Solo", () => _document.Edit(() => clip.Solo = !clip.Solo), "S");
+            menu.Items.Add(new Separator());
+            Item("Cut off what is before", () => _document.Trim(clip, at, true, snap), "I");
+            Item("Cut off what is behind", () => _document.Trim(clip, at, false, snap), "O");
+            Item("Divide here", () => _document.Split(clip, at, snap), "D");
+            Item(clip.Loop is null ? "Loop 4 bars from here" : "Remove the loop", () => _document.ToggleLoop(clip, at, snap), "L");
+            Item("Cue here, or remove it", () => _document.ToggleCue(clip, at, snap), "C");
+            Item("A bar begins here", () => _document.SetBar(clip, at, snap), "B", clip.Bpm is not null);
+            menu.Items.Add(new Separator());
+            Item("Blend in from the tune before", () => _document.BlendIn(clip), "X", before is not null);
+            Item("Hear the way in", () => Hear(clip), "P");
+            Item("Match the beat", () => _document.MatchLeader(clip), "H", clip.Bpm is not null && _document.Leader(clip) is not null);
+            Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null);
+            menu.Items.Add(new Separator());
+            Item("Chip sound…", () => ShowSound(clip), "E");
+            var colours = new MenuItem { Header = "Colour" };
+            for (int i = 0; i < Colours.Tunes.Length; i++)
+            {
+                int number = i;
+                var colour = new MenuItem { Header = Colours.Tunes[i].Name, Icon = new Border { Width = 14, Height = 14, CornerRadius = new CornerRadius(3), Background = Colours.Tunes[i].Wave } };
+                colour.Click += (_, _) => _document.Edit(() => clip.Colour = number);
+                colours.Items.Add(colour);
+            }
+            menu.Items.Add(colours);
+            Item("Duplicate", () => _document.Duplicate(clip), "Ctrl+D");
+            Item("Remove", () => _document.Remove(clip), "Delete");
+        }
+        else
+        {
+            Item("Whole mix", Timeline.ZoomToFit, "F");
+            Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
+        }
+        menu.Closed += (_, _) => Timeline.Focus();
+        menu.Open(Timeline);
+        Menu = menu;
+    }
+
+    /// <summary>The menu opened last, for the checks.</summary>
+    internal ContextMenu? Menu { get; private set; }
 
     // ---- browser -------------------------------------------------------------------
 
@@ -264,7 +421,7 @@ internal sealed partial class MainWindow : Window
         {
             if (e.Key != Key.Down || TuneList.ItemCount == 0) return;
             TuneList.SelectedIndex = Math.Max(0, TuneList.SelectedIndex);
-            TuneList.ContainerFromIndex(TuneList.SelectedIndex)?.Focus();
+            FocusMarked();
             e.Handled = true;
         };
         TuneList.DoubleTapped += (_, _) => AddMarked();
@@ -322,6 +479,15 @@ internal sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>A row has to be on the screen before it can take the keys.</summary>
+    private void FocusMarked()
+    {
+        int index = Math.Max(0, TuneList.SelectedIndex);
+        TuneList.ScrollIntoView(index);
+        TuneList.UpdateLayout();
+        (TuneList.ContainerFromIndex(index) ?? TuneList).Focus();
+    }
+
     private async void Search()
     {
         int turn = ++_search;
@@ -345,8 +511,12 @@ internal sealed partial class MainWindow : Window
             else
             {
                 string? marked = (TuneList.SelectedItem as TuneItem)?.File;
+                // Nor the keys from whoever is walking through the list.
+                bool walking = TuneList.IsKeyboardFocusWithin;
                 TuneList.ItemsSource = items;
                 TuneList.SelectedItem = items.FirstOrDefault(i => i.File == marked);
+                if (walking && items.Count > 0)
+                    FocusMarked();
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -487,6 +657,18 @@ internal sealed partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
         slider.AddHandler(PointerReleasedEvent, (_, _) => _document.End(), RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
         slider.AddHandler(PointerCaptureLostEvent, (_, _) => _document.End(), RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
+        // By key as well: from the first press to the release it is one step.
+        slider.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.D0) return;
+            _document.Begin();
+            slider.Value = normal;
+            _document.End();
+            e.Handled = true;
+        };
+        slider.AddHandler(KeyDownEvent, (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown) _document.Begin(); }, RoutingStrategies.Tunnel);
+        slider.AddHandler(KeyUpEvent, (_, _) => _document.End(), RoutingStrategies.Bubble, handledEventsToo: true);
+        slider.LostFocus += (_, _) => _document.End();
         slider.ValueChanged += (_, e) =>
         {
             if (_showing) return;
@@ -523,6 +705,7 @@ internal sealed partial class MainWindow : Window
         MatchButton.Click += (_, _) => OnClip(_document.MatchLeader);
         HalfButton.Click += (_, _) => OnClip(c => _document.Edit(() => c.Bpm /= 2));
         DoubleButton.Click += (_, _) => OnClip(c => _document.Edit(() => c.Bpm *= 2));
+        SoundButton.Click += (_, _) => OnClip(ShowSound);
         DuplicateButton.Click += (_, _) => OnClip(_document.Duplicate);
         RemoveButton.Click += (_, _) => OnClip(_document.Remove);
         SongBox.ValueChanged += (_, _) => OnClip(c =>
@@ -530,6 +713,8 @@ internal sealed partial class MainWindow : Window
             if (SongBox.Value is { } song && (int)song != c.Song) _document.ChangeSong(c, (int)song);
         });
     }
+
+    private void ShowSound(Clip clip) => _ = new SoundWindow(_document, _settings, clip).ShowDialog(this);
 
     private static readonly int[] BarChoices = [2, 4, 8, 16, 32];
 
@@ -539,6 +724,7 @@ internal sealed partial class MainWindow : Window
         double from = clip.FadeIn is { } fade ? MixDocument.PlaceOf(clip, fade.From) : clip.Start;
         _cursor = Math.Max(0, from - 4);
         _document.Player.Play(_cursor);
+        ShowCursor();
     }
 
     private void JumpToCue(int direction)
@@ -623,6 +809,7 @@ internal sealed partial class MainWindow : Window
             clip.Bpm is double found ? $"{found:F1} BPM" : _document.IsAnalysing(clip) ? "looking for the beat…" : "no steady beat found", KeyBeside(clip) ?? (clip.Key is { } key ? $"key {key}" : null)
         }.Where(s => !string.IsNullOrEmpty(s)));
         ToolTip.SetTip(ClipTitle, clip.File);
+        ClipColour.Background = Colours.OfClip(_document.Mix, clip).Wave;
         GainSlider.Value = clip.Gain;
         GainText.Text = $"{clip.Gain:P0}";
         SpeedSlider.Value = clip.Speed;
@@ -633,6 +820,7 @@ internal sealed partial class MainWindow : Window
         (BassText.Text, MidText.Text, TrebleText.Text) = (Decibels(clip.Bass.Gain), Decibels(clip.Mid.Gain), Decibels(clip.Treble.Gain));
         FilterText.Text = TimelineView.FilterText(clip.Filter);
         KeepPitchBox.IsChecked = clip.KeepPitch;
+        SoundText.Text = clip.Sound?.Reduced is not { } sound ? "" : sound.Engine == SoundEngine.SidLite ? "SIDLite" : "own settings";
         MatchButton.IsEnabled = clip.Bpm is not null && _document.Leader(clip) is not null;
         Clip? before = _document.Previous(clip);
         BlendButton.IsEnabled = before is not null;
@@ -654,7 +842,12 @@ internal sealed partial class MainWindow : Window
         }
         SongBox.Value = clip.Song;
         for (int i = 0; i < clip.Tracks.Count; i++)
-            ((Slider)((Grid)VoiceRows.Children[i]).Children[1]).Value = clip.Tracks[i].Gain;
+        {
+            Controls row = ((Grid)VoiceRows.Children[i]).Children;
+            ((Slider)row[1]).Value = clip.Tracks[i].Gain;
+            Controls switches = ((StackPanel)row[2]).Children;
+            (((ToggleButton)switches[0]).IsChecked, ((ToggleButton)switches[1]).IsChecked) = (clip.Tracks[i].Mute, clip.Tracks[i].Solo);
+        }
     }
 
     /// <summary>How the key as heard goes with the tune before.</summary>
@@ -665,12 +858,21 @@ internal sealed partial class MainWindow : Window
     private Grid VoiceRow(int track, bool severalChips)
     {
         string name = track % 4 == 3 ? "Samples" : $"Voice {track % 4 + 1}";
-        var slider = new Slider { Maximum = 1.5, [Grid.ColumnProperty] = 1 };
+        var slider = new Slider { Maximum = 1.5, SmallChange = 0.05, LargeChange = 0.2, [Grid.ColumnProperty] = 1 };
         WireSlider(slider, 1, value => { if (_document.Selected is { } clip && track < clip.Tracks.Count) clip.Tracks[track].Gain = value; });
+        ToggleButton Switch(string letter, string tip, bool solo)
+        {
+            var button = new ToggleButton { Content = letter, Padding = new Thickness(8, 2), FontSize = 11, [ToolTip.TipProperty] = tip };
+            button.Classes.Add(solo ? "solo" : "mute");
+            button.Click += (_, _) => { if (_document.Selected is { } clip) SwitchVoice(clip, track, solo); };
+            return button;
+        }
+        string key = track < 8 ? $" (Alt+{(track + 1)})" : "", soloKey = track < 8 ? $" (Alt+Shift+{(track + 1)})" : "";
         return new Grid
         {
             ColumnDefinitions = new ColumnDefinitions("88,*,92"), ColumnSpacing = 8,
-            Children = { new TextBlock { Text = severalChips ? $"{track / 4 + 1}: {name}" : name, VerticalAlignment = VerticalAlignment.Center }, slider }
+            Children = { new TextBlock { Text = severalChips ? $"{track / 4 + 1}: {name}" : name, VerticalAlignment = VerticalAlignment.Center }, slider,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, [Grid.ColumnProperty] = 2, Children = { Switch("M", $"Mute {name}{key}", false), Switch("S", $"Solo {name}{soloKey}", true) } } }
         };
     }
 
@@ -680,6 +882,12 @@ internal sealed partial class MainWindow : Window
     {
         IReadOnlyList<IStorageFolder> picked = await StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = title });
         return picked.Count > 0 ? picked[0].TryGetLocalPath() : null;
+    }
+
+    private async Task New()
+    {
+        if (await MayDiscard())
+            _document.New();
     }
 
     private async Task Open()
@@ -710,8 +918,8 @@ internal sealed partial class MainWindow : Window
 
     private static readonly (string Ending, FilePickerFileType Type)[] ExportFiles =
     [
-        (".wav", new FilePickerFileType("WAV") { Patterns = ["*.wav"] }),
-        (".flac", new FilePickerFileType("FLAC, lossless and smaller") { Patterns = ["*.flac"] }),
+        (".wav", new FilePickerFileType("WAV, 24 bits") { Patterns = ["*.wav"] }),
+        (".flac", new FilePickerFileType("FLAC, 24 bits, lossless and smaller") { Patterns = ["*.flac"] }),
         (".mp3", new FilePickerFileType("MP3, 320 kbit/s") { Patterns = ["*.mp3"] })
     ];
 

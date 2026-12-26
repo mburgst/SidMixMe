@@ -1,0 +1,62 @@
+namespace SidMixMe.Audio;
+
+/// <summary>
+/// Keeps the sum of the tunes below full scale. It hears a peak coming and turns the
+/// volume down in time, instead of bending the waves, and is not there below its ceiling.
+/// </summary>
+internal sealed class Limiter
+{
+    /// <summary>Frames the sound comes out later than it went in.</summary>
+    public const int Delay = 256;
+
+    /// <summary>A little below 1, for the players and MP3 decoders that compute what lies between the samples.</summary>
+    public const float Ceiling = 0.97f;
+
+    private const int Size = Delay + 1;
+    // It stays down this long after a peak, or it would follow the single waves of a bass.
+    private const int Hold = Size + 1500;
+    private const float Release = 1 / (0.15f * 44100);
+
+    private readonly float[] _left = new float[Size], _right = new float[Size], _gains = new float[Size];
+    // The least gain wanted within the hold: a queue in which each is larger than the one before.
+    private readonly float[] _wanted = new float[Hold];
+    private readonly long[] _places = new long[Hold];
+    private int _first, _count;
+    private long _at;
+    private float _gain = 1;
+    private double _sum;
+
+    public Limiter() => Reset();
+
+    public void Reset()
+    {
+        Array.Clear(_left);
+        Array.Clear(_right);
+        Array.Fill(_gains, 1);
+        (_first, _count, _at, _gain, _sum) = (0, 0, 0, 1, Size);
+    }
+
+    /// <summary>Takes a frame and gives back the one from <see cref="Delay"/> frames before.</summary>
+    public (float Left, float Right) Next(float left, float right)
+    {
+        float peak = Math.Max(Math.Abs(left), Math.Abs(right)), wanted = peak > Ceiling ? Ceiling / peak : 1;
+        if (_count > 0 && _places[_first] <= _at - Hold)
+            (_first, _count) = ((_first + 1) % Hold, _count - 1);
+        while (_count > 0 && _wanted[(_first + _count - 1) % Hold] >= wanted)
+            _count--;
+        int end = (_first + _count++) % Hold;
+        (_wanted[end], _places[end]) = (wanted, _at);
+
+        // Down at once and up slowly; the mean over the delay makes a slope of the step, which is
+        // down by the time the peak comes out.
+        float least = _wanted[_first];
+        _gain = least < _gain ? least : Math.Min(least, _gain + (1 - _gain) * Release + 1e-7f);
+        int now = (int)(_at % Size), old = (int)((_at + 1) % Size);
+        _sum += _gain - _gains[now];
+        _gains[now] = _gain;
+        (_left[now], _right[now]) = (left, right);
+        _at++;
+        float gain = (float)Math.Min(1, _sum / Size);
+        return gain > 0.999999f ? (_left[old], _right[old]) : (_left[old] * gain, _right[old] * gain);
+    }
+}

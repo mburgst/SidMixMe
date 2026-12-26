@@ -22,6 +22,7 @@ internal static class MixChecks
             Times();
             Pieces();
             Effects();
+            Quality();
             FileChecks.Run(Check, keep);
             string tone = Path.Combine(folder, "tone.sid"), beat = Path.Combine(folder, "beat.sid");
             File.WriteAllBytes(tone, Tune(beat: false));
@@ -424,14 +425,61 @@ internal static class MixChecks
             faster.Length == plain.Length && fasterGaps.All(g => Math.Abs(g - beat / 1.2) < 0.006));
     }
 
+    /// <summary>What the way from the voices to the file adds of its own.</summary>
+    private static void Quality()
+    {
+        static double Db(double ratio) => 20 * Math.Log10(ratio);
+        static double Rms(IEnumerable<double> values) => Math.Sqrt(values.Average(v => v * v));
+        foreach (double hertz in new[] { 1000.0, 10000, 18000 })
+        {
+            double turn = 2 * Math.PI * hertz / Rate, step = 1.0002;
+            short[] sine = [.. Enumerable.Range(0, Rate).Select(i => (short)Math.Round(20000 * Math.Sin(i * turn)))];
+            var read = new float[20000];
+            Interpolator.Read(sine, 1000.3, step, read);
+            double off = Db(Rms(read.Select((v, i) => v * 32768 - 20000 * Math.Sin((1000.3 + i * step) * turn))) / (20000 / Math.Sqrt(2)));
+            Check($"reading {hertz / 1000:F0} kHz between the samples is {off:F0} dB off", off < (hertz < 15000 ? -75 : -60));
+        }
+        double high = 2 * Math.PI * 19000 / Rate;
+        short[] top = [.. Enumerable.Range(0, Rate).Select(i => (short)Math.Round(20000 * Math.Sin(i * high)))];
+        var fast = new float[20000];
+        Interpolator.Read(top, 1000, 1.4, fast);
+        double left = Db(Rms(fast.Select(v => (double)v)) * 32768 / (20000 / Math.Sqrt(2)));
+        Check($"40 % faster, what no longer fits is gone ({left:F0} dB)", left < -50);
+
+        var limiter = new Limiter();
+        const int Frames = Rate;
+        double tone = 2 * Math.PI * 441 / Rate;
+        var given = new float[Frames];
+        var taken = new float[Frames];
+        // Quiet, then almost twice too loud, then quiet again.
+        for (int i = 0; i < Frames; i++)
+        {
+            given[i] = (float)((i is > 8820 and < 30870 ? 1.8 : 0.9) * Math.Sin(i * tone));
+            taken[i] = limiter.Next(given[i], given[i]).Left;
+        }
+        Check($"the limiter keeps the peak at {taken.Max(Math.Abs):F3}", taken.Max(Math.Abs) <= Limiter.Ceiling + 1e-4);
+        Check("and leaves alone what is not too loud", Enumerable.Range(Limiter.Delay, 8000).All(i => taken[i] == given[i - Limiter.Delay]));
+        double Part(int number)
+        {
+            double re = 0, im = 0;
+            for (int i = 0; i < 4400; i++)   // 44 whole waves
+            {
+                (double sin, double cos) = Math.SinCos((20000 + i) * tone * number);
+                (re, im) = (re + taken[20000 + i] * cos, im + taken[20000 + i] * sin);
+            }
+            return Math.Sqrt(re * re + im * im);
+        }
+        double bent = Db(Enumerable.Range(2, 8).Sum(Part) / Part(1));
+        Check($"twice too loud, it bends the waves by {bent:F0} dB", bent < -50);
+    }
+
     private static async Task Export(StemService stems, string file, string path)
     {
         Clip a = NewClip(file, 4), b = NewClip(file, 4);
         (b.Start, b.Lane, b.Speed) = (2, 1, 1.25);
         await MixExport.ToFile(new Mix { Clips = [a, b] }, stems, path, null, default);
-        byte[] wav = File.ReadAllBytes(path);
-        int frames = BitConverter.ToInt32(wav, 40) / 4;
-        Check($"WAV of {frames / (double)Rate:F2} s", wav.Length == 44 + frames * 4 && Math.Abs(frames - 5.2 * Rate) < 2 && BitConverter.ToInt16(wav, 22) == 2);
+        int frames = FileChecks.ReadWav(path).Length / 2;
+        Check($"WAV of {frames / (double)Rate:F2} s", Math.Abs(frames - 5.2 * Rate) < 2);
 
         string flac = Path.ChangeExtension(path, "flac"), mp3 = Path.ChangeExtension(path, "mp3");
         await MixExport.ToFile(new Mix { Clips = [a, b] }, stems, flac, null, default);
@@ -458,9 +506,8 @@ internal static class MixChecks
     /// <summary>Whether what a package exported from the sample is right.</summary>
     public static int Package(string sample, string wav)
     {
-        byte[] file = File.ReadAllBytes(wav);
-        var left = new float[(file.Length - 44) / 4];
-        for (int i = 0; i < left.Length; i++) left[i] = BitConverter.ToInt16(file, 44 + i * 4) / 32768f;
+        int[] file = FileChecks.ReadWav(wav);
+        float[] left = [.. Enumerable.Range(0, file.Length / 2).Select(i => file[i * 2] / (float)(1 << 23))];
         Check($"{sample}: {left.Length / (double)Rate:F2} s, expected 4.20", Math.Abs(left.Length / (double)Rate - 4.2) < 0.01);
         FileChecks.Exports(Check, wav, Path.ChangeExtension(wav, "flac"), Path.ChangeExtension(wav, "mp3"));
         Pitch("the package's own export, 25 % faster", left, 2, 4, ToneHz);

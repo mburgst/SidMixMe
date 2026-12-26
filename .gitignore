@@ -9,3 +9,6 @@ artifacts/
 
 # Commodore ROMs are copyrighted and must not be redistributed.
 /roms/
+
+# Mixes for listening. The music in them belongs to its composers.
+/testmixe/

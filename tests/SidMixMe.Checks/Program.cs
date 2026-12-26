@@ -123,6 +123,8 @@ if (args is ["--speed", ..])
     }
     return 0;
 }
+if (args is ["--testmix", ..])
+    return await TestMixes.Run(args[1], args[2], args.Length > 3 ? args[3] : null);
 if (args is ["--set", ..])
     return GuiChecks.WholeSet(args[1..]);
 if (args is ["--shots", ..])
@@ -163,6 +165,8 @@ double modulator = 0x1400 * tone.CpuHz / (1 << 24), heard = Pitch(synced.Render(
 Check($"hard sync to a muted voice: {heard:F2} Hz, the muted voice has {modulator:F2} Hz", Math.Abs(heard / modulator - 1) < 0.002);
 int length = Change(tone, 1.25, 0).Render(0, 1, Rate).Length;
 Check($"25 % faster lasts {length} samples, expected {1.6 * Rate:F0}", Math.Abs(length / 1.6 / Rate - 1) < 0.001);
+
+Sounds();
 
 // One of each kind: plain 6581, filter, samples through the volume register, sync and
 // ring modulation, 8580, two chips.
@@ -226,6 +230,111 @@ void Tune(string name, byte[] sid)
     Console.WriteLine($"  10 % faster: last write {lateness / recording.CpuHz * 1000:F2} ms late");
 }
 
+// Every setting must do something, on the chip it is for, and only there.
+void Sounds()
+{
+    SidRecording busy = Busy(SidModel.Mos6581);
+    short[] usual = busy.Render(0, 7, Rate);
+    Check("the usual settings sound like none", busy.With(ChipSound.Default).Render(0, 7, Rate).AsSpan().SequenceEqual(usual));
+    ChipSound d = ChipSound.Default;
+    (string Name, ChipSound Sound, bool On6581, bool On8580)[] all =
+    [
+        ("6581 curve", d with { Curve6581 = 0.9 }, true, false), ("6581 range", d with { Range6581 = 0.9 }, true, false), ("8580 curve", d with { Curve8580 = 0.9 }, false, true),
+        ("2200 pF", d with { Capacitors6581 = FilterCapacitors.Pf2200 }, true, false), ("330 pF", d with { Capacitors6581 = FilterCapacitors.Pf330 }, true, false),
+        ("weak combined waveforms", d with { CombinedWaveforms = CombinedWaveforms.Weak }, true, true), ("strong combined waveforms", d with { CombinedWaveforms = CombinedWaveforms.Strong }, true, true),
+        ("no converter leakage", d with { DacLeakage = 0 }, true, true), ("samples at average loudness", d with { Offset6581 = 0 }, true, false), ("bass cut", d with { DcBlocker = 1 }, true, true),
+        ("no noise", d with { Noise = 0 }, true, true), ("most noise", d with { Noise = 8 }, true, true), ("strong pulse and sawtooth", d with { StrongPulseSaw = true }, true, false),
+        ("digi boost", d with { DigiBoost = true }, false, true), ("filter off", d with { FilterOff = true }, true, true),
+        ("SIDLite", d with { Engine = SoundEngine.SidLite }, true, true)
+    ];
+    foreach (SidModel model in new[] { SidModel.Mos6581, SidModel.Mos8580 })
+    {
+        SidRecording recording = Busy(model);
+        double[] plain = [.. recording.Render(0, 7, Rate).Select(s => (double)s)];
+        foreach ((string name, ChipSound sound, bool on6581, bool on8580) in all)
+        {
+            short[] other = recording.With(sound).Render(0, 7, Rate);
+            double change = Rms(plain.Zip(other, (a, b) => a - b)) / Rms(plain);
+            bool expected = model == SidModel.Mos6581 ? on6581 : on8580;
+            Check($"{model}, {name}: {(change == 0 ? "no change" : $"changes {Db(change):F0} dB")}, peak {other.Max(s => Math.Abs((int)s))}", change > 0 == expected);
+        }
+    }
+    // libresidfp keeps parts of the 6581's filter once for all chips; ours must not disturb each other.
+    SidRecording[] mixed = [busy, busy.With(d with { Range6581 = 0.9 }), busy.With(d with { Capacitors6581 = FilterCapacitors.Pf2200 }), busy];
+    short[][] alone = [.. mixed.Select(r => r.Render(0, 7, Rate))], together = new short[mixed.Length * 2][];
+    Thread[] threads = [.. Enumerable.Range(0, together.Length).Select(i => new Thread(() => together[i] = mixed[i % mixed.Length].Render(0, 7, Rate)))];
+    foreach (Thread thread in threads) thread.Start();
+    foreach (Thread thread in threads) thread.Join();
+    Check("different filters at the same time leave each other alone", Enumerable.Range(0, together.Length).All(i => together[i].AsSpan().SequenceEqual(alone[i % mixed.Length])) && alone[0].AsSpan().SequenceEqual(usual));
+    Check("a 6581 tune on the 8580", busy.With(d with { Chip = ChipChoice.Mos8580 }).Render(0, 7, Rate).AsSpan().SequenceEqual(Busy(SidModel.Mos8580).Render(0, 7, Rate)));
+
+    // SIDLite against libresidfp: the same notes, equally long, about as loud, and voices that add up.
+    ChipSound simple = d with { Engine = SoundEngine.SidLite };
+    foreach (int frequency in new[] { 0x0400, 0x1d45, 0xb000 })
+    {
+        SidRecording note = Tone(frequency, 2);
+        short[] exact = note.Render(0, 1, Rate), light = note.With(simple).Render(0, 1, Rate);
+        double a = Pitch(exact, exact.Length / 2.0), b = Pitch(light, light.Length / 2.0), level = Db(Rms(light.Skip(Rate).Select(s => (double)s)) / Rms(exact.Skip(Rate).Select(s => (double)s)));
+        Check($"SIDLite plays {b:F2} Hz where libresidfp plays {a:F2}, {level:+0.0;-0.0} dB, {light.Length} samples beside {exact.Length}",
+            Math.Abs(b / a - 1) < 0.001 && Math.Abs(level) < 4 && Math.Abs(light.Length / 2.0 / Rate - 1) < 0.002);
+    }
+    StemData stems = SidStems.Render(busy.With(simple), Rate, null, null, null, default);
+    short[] whole = busy.With(simple).Render(0, 7, Rate);
+    Check("SIDLite's tracks add up to the original", Enumerable.Range(0, stems.Length).All(i => stems.Tracks[0][i] + stems.Tracks[1][i] + stems.Tracks[2][i] + stems.Tracks[3][i] == whole[i]));
+
+    // A sawtooth has overtones far beyond what the samples can hold; SIDLite, which computes no more
+    // than the samples, brings some of them back as other tones. That is how it is made.
+    foreach (int frequency in new[] { 0x1d45, 0x3a8a, 0xf000 })
+    {
+        SidRecording saw = Tone(frequency, 2);
+        saw = saw.With([.. saw.Writes.Select(w => w.Register == 4 ? w with { Value = 0x21 } : w)], saw.EndCycle);
+        double hertz = frequency * saw.CpuHz / (1 << 24);
+        double[] alias = [.. new[] { d, simple }.Select(sound => { short[] made = saw.With(sound).Render(0, 1, Rate); return Alias(made, hertz, made.Length / 2.0); })];
+        Check($"sawtooth of {hertz:F0} Hz: strongest false tone {alias[0]:F0} dB, with SIDLite {alias[1]:F0} dB", alias[0] < -60);
+    }
+}
+
+// Three voices, filtered, with combined waveforms and a few samples through the volume register.
+static SidRecording Busy(SidModel model)
+{
+    const double Cpu = 985248;
+    SidWrite At(long cycle, int register, int value) => new() { Cycle = cycle, Register = (byte)register, Value = (byte)value };
+    return new SidRecording
+    {
+        Writes = [At(0, 0x18, 0x1f), At(4, 0x16, 0x50), At(8, 0x17, 0xa3),
+            At(12, 1, 0x12), At(16, 3, 8), At(20, 6, 0xf0), At(24, 4, 0x61), At(28, 8, 0x1b), At(32, 13, 0xf0), At(36, 11, 0x21), At(40, 15, 0x33), At(44, 17, 4), At(48, 20, 0xf0), At(52, 18, 0x51),
+            .. Enumerable.Range(0, 2000).Select(i => At(300000 + i * 125L, 0x18, 0x10 | i * 5 % 16))],
+        CpuHz = Cpu, StartCycle = 1000, EndCycle = 1000 + (long)Cpu, Chips = [model]
+    };
+}
+
+// The strongest line of the spectrum that is no multiple of the tone, against the tone.
+static double Alias(short[] samples, double tone, double rate)
+{
+    const int Size = 1 << 15;
+    double Level(double hertz)
+    {
+        double re = 0, im = 0;
+        for (int i = 0; i < Size; i++)
+        {
+            double phase = 2 * Math.PI * i / Size;
+            double window = 0.35875 - 0.48829 * Math.Cos(phase) + 0.14128 * Math.Cos(2 * phase) - 0.01168 * Math.Cos(3 * phase);
+            (double sin, double cos) = Math.SinCos(2 * Math.PI * hertz * i / rate);
+            (re, im) = (re + samples[Rate / 2 + i] * window * cos, im + samples[Rate / 2 + i] * window * sin);
+        }
+        return Math.Sqrt(re * re + im * im);
+    }
+    double strongest = 0;
+    // Where overtones above the limit fold back to.
+    for (int k = 1; k * tone < rate * 6; k++)
+    {
+        double folded = Math.Abs(k * tone - Math.Round(k * tone / rate) * rate);
+        if (k * tone > rate / 2 && folded < 16000)
+            strongest = Math.Max(strongest, Level(folded));
+    }
+    return Db(strongest / Level(tone));
+}
+
 static SidRecording Change(SidRecording source, double tempo, double semitones) =>
     SidArranger.Apply(source, [new Piece(0, source.Seconds, 0)], new TimeMap(tempo, new Curve()), semitones);
 
@@ -243,7 +352,7 @@ static SidRecording Tone(int frequency, double seconds)
 
 // The frequency between the first and the last rising zero crossing after the attack.
 // A crossing counts only after a clear dip, so that ringing at an edge does not.
-static double Pitch(short[] samples)
+static double Pitch(short[] samples, double rate = Rate)
 {
     double first = 0, last = 0;
     int count = -1;
@@ -257,7 +366,7 @@ static double Pitch(short[] samples)
         last = i - 1 + samples[i - 1] / (double)(samples[i - 1] - samples[i]);
         if (++count == 0) first = last;
     }
-    return count * Rate / (last - first);
+    return count * rate / (last - first);
 }
 
 static double Spent(ref TimeSpan since)

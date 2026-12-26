@@ -475,13 +475,13 @@ internal static class GuiChecks
 
         string wav = Path.Combine(_folder, "check.wav");
         clock.Restart();
-        var flacType = new Avalonia.Platform.Storage.FilePickerFileType("FLAC, lossless and smaller");
+        var flacType = new Avalonia.Platform.Storage.FilePickerFileType("FLAC, 24 bits, lossless and smaller");
         Check("the chosen format gives the ending, a typed one wins",
             MainWindow.ExportPath("my.mix", flacType) == "my.mix.flac" && MainWindow.ExportPath("a.MP3", flacType) == "a.MP3" && MainWindow.ExportPath("a", null) == "a.wav");
         Task export = MixExport.ToFile(Mix.FromJson(document.Mix.ToJson()), document.Stems, wav, null, default);
         bool written = WaitFor(() => export.IsCompleted, 300) && export.IsCompletedSuccessfully;
         Check($"exported in {clock.Elapsed.TotalSeconds:F0} s", written);
-        double seconds = (new FileInfo(wav).Length - 44) / 4.0 / 44100;
+        double seconds = (new FileInfo(wav).Length - 44) / 6.0 / 44100;
         Check($"the file has {seconds:F2} s, the mix {document.Player.Plan.Length:F2} s", Math.Abs(seconds - document.Player.Plan.Length) < 0.01);
 
         // Dragging the tune out of the list onto the timeline.
@@ -509,6 +509,186 @@ internal static class GuiChecks
 
         string saved = Path.Combine(_folder, "check.sidmix");
         Check("saved and opened again", document.Save(saved) && !document.IsModified && document.Open(saved) && document.Mix.Clips.Count == 2);
+        ByKey(timeline, document);
+        Menu(timeline, document);
+        Sound(timeline, document);
+    }
+
+    /// <summary>What can be done without a mouse.</summary>
+    private static void ByKey(TimelineView timeline, MixDocument document)
+    {
+        Clip Chosen() => document.Selected!;
+        double Cursor() => (double)typeof(MainWindow).GetField("_cursor", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(_window)!;
+        void Undo() => Key(PhysicalKey.Z, RawInputModifiers.Control);
+
+        timeline.Focus();
+        Key(PhysicalKey.ArrowDown);
+        Key(PhysicalKey.ArrowUp);
+        string first = Chosen().Id;
+        Key(PhysicalKey.ArrowDown);
+        Check("arrows up and down choose a tune", Chosen().Id != first);
+        Key(PhysicalKey.ArrowUp);
+        double start = Chosen().Start, beat = 60 / Chosen().Bpm!.Value / new TimeMap(Chosen().Speed, Chosen().Tempo).TempoAt(Chosen().In);
+        Key(PhysicalKey.ArrowRight);
+        Check("right moves it by a beat", Math.Abs(Chosen().Start - start - beat) < 1e-6);
+        int lane = Chosen().Lane;
+        Key(PhysicalKey.ArrowDown, RawInputModifiers.Control);
+        Check("Ctrl+down moves it a lane down", Chosen().Lane == lane + 1);
+        Undo(); Undo();
+        Check("both undone, and still chosen", Chosen().Start == start && Chosen().Lane == lane);
+
+        Key(PhysicalKey.Home);
+        Key(PhysicalKey.ArrowRight, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Key(PhysicalKey.ArrowRight, RawInputModifiers.Control);
+        Check($"Ctrl and arrows move the playhead by beats, now {Cursor() / beat:F2}", Math.Abs(Cursor() / beat - 5) < 0.1);
+        for (int i = 0; i < 6; i++) Key(PhysicalKey.ArrowRight, RawInputModifiers.Control | RawInputModifiers.Shift);
+        double at = Cursor(), end = MixPlan.EndOf(Chosen());
+        Key(PhysicalKey.D);
+        Clip[] halves = [.. document.Mix.Clips.OrderBy(c => c.Start).Take(2)];
+        Check($"D divides at the playhead ({halves[1].Start:F2} s, playhead {at:F2})", document.Mix.Clips.Count == 3 && Math.Abs(halves[1].Start - at) < beat && Math.Abs(MixPlan.EndOf(halves[0]) - halves[1].Start) < 1e-6 && Math.Abs(MixPlan.EndOf(halves[1]) - end) < 1e-6);
+        Undo();
+        document.Select(document.Mix.Clips.First(c => c.Id == first));
+        Key(PhysicalKey.I);
+        Check("I cuts off what is before the playhead", Chosen().In > 1 && Math.Abs(Chosen().Start - at) < beat && Math.Abs(MixPlan.EndOf(Chosen()) - end) < 1e-6);
+        Undo();
+        Key(PhysicalKey.O);
+        Check("O what is behind it", Math.Abs(MixPlan.EndOf(Chosen()) - at) < beat);
+        Undo();
+        Key(PhysicalKey.L);
+        Check("L loops four bars", Chosen().Loop is { } loop && Math.Abs((loop.To - loop.From) * Chosen().Bpm!.Value / 60 - 16) < 0.01);
+        Key(PhysicalKey.L);
+        Check("and again removes them", Chosen().Loop is null);
+        Undo(); Undo();
+        Key(PhysicalKey.M);
+        Key(PhysicalKey.Digit2, RawInputModifiers.Alt);
+        Key(PhysicalKey.Digit3, RawInputModifiers.Alt | RawInputModifiers.Shift);
+        Check("M mutes the tune, Alt+2 voice 2, Alt+Shift+3 solos voice 3", Chosen().Mute && Chosen().Tracks[1].Mute && Chosen().Tracks[2].Solo && !Chosen().Tracks[0].Mute);
+        Undo(); Undo(); Undo();
+        Key(PhysicalKey.Digit6);
+        Key(PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Check($"6 and Alt+down bend the mid curve at the playhead ({Named<TextBlock>("StatusText").Text})", !Chosen().Mid.IsNeutral);
+        Picture("11-by-key");
+        Key(PhysicalKey.Delete, RawInputModifiers.Alt);
+        Check("Alt+Del takes the point away", document.Mix.Clips.Count == 2 && Chosen().Mid.IsNeutral);
+        Undo(); Undo();
+        Key(PhysicalKey.Digit1);
+
+        // A slider by key, and back to the timeline.
+        Slider volume = Named<Slider>("GainSlider");
+        volume.Focus(NavigationMethod.Tab);
+        double gain = Chosen().Gain;
+        Key(PhysicalKey.ArrowRight); Key(PhysicalKey.ArrowRight);
+        Check($"arrows on a slider change it ({gain:F2} to {Chosen().Gain:F2})", Chosen().Gain > gain);
+        Key(PhysicalKey.Digit0);
+        Check("0 puts it back", Chosen().Gain == 1);
+        Key(PhysicalKey.Escape);
+        Check("Esc goes back to the timeline", timeline.IsFocused);
+
+        // Del belongs to the list while the list is used.
+        ListBox list = Named<ListBox>("TuneList");
+        Key(PhysicalKey.F, RawInputModifiers.Control);
+        Check("Ctrl+F goes to the search", Named<TextBox>("SearchBox").IsFocused);
+        Key(PhysicalKey.ArrowDown);
+        Check("down goes on into the list", list.IsKeyboardFocusWithin);
+        Key(PhysicalKey.Delete);
+        Check("Del there leaves the mix alone", document.Mix.Clips.Count == 2);
+        Key(PhysicalKey.Enter, RawInputModifiers.Control);
+        Check("Ctrl+Enter adds the marked tune", document.Mix.Clips.Count == 3);
+        document.Undo();
+        Key(PhysicalKey.Escape);
+
+        // Someone who looks elsewhere while it plays is left alone.
+        document.Select(document.Mix.Clips.First(c => c.Id == first));
+        Key(PhysicalKey.Home);
+        for (int i = 0; i < 6; i++) timeline.Zoom(1.5, 0);
+        Key(PhysicalKey.Space);
+        WaitFor(() => document.Player.IsPlaying, 5);
+        Key(PhysicalKey.PageDown); Key(PhysicalKey.PageDown); Key(PhysicalKey.PageDown);
+        double view = timeline.OffsetX;
+        Wait(1);
+        Check($"the view stays where it was scrolled to while playing ({view:F1} s)", view > 1 && timeline.OffsetX == view);
+        Key(PhysicalKey.Space);
+        WaitFor(() => !document.Player.IsPlaying, 3);
+
+        // Giving up a drag.
+        timeline.ZoomToFit();
+        Clip moved = Chosen();
+        double was = moved.Start;
+        Point from = timeline.TranslatePoint(At(timeline, moved, 0.3, 9), _window)!.Value;
+        _window.MouseMove(from);
+        _window.MouseDown(from, MouseButton.Left);
+        for (int i = 1; i <= 5; i++) _window.MouseMove(from + new Point(20 * i, 0), RawInputModifiers.LeftMouseButton);
+        bool dragged = Chosen().Start != was;
+        Key(PhysicalKey.Escape);
+        _window.MouseUp(from + new Point(100, 0), MouseButton.Left);
+        Check("Esc puts a dragged tune back", dragged && Chosen().Start == was);
+
+        Key(PhysicalKey.F1);
+        Window? help = _window.OwnedWindows.FirstOrDefault();
+        Check("F1 shows the keys", help is HelpWindow);
+        Picture("12-help", help);
+        help?.Close();
+    }
+
+    private static void Menu(TimelineView timeline, MixDocument document)
+    {
+        Clip clip = document.Mix.Clips[0];
+        Click(timeline, At(timeline, clip, 0.4, 9), MouseButton.Right);
+        MenuItem[] items = [.. _window.Menu?.Items.OfType<MenuItem>() ?? []];
+        Check($"right-click opens a menu with {items.Length} entries", items.Length > 10);
+        MenuItem mute = items.First(i => (string)i.Header! == "Mute");
+        mute.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        Check("its Mute mutes", document.Mix.Clips[0].Mute);
+        Wait(0.3);
+        Picture("13-menu");
+        _window.Menu?.Close();
+        document.Undo();
+        Click(timeline, At(timeline, document.Mix.Clips[1], 0.4, 9), MouseButton.Right);
+        MenuItem colour = _window.Menu!.Items.OfType<MenuItem>().First(i => (string)i.Header! == "Colour");
+        ((MenuItem)colour.Items[5]!).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(MenuItem.ClickEvent));
+        _window.Menu?.Close();
+        Check("a colour can be chosen", document.Mix.Clips[1].Colour == 5);
+        document.Undo();
+        timeline.Focus();
+    }
+
+    private static void Sound(TimelineView timeline, MixDocument document)
+    {
+        document.Select(document.Mix.Clips[0]);
+        timeline.Focus();
+        Key(PhysicalKey.E);
+        var window = _window.OwnedWindows.OfType<SoundWindow>().FirstOrDefault();
+        Check("E opens the chip sound", window is not null);
+        if (window is null)
+            return;
+        Picture("14-sound", window);
+        ChipSound wanted = ChipSound.Default with { Curve6581 = 0.8, Capacitors6581 = FilterCapacitors.Pf2200 };
+        window.Change(wanted);
+        window.GetVisualDescendants().OfType<Button>().First(b => (b.Content as string) == "Listen").RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        double loudest = 0;
+        WaitFor(() => (loudest = Math.Max(loudest, Named<ProgressBar>("PeakBar").Value)) > 0.01, 8);
+        Check($"the tune is heard with the settings, peak {loudest:F2}", document.Player.IsAuditioning && loudest > 0.01);
+        window.Change(ChipSound.Default with { Engine = SoundEngine.SidLite });
+        Wait(1);
+        WaitFor(() => Named<ProgressBar>("PeakBar").Value > 0.01, 5);
+        Check("SIDLite plays too", document.Player.IsAuditioning && Named<ProgressBar>("PeakBar").Value > 0.01);
+        Picture("15-sound-sidlite", window);
+        window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+        Dispatcher.UIThread.RunJobs();
+        Check("Esc leaves the tune as it is", _window.OwnedWindows.Count == 0 && document.Selected!.Sound is null);
+        WaitFor(() => !document.Player.IsAuditioning, 3);
+
+        document.Edit(() => { foreach (Clip c in document.Mix.Clips) c.Length = c.Out = Math.Min(c.Out, 20); });
+        WaitFor(() => document.Mix.Clips.All(c => document.Stems.Get(c).IsFinal), 200);
+        StemSet usual = document.Stems.Get(document.Mix.Clips[0]).Sound!;
+        document.SetSound(document.Mix.Clips, ChipSound.Default with { Engine = SoundEngine.SidLite });
+        Check("SIDLite is rendered into the mix", WaitFor(() => document.Mix.Clips.All(c => document.Stems.Get(c).IsFinal), 200)
+            && document.Mix.Clips.All(c => document.Stems.Get(c) is { Error: null, Sound: not null }));
+        StemSet other = document.Stems.Get(document.Mix.Clips[0]).Sound!;
+        Check($"and is another sound of the same length ({usual.Seconds:F2}, {other.Seconds:F2} s)", other != usual && Math.Abs(usual.Seconds - other.Seconds) < 0.01);
+        Check("the mix keeps it", Mix.FromJson(document.Mix.ToJson()).Clips.All(c => c.Sound?.Engine == SoundEngine.SidLite));
+        document.Undo();
+        Check("undo brings the usual sound back", document.Mix.Clips.All(c => c.Sound is null));
     }
 
     // ---- hands ---------------------------------------------------------------------
@@ -577,11 +757,11 @@ internal static class GuiChecks
         Dispatcher.UIThread.PushFrame(frame);
     }
 
-    private static void Picture(string name)
+    private static void Picture(string name, Window? window = null)
     {
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
-        using WriteableBitmap? frame = _window.CaptureRenderedFrame();
+        using WriteableBitmap? frame = (window ?? _window).CaptureRenderedFrame();
         frame?.Save(Path.Combine(_folder, name + ".png"), PngBitmapEncoderOptions.Default);
     }
 

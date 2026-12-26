@@ -11,7 +11,7 @@ set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SIDPLAYFP REQUIRED IMPORTED_TARGET libsidplayfp>=3.2)
-pkg_check_modules(LIBRESIDFP REQUIRED IMPORTED_TARGET libresidfp>=1.3)
+pkg_check_modules(LIBRESIDFP REQUIRED IMPORTED_TARGET libresidfp>=1.3.1)
 
 include(FetchContent)
 # Sources only: miniaudio is compiled into the bridge.
@@ -49,11 +49,25 @@ if (NOT source_version VERSION_EQUAL SIDPLAYFP_VERSION)
     message(FATAL_ERROR "The libsidplayfp sources are ${source_version}, the installed library is ${SIDPLAYFP_VERSION}.")
 endif()
 
+# SIDLite, the small chip emulation inside libsidplayfp, which hands out only whole tunes
+# of it. The one header its configure would write is made here.
+set(SIDLITE "${SIDPLAYFP_SOURCES}/src/builders/sidlite-builder/sidlite")
+set(HAVE_BUILTIN_EXPECT 1)
+configure_file("${SIDLITE}/sl_defs.h.in" "${CMAKE_CURRENT_BINARY_DIR}/sidlite/sl_defs.h" @ONLY)
+
 add_library(sidmixbridge SHARED
     src/bridge.cpp
     src/audio.cpp
+    src/chips.cpp
     src/miniaudio_impl.c
-    ${SIDPLAYFP_SOURCES}/src/sidemu.cpp)
+    ${SIDPLAYFP_SOURCES}/src/sidemu.cpp
+    ${SIDLITE}/SID.cpp
+    ${SIDLITE}/ADSR.cpp
+    ${SIDLITE}/Filter.cpp
+    ${SIDLITE}/WavGen.cpp)
+set_source_files_properties(${SIDLITE}/SID.cpp ${SIDLITE}/ADSR.cpp ${SIDLITE}/Filter.cpp ${SIDLITE}/WavGen.cpp
+    PROPERTIES COMPILE_OPTIONS "-w")
+target_include_directories(sidmixbridge PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/sidlite")
 target_include_directories(sidmixbridge PRIVATE src)
 target_include_directories(sidmixbridge SYSTEM PRIVATE ${miniaudio_SOURCE_DIR})
 # After the installed headers, which the public classes must come from.

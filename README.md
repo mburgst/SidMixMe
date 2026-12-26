@@ -4,8 +4,8 @@
 
 <p align="center">
   <a href="https://github.com/mburgst/SidMixMe/actions/workflows/ci.yml"><img src="https://github.com/mburgst/SidMixMe/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/mburgst/SidMixMe/releases/latest"><img src="https://img.shields.io/github/v/release/mburgst/SidMixMe?color=ffb000" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-1a1104" alt="Windows, Linux, macOS">
+  <a href="https://github.com/mburgst/SidMixMe/releases/latest"><img src="https://img.shields.io/github/v/release/mburgst/SidMixMe?color=4cb8ff" alt="Latest release"></a>
+  <img src="https://img.shields.io/badge/Windows%20%7C%20Linux%20%7C%20macOS-1c1f26" alt="Windows, Linux, macOS">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a>
 </p>
 
@@ -26,13 +26,18 @@ artefacts, because the tune is simply played anew.
 - **Tempo.** Curves for speeding up and slowing down, with the pitch kept or following like on a turntable, and semitones on top. *Match tempo* takes over the tempo of the tune before and puts beat on beat.
 - **Loops.** For the whole tune or for one voice alone, while the others go on.
 - **Effects.** An equaliser with bass, mid and treble, and a DJ filter, as sliders and as curves.
+- **Chip sound.** 6581 or 8580, filter, combined waveforms and everything else [libresidfp](https://github.com/libsidplayfp/libresidfp) lets one set, for each tune. SIDLite, the small emulation in libsidplayfp, is there as a second engine.
 - **Browser.** Search [HVSC](https://www.hvsc.c64.org/) and your own folders by title, author, year and STIL text, and listen before you add.
 - **Tempo and key** are estimated for every tune, for search hits too. Tunes that go with your mix are highlighted, and *Match key* shifts the pitch just enough to make two keys fit. If the beat is wrong or was not found, tap it.
-- **Export** as WAV, FLAC or MP3.
+- **Export** as WAV or FLAC with 24 bits, or as MP3 with 320 kbit/s.
 
 A loop on the third voice only, while the other two go on:
 
 ![A loop on one voice](docs/images/loop.png)
+
+How the chip sounds, tried out while the tune plays:
+
+![Chip sound](docs/images/sound.png)
 
 Filter curves that hand one tune over to the next:
 
@@ -69,19 +74,25 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 ![Searching the collection](docs/images/search.png)
 
+Everything works by mouse and by key. F1 shows all keys, a right-click on a tune what can
+be done with it. The ones to begin with:
+
 | Key | |
 |---|---|
-| Space, Home | play or stop, to the start |
-| 1 2 3 4 | move, volume, tempo, loop |
-| 5 6 7 8 | curves for bass, mid, treble, filter |
+| Space, Home, End | play or stop, to the start, to the end |
+| Ctrl+Left, Right | playhead by a beat, with Shift by a bar |
+| Up, Down | choose a tune |
+| Left, Right | move it by a beat, with Alt by 5 ms |
+| Ctrl+Up, Down | move it to another lane |
+| I, O, D | cut off its start, its end, or divide it at the playhead |
+| L | loop four bars |
+| M, S; Alt+1 to 8 | mute and solo the tune; a voice, with Shift solo |
 | X, P | blend in, hear the transition |
-| K | match the key |
-| C, comma, full stop | set or remove a cue, to the cue before, to the next |
-| B, T | a bar starts here, tap the beat while playing |
-| Left, Right | move the tune by a beat, with Alt by 5 ms |
+| H, K, E | match the beat, match the key, chip sound |
+| 1 to 8 | move, volume, tempo, loop, bass, mid, treble, filter |
+| Alt+Up, Down | bend the curve at the playhead |
+| C, B, T | cue, a bar starts here, tap the beat |
 | Ctrl+Z, Ctrl+Y | undo, redo |
-| Ctrl+D, Del | duplicate, remove |
-| Ctrl+E | export |
 | Ctrl+wheel, F | zoom, show everything |
 | Shift while dragging | no snapping |
 
@@ -113,6 +124,8 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
    modulation survive. A further track per chip holds the rest: samples played through the
    volume register, and what the voices do to each other in the filter. All tracks
    together are exactly the original.
+4. **Mix.** Volume, equaliser and filter work on the voices in floating point. A limiter
+   that hears peaks coming keeps the sum below full scale.
 
 ## Building
 
@@ -147,7 +160,8 @@ dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  #
 ## Thanks
 
 To the authors of [libsidplayfp and libresidfp](https://github.com/libsidplayfp),
-[Avalonia](https://avaloniaui.net/), [miniaudio](https://miniaud.io/) and
+to Hermit (Mihály Horváth), whose cRSID its SIDLite is
+based on, to the authors of [Avalonia](https://avaloniaui.net/), [miniaudio](https://miniaud.io/) and
 [LAME](https://lame.sourceforge.io/), to the team of the
 [High Voltage SID Collection](https://www.hvsc.c64.org/), and to everyone who wrote music
 for the C64. If you only want to listen, have a look at

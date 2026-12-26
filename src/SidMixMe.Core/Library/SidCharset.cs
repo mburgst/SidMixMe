@@ -56,24 +56,4 @@ public static class SidCharset
     // the fixed-column layout.
     private static bool IsUnsafeForTerminal(char c) =>
         c < ' ' || c == '\u007F' || (c >= '\u0080' && c <= '\u009F');
-
-    /// <summary>
-    /// Decodes a PSID/RSID header string. libsidplayfp hands these through as the
-    /// raw header bytes with no conversion, and the file format specifies
-    /// ISO-8859-1. UTF-8 is tried first anyway because some modern converters
-    /// write it, and ASCII decodes identically either way.
-    /// </summary>
-    /// <remarks>
-    /// Validates instead of decoding strictly and catching the failure, which threw
-    /// a first-chance exception for every accented HVSC title, several per tune.
-    /// </remarks>
-    public static string DecodeTuneText(ReadOnlySpan<byte> bytes)
-    {
-        if (bytes.IsEmpty)
-            return string.Empty;
-
-        return System.Text.Unicode.Utf8.IsValid(bytes)
-            ? Encoding.UTF8.GetString(bytes)
-            : Encoding.Latin1.GetString(bytes);
-    }
 }

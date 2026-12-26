@@ -4,23 +4,23 @@
              Name="SidMixMe"
              RequestedThemeVariant="Dark">
   <Application.Resources>
-    <!-- Dark on amber: white, the theme's own choice, cannot be read there. -->
-    <SolidColorBrush x:Key="AccentButtonForeground" Color="#1A1104" />
-    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#1A1104" />
-    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#1A1104" />
-    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#1A1104" />
-    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#1A1104" />
-    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#1A1104" />
+    <!-- Dark on the bright accent: white, the theme's own choice, cannot be read there. -->
+    <SolidColorBrush x:Key="AccentButtonForeground" Color="#0E1116" />
+    <SolidColorBrush x:Key="AccentButtonForegroundPointerOver" Color="#0E1116" />
+    <SolidColorBrush x:Key="AccentButtonForegroundPressed" Color="#0E1116" />
+    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundChecked" Color="#0E1116" />
+    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPointerOver" Color="#0E1116" />
+    <SolidColorBrush x:Key="CheckBoxCheckGlyphForegroundCheckedPressed" Color="#0E1116" />
   </Application.Resources>
 
   <Application.Styles>
     <FluentTheme>
       <FluentTheme.Palettes>
-        <!-- The amber of an old monochrome monitor. Base is what text and outlines are drawn in. -->
-        <ColorPaletteResources x:Key="Dark" Accent="#FFB000" RegionColor="#0F0A02" ErrorText="#FF7A5C"
-                               BaseHigh="#FFCB66" BaseMediumHigh="#E8AE45" BaseMedium="#C48F33" BaseMediumLow="#8C6420" BaseLow="#4A340E"
-                               ChromeHigh="#6B4A14" ChromeMedium="#2A1C07" ChromeMediumLow="#241805" ChromeLow="#1A1104"
-                               ListLow="#2E1F08" ListMedium="#453010" />
+        <!-- Neutral, so that the colours of tunes and curves stand out. Base is what text and outlines are drawn in. -->
+        <ColorPaletteResources x:Key="Dark" Accent="#4CB8FF" RegionColor="#13151A" ErrorText="#FF6B61"
+                               BaseHigh="#E8EBF1" BaseMediumHigh="#CBD1DC" BaseMedium="#A3ACBB" BaseMediumLow="#6E7788" BaseLow="#3A404D"
+                               ChromeHigh="#4A5160" ChromeMedium="#2A2E38" ChromeMediumLow="#22262F" ChromeLow="#1C1F26"
+                               ListLow="#262B35" ListMedium="#323947" />
       </FluentTheme.Palettes>
     </FluentTheme>
   </Application.Styles>

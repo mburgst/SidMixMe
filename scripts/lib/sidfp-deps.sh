@@ -10,7 +10,7 @@
 #   waveforms, the 330pF "Galway" caps for the 6581 and a background noise level
 #   in place of the dithering; libsidplayfp 3.2 is the first release that sets
 #   them, and the first that emulates the FM OPL chip of a Sound Expander. The
-#   bridge needs at least those two.
+#   bridge needs libresidfp 1.3.1, whose noise level 0 really is none.
 #
 #   libsidplayfp only forwards the ReSIDfp tunables a libresidfp actually has,
 #   decided when libsidplayfp itself is built: against libresidfp 1.2, 3.2 turns
@@ -18,8 +18,8 @@
 #   libresidfp is built and installed first, and both versions are checked
 #   before anything is built.
 
-LIBRESIDFP_REF="${LIBRESIDFP_REF:-v1.3.0}"
-LIBSIDPLAYFP_REF="${LIBSIDPLAYFP_REF:-v3.2.0}"
+LIBRESIDFP_REF="${LIBRESIDFP_REF:-v1.3.1}"
+LIBSIDPLAYFP_REF="${LIBSIDPLAYFP_REF:-v3.3.0}"
 
 # Prepare an existing or fresh checkout at a pinned ref.
 # 'make distclean' matters: autoreconf on a tree that still carries generated
@@ -89,9 +89,23 @@ sidfp_build_libs() {
 
   echo "==== libresidfp $LIBRESIDFP_REF ===="
   cd "$WORK_DIR/libresidfp"
-  ./configure --prefix="$PREFIX"
+  # -O3 and, on x86-64 with gcc, the resampler in a version for each processor
+  # generation make rendering 10 to 20 % faster; the samples stay the same bit for bit.
+  # That resampler starts its sum from an uninitialised variable, hence the edit.
+  local simd=() machine
+  machine="$(uname -m)"
+  if [ "$machine" = x86_64 ] && [ "$(uname -s)" != Darwin ] && [ -z "${CXX:-}" ]; then
+    sed -i 's/int32_t out = std::inner_product(a, a+bLength, b, out)/int32_t out = std::inner_product(a, a+bLength, b, 0)/' src/resample/SincResampler.cpp
+    if grep -q 'int32_t out = std::inner_product(.*, out)' src/resample/SincResampler.cpp; then
+      echo "libresidfp's resampler has changed: look at the edit in $0's sidfp_build_libs." >&2
+      exit 1
+    fi
+    simd=(--with-simd=runtime)
+  fi
+  ./configure --prefix="$PREFIX" CXXFLAGS="-g -O3" ${simd[@]+"${simd[@]}"}
   make -j"$jobs"
   make install-strip   # without the debug info, which is most of the size
+  git checkout -q -- src/resample/SincResampler.cpp   # or the next pin's checkout would refuse
 
   residfp_version="$(pkg-config --modversion libresidfp)"
   echo "libresidfp installed: $residfp_version"
@@ -105,7 +119,7 @@ sidfp_build_libs() {
   cd "$WORK_DIR/libsidplayfp"
   # Without the drivers for real SID hardware: they would bind the library to a
   # libusb that happens to be on the building computer and is missing elsewhere.
-  ./configure --prefix="$PREFIX" --with-usbsid=no --with-exsid=no
+  ./configure --prefix="$PREFIX" --with-usbsid=no --with-exsid=no CXXFLAGS="-g -O3"
   make -j"$jobs"
   make install-strip   # without the debug info, which is most of the size
 }

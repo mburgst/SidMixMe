@@ -1,0 +1,61 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Layout;
+using Avalonia.Media;
+
+namespace SidMixMe.Gui;
+
+/// <summary>What keys and mouse do, on one page.</summary>
+internal sealed class HelpWindow : Window
+{
+    private static readonly (string Title, (string Keys, string What)[] Rows)[] Left =
+    [
+        ("Play", [
+            ("Space", "Play and stop"), ("Home, End", "To the start, to the end"), ("Ctrl+Left, Right", "Playhead a beat back or on, with Shift a bar"),
+            (", and .", "To the cue before, to the next one"), ("P", "Hear the way into the chosen tune")]),
+        ("The chosen tune", [
+            ("Up, Down", "Choose the tune before or after"), ("Left, Right", "Move it by a beat, with Alt by 5 ms"), ("Ctrl+Up, Down", "Move it to another lane"),
+            ("I, O", "Cut off its start or end at the playhead"), ("D", "Divide it at the playhead"), ("L", "Loop 4 bars from the playhead, again to remove"),
+            ("M, S", "Mute, solo"), ("Alt+1 to 8", "Mute a voice, with Shift solo"), ("X", "Blend it in from the tune before"), ("H, K", "Match its beat, match its key"),
+            ("C, B, T", "Cue, first beat of a bar, tap the tempo"), ("E", "Its chip sound: engine, chip, filter"), ("Ctrl+D, Del", "Duplicate, remove")])
+    ];
+
+    private static readonly (string Title, (string Keys, string What)[] Rows)[] Right =
+    [
+        ("Curves", [
+            ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
+            ("Alt+Del", "Remove the curve's point at the playhead")]),
+        ("View and files", [
+            ("+, -, F", "Zoom, whole mix"), ("Page up, down", "Scroll"), ("G", "Snap to the beat on or off"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
+            ("Ctrl+N, O, S, E", "New, open, save, export"), ("Ctrl+F", "Search tunes; Down goes to the list"), ("Enter, Ctrl+Enter", "In the list: listen, add to the mix"),
+            ("Esc", "Give up a drag; back to the timeline"), ("Tab, Enter", "Go through the buttons, press one"), ("Arrows, 0", "On a slider: change it, back to normal")]),
+        ("Mouse", [
+            ("Wheel", "Scroll, with Ctrl zoom, with Alt up and down"), ("Middle button", "Drag the view"), ("Right-click", "Menu; on a point or loop, remove it"),
+            ("Shift while dragging", "No snapping"), ("Double-click a slider", "Back to normal")])
+    ];
+
+    public HelpWindow()
+    {
+        (Title, SizeToContent, CanResize) = ("Keys and mouse - SidMixMe", SizeToContent.WidthAndHeight, false);
+        WindowStartupLocation = WindowStartupLocation.CenterOwner;
+        Content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 16, 24, 24), Spacing = 36, Children = { Column(Left), Column(Right) } };
+        KeyDown += (_, e) => { if (e.Key is Key.Escape or Key.F1 or Key.Enter) Close(); };
+    }
+
+    private static StackPanel Column((string Title, (string Keys, string What)[] Rows)[] groups)
+    {
+        var column = new StackPanel { Spacing = 5 };
+        foreach ((string title, (string Keys, string What)[] rows) in groups)
+        {
+            column.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(Colours.Accent), Margin = new Thickness(0, 10, 0, 2) });
+            foreach ((string keys, string what) in rows)
+                column.Children.Add(new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("150,Auto"),
+                    Children = { new TextBlock { Text = keys, Foreground = Brush.Parse(Colours.Warning) }, new TextBlock { Text = what, [Grid.ColumnProperty] = 1 } }
+                });
+        }
+        return column;
+    }
+}

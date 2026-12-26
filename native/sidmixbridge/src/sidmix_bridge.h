@@ -9,7 +9,7 @@
 #endif
 
 // Bumped whenever a struct or an export changes. The managed side checks it once.
-#define SIDMIX_ABI_VERSION 2
+#define SIDMIX_ABI_VERSION 3
 
 /// One write to a SID register. cycle counts C64 clocks from the reset of the chips.
 typedef struct SidMixWrite
@@ -34,6 +34,25 @@ typedef struct SidMixRecordingInfo
     int32_t song;
     int32_t reserved;
 } SidMixRecordingInfo;
+
+/// How a chip is emulated. Where a pointer to this is null, libresidfp plays with its own settings.
+typedef struct SidMixSound
+{
+    int32_t engine;             // 0 libresidfp, 1 SIDLite, which knows none of the settings below
+    int32_t caps6581;           // 0 470 pF, 1 2200 pF, 2 330 pF
+    int32_t combinedWaveforms;  // 0 average, 1 weak, 2 strong
+    int32_t noiseLevel;         // 0 .. 8, 5 by default
+    int32_t strongPulseSaw;     // 6581
+    int32_t digiBoost;          // 8580: makes samples of the volume register audible
+    int32_t filterOff;
+    int32_t reserved;
+    double curve6581;           // 0 dark .. 1 bright, 0.5 by default
+    double range6581;           // 0 dark .. 1 bright, 0.5 by default
+    double curve8580;           // 0 dark .. 1 bright, 0.5 by default
+    double dacLeakage;          // 0 none .. 1 standard, the default
+    double offset6581;          // 0 average .. 1 loud samples, the default
+    double dcBlocker;           // 0 1.6 Hz, the default .. 1 16 Hz
+} SidMixSound;
 
 typedef void* SidMixRecording;
 
@@ -62,7 +81,7 @@ SIDMIX_API void sidmix_recording_free(SidMixRecording recording);
 SIDMIX_API int64_t sidmix_render(
     const SidMixWrite* writes, int64_t writeCount,
     double cpuHz, int64_t startCycle, int64_t endCycle,
-    int32_t chip, int32_t model, uint32_t voices, int32_t sampleRate,
+    int32_t chip, int32_t model, uint32_t voices, int32_t sampleRate, const SidMixSound* sound,
     int16_t* output, int64_t capacity,
     const volatile int32_t* cancel, volatile int64_t* progress);
 
@@ -73,11 +92,12 @@ SIDMIX_API int64_t sidmix_reference(
     const uint8_t* kernal, const uint8_t* basic, const uint8_t* chargen,
     int16_t* output, int64_t capacity);
 
-/// Plays a tune directly, for listening to it before it is added. Mono.
+/// Plays a tune directly, for listening to it before it is added. Mono. model -1 leaves
+/// each chip as the tune wants it; an FM chip is heard only when sound is null.
 typedef void* SidMixPreview;
 SIDMIX_API SidMixPreview sidmix_preview_open(
     const uint8_t* sid, int32_t sidLength, int32_t song, int32_t sampleRate,
-    const uint8_t* kernal, const uint8_t* basic, const uint8_t* chargen);
+    const uint8_t* kernal, const uint8_t* basic, const uint8_t* chargen, const SidMixSound* sound, int32_t model);
 /// Fills the buffer and returns the number of samples, fewer only on failure.
 SIDMIX_API int32_t sidmix_preview_read(SidMixPreview preview, int16_t* output, int32_t count);
 SIDMIX_API void sidmix_preview_close(SidMixPreview preview);
@@ -95,5 +115,4 @@ SIDMIX_API int32_t sidmix_audio_write(SidMixAudio audio, const float* stereo, in
 SIDMIX_API int32_t sidmix_audio_queued(SidMixAudio audio);
 /// How often the device found too little in the buffer.
 SIDMIX_API int32_t sidmix_audio_underruns(SidMixAudio audio);
-SIDMIX_API const char* sidmix_audio_backend(SidMixAudio audio);
 SIDMIX_API void sidmix_audio_close(SidMixAudio audio);

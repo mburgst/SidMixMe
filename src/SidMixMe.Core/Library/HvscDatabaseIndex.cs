@@ -47,17 +47,6 @@ public static class HvscDatabaseIndex
     private static readonly Dictionary<string, PathListIndex> PathLists = new(StringComparer.Ordinal);
 
     /// <summary>
-    /// Whether <see cref="GetPathList"/> would have to read the file: the search
-    /// says "Indexing" first, because over WSL's /mnt that takes seconds.
-    /// </summary>
-    public static bool PathListIsBuilt(string songLengthsPath)
-    {
-        FileStamp stamp = FileStamp.Of(songLengthsPath);
-        lock (Gate)
-            return PathLists.TryGetValue(songLengthsPath, out PathListIndex? cached) && cached.Stamp == stamp;
-    }
-
-    /// <summary>
     /// Every tune's HVSC path, from the "; /path.sid" comments of Songlengths.md5.
     /// Built on first use and not before, about 6 MB: whoever never searches pays
     /// nothing. Rebuilt when the file's size or timestamp changes, like the indexes.
@@ -132,31 +121,6 @@ public static class HvscDatabaseIndex
         }
 
         return (line, hvscPath);
-    }
-
-    /// <summary>
-    /// The lines of the STIL entry headed <paramref name="header"/>, header line
-    /// included, without the blank lines that separate entries. Empty when there
-    /// is no such entry.
-    /// </summary>
-    public static List<string> FindStilEntry(string stilPath, string header)
-    {
-        List<string> lines = new();
-        if (header.Length == 0 || !GetStil(stilPath).Headers.TryGetValue(header, out long offset))
-            return lines;
-
-        using var reader = OpenAt(stilPath, offset);
-        string? line = reader.ReadLine();
-        while (line is not null)
-        {
-            lines.Add(line);
-            line = reader.ReadLine();
-            if (line is not null && IsStilEntryBoundary(line))
-                break;
-        }
-
-        TrimTrailingBlankLines(lines);
-        return lines;
     }
 
     /// <summary>
