@@ -30,6 +30,7 @@ internal static class MixChecks
             await Sound(stems, tone);
             await Beats(stems, beat);
             await Loops(stems, beat);
+            await Trimmed(stems, beat);
             Keys();
             string slower = Path.Combine(folder, "slower.sid");
             File.WriteAllBytes(slower, Tune(beat: true, frames: 28));
@@ -271,6 +272,31 @@ internal static class MixChecks
         double expected = 60 / (24 * 63 * 312 / 985248.6);
         Check($"beat found: {found.Bpm:F3} BPM, expected {expected:F3}", found.Bpm is double bpm && Math.Abs(bpm - expected) < 0.02);
         Check($"key found: {found.Key}", found.Key is "A" or "Am");
+    }
+
+    /// <summary>What was cut off is not rendered at a new tempo, until it is wanted.</summary>
+    private static async Task Trimmed(StemService stems, string file)
+    {
+        Clip clip = NewClip(file, 90);
+        clip.Speed = 1.1;
+        var mix = new Mix { Clips = [clip] };
+        clip.Out = 40;
+        await stems.Finish(mix.Clips, null, default);
+        double seconds = stems.Get(clip).Sound!.Seconds;
+        float[] part = Render(MixPlan.Create(mix, stems), 36);
+        Check($"a tune cut to 40 of 90 s is rendered to {seconds * 1.1:F0} s", Math.Abs(seconds * 1.1 - 60) < 0.1);
+        clip.Out = 30;
+        Check("cut shorter, there is nothing to do", stems.Get(clip).IsFinal);
+        clip.Out = 90;
+        Check("made longer, the preview plays meanwhile", stems.Get(clip) is { IsFinal: false, Sound: not null });
+        await stems.Finish(mix.Clips, null, default);
+        Check("then all of it is there", Math.Abs(stems.Get(clip).Sound!.Seconds * 1.1 - 90) < 0.1);
+        float[] whole = Render(MixPlan.Create(mix, stems), 36);
+        clip.Out = 75;
+        Check("cut a little, the longer one is used", stems.Get(clip).IsFinal && Math.Abs(stems.Get(clip).Sound!.Seconds * 1.1 - 90) < 0.1);
+        // The resampler's rate is measured on the length, so the two differ by a hair.
+        double difference = 20 * Math.Log10(Math.Sqrt(part.Zip(whole, (x, y) => (double)(x - y) * (x - y)).Average()) / Level(whole, 1, 35) + 1e-9);
+        Check($"and sounds the same ({difference:F0} dB)", difference < -40);
     }
 
     private static void Keys()

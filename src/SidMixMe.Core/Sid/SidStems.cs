@@ -34,9 +34,11 @@ public static class SidStems
             for (int voice = 0; voice < Rest; voice++)
             {
                 int track = chip * PerChip + voice;
+                // A voice that never gets a waveform is only the chip's constant, which the rest keeps.
+                bool silent = NeverSounds(recording, chip, voice);
                 bool own = arrange is not null && hasOwnLoop?.Invoke(track) == true;
-                jobs.Add((track, true, voices, 1u << voice));
-                if (own)
+                jobs.Add((track, true, voices, silent ? 0 : 1u << voice));
+                if (own && !silent)
                     jobs.Add((track, false, arrange!(clean, track), 1u << voice));
             }
             jobs.Add((chip * PerChip + Rest, true, mixed, All));
@@ -59,11 +61,14 @@ public static class SidStems
         for (int chip = 0; chip < chips; chip++)
         {
             int track = chip * PerChip;
-            short[] a = plain[track], b = plain[track + 1], c = plain[track + 2], rest = plain[track + Rest];
+            short[] rest = plain[track + Rest];
+            for (int voice = 0; voice < Rest; voice++)
+                plain[track + voice] ??= new short[rest.Length];
+            short[] a = plain[track], b = plain[track + 1], c = plain[track + 2];
             for (int i = 0; i < rest.Length; i++)
                 rest[i] = (short)Math.Clamp(rest[i] - a[i] - b[i] - c[i], short.MinValue, short.MaxValue);
         }
-        return new StemData([.. plain.Select((samples, i) => looped[i] ?? samples)], hasSamples, mixed.Seconds);
+        return new StemData([.. plain.Select((samples, i) => looped[i] ?? samples)], hasSamples, mixed.Seconds, plain[0].Length);
 
         unsafe void RunJobs()
         {
@@ -75,7 +80,7 @@ public static class SidStems
                 using var ended = new ManualResetEvent(false);
                 var timer = new Timer(_ =>
                 {
-                    progress?.Invoke(Math.Min(1, done.Sum() / total));
+                    progress?.Invoke(Math.Min(1, done.Sum(d => Math.Min(d, total / jobs.Count)) / total));
                     growing?.Advance(done);
                 }, null, 100, 100);
                 try
@@ -83,6 +88,13 @@ public static class SidStems
                     OnOwnThreads(jobs.Count, cancel, i =>
                     {
                         var job = jobs[i];
+                        if (job.Voices == 0)
+                        {
+                            Volatile.Write(ref at[i], long.MaxValue / jobs.Count);
+                            if (growing is not null)
+                                growing.Lengths[i] = int.MaxValue;
+                            return;
+                        }
                         if (growing is not null)
                             growing.Lengths[i] = job.Source.RenderInto(growing.Tracks[job.Track], job.Track / PerChip, job.Voices, sampleRate, at + i, cancel);
                         else
@@ -97,6 +109,18 @@ public static class SidStems
                 }
             }
         }
+    }
+
+    /// <summary>Its waveform bits stay off all the time, and so it has no part of its own.</summary>
+    private static bool NeverSounds(SidRecording recording, int chip, int voice)
+    {
+        int control = voice * 7 + 4;
+        foreach (SidWrite write in recording.Writes)
+        {
+            if (write.Chip == chip && write.Register == control && (write.Value & 0xf0) != 0)
+                return false;
+        }
+        return true;
     }
 
     private static readonly SemaphoreSlim Cores = new(Math.Max(1, Environment.ProcessorCount - 2));
@@ -212,10 +236,10 @@ public sealed class LiveStems(short[][] tracks, bool[] hasSamples, double second
     {
         int length = Lengths.Min();
         TakeVoicesFromMix(length);
-        return new StemData([.. Tracks.Select(track => track[..length])], hasSamples, seconds);
+        return new StemData(Tracks, hasSamples, seconds, length);
     }
 }
 
-/// <param name="Tracks">Four for each chip, all of the same length.</param>
+/// <param name="Tracks">Four for each chip; only <paramref name="Length"/> samples of each count.</param>
 /// <param name="HasSamples">For each chip, whether it plays samples through the volume register.</param>
-public sealed record StemData(short[][] Tracks, bool[] HasSamples, double Seconds);
+public sealed record StemData(short[][] Tracks, bool[] HasSamples, double Seconds, int Length);

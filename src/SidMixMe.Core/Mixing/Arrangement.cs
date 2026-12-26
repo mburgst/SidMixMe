@@ -33,6 +33,10 @@ public static class Arrangement
         return [.. pieces];
     }
 
+    /// <summary>The same up to a time.</summary>
+    public static Piece[] Until(this Piece[] pieces, double end) =>
+        [.. pieces.Where(p => p.From < end - 1e-6).Select(p => p with { To = Math.Min(p.To, end) })];
+
     private static void Add(List<Piece> pieces, double from, double to, double source)
     {
         if (to - from < 1e-6)

@@ -49,13 +49,132 @@ internal static class GuiChecks
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         _window = new MainWindow { Width = 1360, Height = 860 };
         _window.Show();
-        try { if (_shots) Shots(args[1..]); else Steps(args[1], args[2]); }
+        try { if (_set) Set(args[1..]); else if (_shots) Shots(args[1..]); else Steps(args[1], args[2]); }
         finally { typeof(MainWindow).GetField("_closing", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(_window, true); _window.Close(); }
         Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} failed.");
         return _failures == 0 ? 0 : 1;
     }
 
-    private static bool _shots;
+    private static bool _shots, _set;
+
+    /// <summary>A whole mix of real tunes at their full length, from the search to the export, with times.</summary>
+    public static int WholeSet(string[] args)
+    {
+        _set = true;
+        return Run(args);
+    }
+
+    private static void Set(string[] tunes)
+    {
+        TimelineView timeline = Named<TimelineView>("Timeline");
+        MixDocument document = timeline.Document!;
+        TextBox search = Named<TextBox>("SearchBox");
+        ListBox list = Named<ListBox>("TuneList");
+        var all = Stopwatch.StartNew();
+        // The longest time the window did not answer, for each step.
+        double longest = 0;
+        var pulse = Stopwatch.StartNew();
+        var beat = new DispatcherTimer(DispatcherPriority.Input) { Interval = TimeSpan.FromMilliseconds(15) };
+        beat.Tick += (_, _) => { longest = Math.Max(longest, pulse.Elapsed.TotalMilliseconds); pulse.Restart(); };
+        beat.Start();
+        void Step(string what)
+        {
+            Console.WriteLine($"{all.Elapsed.TotalSeconds,7:F1} s  {what}; window held up {longest:F0} ms at most");
+            longest = 0;
+        }
+        Wait(2);
+        Step("window open");
+        Named<Button>("AddButton").Focus();
+        foreach (string tune in tunes)
+        {
+            string name = Path.GetFileNameWithoutExtension(tune);
+            search.Text = name.Replace('_', ' ');
+            int Row() => list.Items.OfType<TuneItem>().ToList().FindIndex(i => string.Equals(Path.GetFullPath(i.File), Path.GetFullPath(tune), StringComparison.OrdinalIgnoreCase));
+            if (!WaitFor(() => Row() >= 0, 60))
+            {
+                Check($"search finds {name}", false);
+                continue;
+            }
+            int before = document.Mix.Clips.Count;
+            Step("found");
+            list.SelectedIndex = Row();
+            var press = Stopwatch.StartNew();
+            Press("AddButton");
+            Console.WriteLine($"           Add itself {press.ElapsedMilliseconds} ms");
+            Check($"added {name}", WaitFor(() => document.Mix.Clips.Count == before + 1, 5));
+            Step($"{name}, {document.Mix.Clips[^1].Length:F0} s, {document.Mix.Clips[^1].Tracks.Count / Clip.TracksPerChip} chips");
+        }
+        if (tunes.Length < 4) return;
+        List<Clip> clips = document.Mix.Clips;
+        WaitFor(() => clips.All(c => c.Bpm is not null || !document.IsAnalysing(c)), 900);
+        Step("tempo and key: " + string.Join(", ", clips.Select(c => $"{c.Bpm:F1} {c.Key}")));
+        WaitFor(() => clips.All(c => document.Stems.Peek(c).Sound is { IsLive: false } || document.Stems.Peek(c).Error is not null), 3600);
+        Step($"originals rendered, {clips.Sum(c => c.Length):F0} s of music");
+        Press("BlendAllButton");
+        Wait(1);
+        Step(Named<TextBlock>("StatusText").Text!);
+        timeline.ZoomToFit();
+        Picture("set-1-blended");
+
+        // Playing over every transition, first the previews while all is being rendered anew.
+        void Listen(string how, int load)
+        {
+            using var stop = new CancellationTokenSource();
+            Thread[] busy = [.. Enumerable.Range(0, load).Select(_ => new Thread(() => { double x = 1; while (!stop.IsCancellationRequested) x = Math.Sqrt(x + 1); }) { IsBackground = true })];
+            foreach (Thread thread in busy) thread.Start();
+            int dry = 0, reopened = document.Player.Reopened;
+            double late = 0;
+            foreach (Clip clip in clips.Skip(1))
+            {
+                double from = clip.Start + 2;
+                int was = document.Player.Underruns;
+                document.Player.Play(from);
+                WaitFor(() => document.Player.IsPlaying && document.Player.Position > from + 0.01, 5);
+                (double at, var clock) = (document.Player.Position, Stopwatch.StartNew());
+                Wait(6);
+                late = Math.Max(late, Math.Abs(clock.Elapsed.TotalSeconds - (document.Player.Position - at)));
+                dry += Math.Max(0, document.Player.Underruns - was);
+                document.Player.Stop();
+                WaitFor(() => !document.Player.IsPlaying, 3);
+            }
+            stop.Cancel();
+            foreach (Thread thread in busy) thread.Join();
+            Check($"{how}: {dry} underruns, device opened again {document.Player.Reopened - reopened} times, off by {late * 1000:F0} ms at most", dry == 0 && late < 0.3);
+            Step("listened");
+        }
+        Listen("playing while rendering", 0);
+        WaitFor(() => clips.All(c => document.Stems.Get(c).IsFinal), 7200);
+        Step("final renderings");
+        foreach (Clip clip in clips)
+            if (document.Stems.Get(clip).Error is { } error) Check($"{clip.Title}: {error}", false);
+        Listen("playing on a quiet machine", 0);
+        Listen($"playing with {Environment.ProcessorCount * 2} busy threads", Environment.ProcessorCount * 2);
+
+        // Work on it: moving, cutting, undoing.
+        for (int i = 0; i < 20; i++)
+        {
+            document.Edit(() => clips[i % clips.Count].Start += 0.01);
+            Wait(0.05);
+        }
+        for (int i = 0; i < 20; i++) { Key(PhysicalKey.Z, RawInputModifiers.Control); Wait(0.02); }
+        Step("20 edits and undos");
+        clips = document.Mix.Clips;
+        string saved = Path.Combine(_folder, "set.sidmix");
+        Check("saved and opened", document.Save(saved) && document.Open(saved) && document.Mix.Clips.Count == clips.Count);
+        WaitFor(() => document.Mix.Clips.All(c => document.Stems.Get(c).IsFinal), 600);
+        Step("opened, everything there");
+        foreach (string kind in new[] { "wav", "flac", "mp3" })
+        {
+            string path = Path.Combine(_folder, "set." + kind);
+            Task export = MixExport.ToFile(Mix.FromJson(document.Mix.ToJson()), document.Stems, path, null, default);
+            Check(kind, WaitFor(() => export.IsCompleted, 1800) && export.IsCompletedSuccessfully);
+            Step($"{kind} of {document.Player.Plan.Length:F0} s, {new FileInfo(path).Length / 1e6:F1} MB");
+        }
+        Console.WriteLine($"memory {Process.GetCurrentProcess().PeakWorkingSet64 / 1e6:F0} MB at most, cache {new DirectoryInfo(AppFolders.Cache).GetFiles().Sum(f => f.Length) / 1e6:F0} MB");
+        beat.Stop();
+    }
+
+    private static void Press(string button) => Named<Button>(button).RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
 
     /// <summary>The pictures for the README: a small mix of up to three tunes, drawn at twice the size.</summary>
     public static int TakeShots(string[] args)

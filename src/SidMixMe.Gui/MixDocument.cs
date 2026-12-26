@@ -42,6 +42,9 @@ internal sealed class MixDocument : IDisposable
             TuneAnalysis found = TuneAnalysis.Of(SidRecording.Record(data, song, Math.Min(SongLength(settings, data, song), AnalysedSeconds), _roms, _closing.Token));
             return new TuneFact(found.Bpm, found.Key);
         });
+        // The first tune would otherwise wait for the list of lengths to be read.
+        if (settings.HvscFolder is not null)
+            Task.Run(() => SongLength(settings, [], 1));
         Stems.Changed += () => Dispatcher.UIThread.Post(() => { if (!_settle.IsEnabled) _settle.Start(); });
     }
 
@@ -241,7 +244,17 @@ internal sealed class MixDocument : IDisposable
         }
         string? done = null;
         Edit(() => done = Blend.Between(Mix, old, clip, _settings.Blend));
-        Failed?.Invoke(done is null ? $"\"{old.Title}\" and \"{clip.Title}\" are too short to blend." : $"{old.Title} to {clip.Title}: {done}.");
+        Failed?.Invoke(done is null ? $"\"{old.Title}\" and \"{clip.Title}\" are too short to blend." : $"{old.Title} to {clip.Title}: {done}.{LargeChanges([clip])}");
+    }
+
+    private const double LargeChange = 0.12;
+
+    /// <summary>What the ear notices: tunes that now run much faster or slower than they were written.</summary>
+    private static string LargeChanges(IEnumerable<Clip> clips)
+    {
+        string[] large = [.. clips.Select(c => (c.Title, Change: c.Speed * c.Tempo.At(c.In) - 1)).Where(c => Math.Abs(c.Change) > LargeChange)
+            .Select(c => $"{c.Title} {Math.Abs(c.Change):P0} {(c.Change > 0 ? "faster" : "slower")}")];
+        return large.Length == 0 ? "" : $" Mind the tempo: {string.Join(", ", large)}.";
     }
 
     public void BlendAll()
@@ -249,7 +262,7 @@ internal sealed class MixDocument : IDisposable
         int done = 0, all = Math.Max(0, Mix.Clips.Count - 1);
         if (all > 0)
             Edit(() => done = Blend.All(Mix, _settings.Blend));
-        Failed?.Invoke(all == 0 ? "Blending takes two tunes or more." : $"{done} of {all} transitions blended.");
+        Failed?.Invoke(all == 0 ? "Blending takes two tunes or more." : $"{done} of {all} transitions blended.{LargeChanges(Mix.Clips)}");
     }
 
     /// <summary>Changes the pitch as little as possible so that the key fits the tune before.</summary>

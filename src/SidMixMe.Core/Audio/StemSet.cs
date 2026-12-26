@@ -128,12 +128,12 @@ public sealed unsafe class StemSet
                 var header = new byte[HeaderBytes];
                 BitConverter.TryWriteBytes(header, Magic);
                 BitConverter.TryWriteBytes(header.AsSpan(4), data.Tracks.Length);
-                BitConverter.TryWriteBytes(header.AsSpan(8), data.Tracks[0].Length);
+                BitConverter.TryWriteBytes(header.AsSpan(8), data.Length);
                 BitConverter.TryWriteBytes(header.AsSpan(12), data.HasSamples.Select((has, chip) => has ? 1 << chip : 0).Sum());
                 BitConverter.TryWriteBytes(header.AsSpan(16), data.Seconds);
                 file.Write(header);
                 foreach (short[] track in data.Tracks)
-                    file.Write(MemoryMarshal.AsBytes(track.AsSpan()));
+                    file.Write(MemoryMarshal.AsBytes(track.AsSpan(0, data.Length)));
             }
             File.Move(temporary, path, overwrite: true);
         }

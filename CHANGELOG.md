@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.2.1 (2026-12-26)
+
+Quicker with long mixes.
+
+- FLAC export uses all processors, about three times as fast
+- At a new tempo only what is heard of a tune is rendered, not what was trimmed off its end; silent voices are left out
+- Less memory while rendering
+- *Blend in* and *Blend all* say which tunes now run more than 12 % faster or slower than written
+
 ## 0.2.0 (2026-12-26)
 
 Transitions are easier to build.

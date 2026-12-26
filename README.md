@@ -137,6 +137,7 @@ The checks make their own tunes, so they need neither HVSC nor ROMs:
 ```bash
 dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
+dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes>  # a whole mix of real tunes, with times
 dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # the core, against libsidplayfp
 ```
 

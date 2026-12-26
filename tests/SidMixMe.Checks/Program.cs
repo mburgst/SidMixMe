@@ -109,6 +109,22 @@ if (args is ["--package", var samplePath, var wavPath])
     return MixChecks.Package(samplePath, wavPath);
 if (args is ["--mix", ..])
     return await MixChecks.Run(args.Length > 1 ? args[1] : null);
+if (args is ["--speed", ..])
+{
+    // How fast voices are rendered, one alone and many side by side.
+    SidRecording tune = SidRecording.Record(File.ReadAllBytes(args[1]), 0, 60, C64Roms.None);
+    foreach (int threads in new[] { 1, 4, 8, 12, 16 })
+    {
+        var clock = System.Diagnostics.Stopwatch.StartNew();
+        Thread[] all = [.. Enumerable.Range(0, threads).Select(i => new Thread(() => tune.Render(0, i % 4 == 3 ? 7u : 1u << i % 4, 44100)))];
+        foreach (Thread thread in all) thread.Start();
+        foreach (Thread thread in all) thread.Join();
+        Console.WriteLine($"{threads,2} threads: {threads * 60 / clock.Elapsed.TotalSeconds:F0} s of one track each second");
+    }
+    return 0;
+}
+if (args is ["--set", ..])
+    return GuiChecks.WholeSet(args[1..]);
 if (args is ["--shots", ..])
     return GuiChecks.TakeShots(args[1..]);
 if (args is ["--gui", ..])
@@ -194,7 +210,7 @@ void Tune(string name, byte[] sid)
     Spent(ref before);
     StemData stems = SidStems.Render(recording, Rate, null, null, null, default);
     double render = Spent(ref before);
-    Console.WriteLine($"  tracks in {render:F2} s of processor time, {stems.Tracks[0].Length / stems.Seconds:F1} samples/s");
+    Console.WriteLine($"  tracks in {render:F2} s of processor time, {stems.Length / stems.Seconds:F1} samples/s");
     int wrong = 0;
     for (int i = 0; i < full.Length; i++)
         if (stems.Tracks[0][i] + stems.Tracks[1][i] + stems.Tracks[2][i] + stems.Tracks[3][i] != full[i]) wrong++;

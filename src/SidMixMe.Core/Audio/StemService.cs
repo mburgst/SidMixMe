@@ -130,12 +130,13 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
             var job = new Job { Cancel = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token) };
             _jobs[key] = job;
             Clip copy = clip.Copy();
-            job.Task = Task.Run(() => Run(job, key, copy, semitones, arranged));
+            double end = arranged ? double.Parse(key[(key.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture) : 0;
+            job.Task = Task.Run(() => Run(job, key, copy, semitones, arranged, end));
             return job;
         }
     }
 
-    private async Task Run(Job job, string key, Clip clip, double semitones, bool arranged)
+    private async Task Run(Job job, string key, Clip clip, double semitones, bool arranged, double end)
     {
         CancellationToken cancel = job.Cancel.Token;
         try
@@ -157,7 +158,7 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
                 {
                     var time = new TimeMap(clip.Speed, clip.Tempo);
                     arrange = (source, track) => SidArranger.Apply(source,
-                        Arrangement.Of(clip, track is int t ? clip.Tracks[t].Loop : null), time, semitones);
+                        Arrangement.Of(clip, track is int t ? clip.Tracks[t].Loop : null).Until(end), time, semitones);
                 }
                 else if (semitones != 0)
                     arrange = (source, _) => SidArranger.Apply(source, [new Piece(0, clip.Length, 0)], new TimeMap(1, new Curve()), semitones);
@@ -177,6 +178,8 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
             {
                 _turns.Release();
             }
+            // The buffers are hundreds of megabytes, and nothing else would clear them away soon.
+            GC.Collect(2, GCCollectionMode.Forced, blocking: false);
         }
         catch (OperationCanceledException)
         {
@@ -212,9 +215,45 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
     {
         string shape = JsonSerializer.Serialize(new
         {
-            clip.Speed, clip.Tempo.Points, clip.Loop, Loops = clip.Tracks.Select(t => t.Loop), End = Math.Max(clip.ArrangedLength, clip.Out)
+            clip.Speed, clip.Tempo.Points, clip.Loop, Loops = clip.Tracks.Select(t => t.Loop)
         });
-        return OriginalKey(clip, clip.Semitones) + "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(shape)))[..24].ToLowerInvariant();
+        string name = OriginalKey(clip, clip.Semitones) + "-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(shape)))[..24].ToLowerInvariant();
+        return $"{name}-{Text(EndFor(name, clip))}";
+    }
+
+    private const double EndStep = 30, EndMargin = 5;
+    private readonly Dictionary<string, List<double>> _ends = [];
+
+    /// <summary>
+    /// How far a rendering has to go. What was cut off at the end is left out, but for a
+    /// little room to move the end; one that goes further is used when there is one.
+    /// </summary>
+    private double EndFor(string name, Clip clip)
+    {
+        double all = Math.Max(clip.ArrangedLength, clip.Out);
+        double wanted = Math.Min(all, Math.Ceiling((clip.Out + EndMargin) / EndStep) * EndStep);
+        lock (_ends)
+        {
+            if (!_ends.TryGetValue(name, out List<double>? ends))
+            {
+                ends = [];
+                if (Directory.Exists(AppFolders.Cache))
+                {
+                    foreach (string file in Directory.EnumerateFiles(AppFolders.Cache, name + "-*.stems"))
+                    {
+                        if (double.TryParse(Path.GetFileNameWithoutExtension(file)[(name.Length + 1)..], CultureInfo.InvariantCulture, out double end))
+                            ends.Add(end);
+                    }
+                }
+                _ends[name] = ends;
+            }
+            // As text the length loses its last digits.
+            double[] enough = [.. ends.Where(e => e >= Math.Min(wanted, clip.Out) - 1e-5)];
+            if (enough.Length > 0)
+                return enough.Min();
+            ends.Add(wanted);
+            return wanted;
+        }
     }
 
     /// <summary>Deletes the files not used for longest until the rest fits. Call before anything is opened.</summary>
