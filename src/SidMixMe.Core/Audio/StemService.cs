@@ -34,7 +34,8 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
 
     private readonly ConcurrentDictionary<string, Job> _jobs = new();
     private readonly ConcurrentDictionary<string, Lazy<Task<SidRecording>>> _recordings = new();
-    private readonly SemaphoreSlim _turns = new(2);
+    // A tune keeps four cores busy, and memory for more than four at once is not a given.
+    private readonly SemaphoreSlim _turns = new(Math.Clamp(Environment.ProcessorCount / 4, 2, 4));
     private readonly CancellationTokenSource _closing = new();
     private readonly Lock _gate = new();
 
@@ -215,12 +216,17 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
 
     private static string ShortHash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..24].ToLowerInvariant();
 
+    private static string Shape(Clip clip) => JsonSerializer.Serialize(new
+    {
+        clip.Speed, clip.Tempo.Points, clip.Loop, Loops = clip.Tracks.Select(t => t.Loop)
+    });
+
+    /// <summary>What .NET prepares when it is used for the first time takes a tenth of a second.</summary>
+    public static void WarmUp(Clip clip) => _ = ShortHash(Shape(clip)) + Convert.ToHexString(MD5.HashData([0])) + SoundName(clip);
+
     private string ArrangedKey(Clip clip)
     {
-        string shape = JsonSerializer.Serialize(new
-        {
-            clip.Speed, clip.Tempo.Points, clip.Loop, Loops = clip.Tracks.Select(t => t.Loop)
-        });
+        string shape = Shape(clip);
         string name = OriginalKey(clip, clip.Semitones) + "-" + ShortHash(shape);
         return $"{name}-{Text(EndFor(name, clip))}";
     }

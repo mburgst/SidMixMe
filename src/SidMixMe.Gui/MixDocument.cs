@@ -42,10 +42,30 @@ internal sealed class MixDocument : IDisposable
             TuneAnalysis found = TuneAnalysis.Of(SidRecording.Record(data, song, Math.Min(SongLength(settings, data, song), AnalysedSeconds), _roms, _closing.Token));
             return new TuneFact(found.Bpm, found.Key);
         });
-        // The first tune would otherwise wait for the list of lengths to be read.
-        if (settings.HvscFolder is not null)
-            Task.Run(() => SongLength(settings, [], 1));
+        // The first tune would otherwise wait for the list of lengths to be read, and for
+        // everything that .NET prepares when it is used for the first time.
+        Task.Run(() =>
+        {
+            SongLength(settings, [], 1);
+            WarmUp();
+        });
         Stems.Changed += () => Dispatcher.UIThread.Post(() => { if (!_settle.IsEnabled) _settle.Start(); });
+    }
+
+    /// <summary>Takes a mix that nobody sees through what adding a tune does.</summary>
+    private static void WarmUp()
+    {
+        var clip = new Clip
+        {
+            Length = 60, Out = 60, Bpm = 125, Key = "Am", Speed = 1.01, Tracks = [.. Enumerable.Range(0, Clip.TracksPerChip).Select(_ => new Track())],
+            Loop = new TuneLoop(10, 20, 2), Tempo = new Curve { Points = [new CurvePoint(0, 1), new CurvePoint(60, 1.1)] }
+        };
+        Mix mix = Mix.FromJson(new Mix { Clips = [clip, clip.Copy()] }.ToJson());
+        MixPlan.Create(mix, _ => new ClipSound(null, false, false, 0, null));
+        StemService.WarmUp(clip);
+        _ = Beats.Lines(clip, 0, 60).Count() + Arrangement.Of(clip, null).Length + (PositionIn(clip, 5) ?? 0) + PlaceOf(clip, 5);
+        _ = Beats.Align(mix.Clips[0], 0, mix.Clips[1]) + (Blend.Previous(mix, clip)?.Start ?? 0);
+        _ = MusicKey.OfClip(clip);
     }
 
     public static C64Roms FindRoms() => C64Roms.FromFolder(AppFolders.Roms, Path.Combine(AppContext.BaseDirectory, "roms"));
@@ -349,8 +369,26 @@ internal sealed class MixDocument : IDisposable
     }
 
     /// <summary>Plays four bars from a place twice, or takes the tune's loop away.</summary>
-    public void ToggleLoop(Clip clip, double seconds, bool snap)
+    public void ToggleLoop(Clip clip, double seconds, bool snap, int voice = -1)
     {
+        if (voice >= 0)
+        {
+            Track track = clip.Tracks[voice];
+            if (track.Loop is not null)
+                Edit(() => track.Loop = null);
+            else if (CutIn(clip, seconds, snap) is not double from)
+                Failed?.Invoke("The playhead is not inside the chosen tune.");
+            else
+            {
+                // As one drawn with the mouse it goes on to the end of the tune.
+                double bars = Math.Min(clip.Bpm is double tempo ? 16 * 60 / tempo : 8, clip.ArrangedLength - from);
+                if (bars < 0.1)
+                    Failed?.Invoke("There is nothing left to loop from here.");
+                else
+                    Edit(() => track.Loop = new VoiceLoop(from, from + bars, Math.Max(from + bars, clip.Out)));
+            }
+            return;
+        }
         if (clip.Loop is not null)
         {
             Edit(() => clip.SetLoop(null));

@@ -571,6 +571,32 @@ internal static class GuiChecks
         Key(PhysicalKey.Delete, RawInputModifiers.Alt);
         Check("Alt+Del takes the point away", document.Mix.Clips.Count == 2 && Chosen().Mid.IsNeutral);
         Undo(); Undo();
+
+        // One voice by key: its volume, and its loop.
+        string Status() => Named<TextBlock>("StatusText").Text ?? "";
+        Key(PhysicalKey.Digit2);
+        Key(PhysicalKey.V); Key(PhysicalKey.V);
+        Key(PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Check($"2, V, V and Alt+down lower voice 2 alone ({Status()})", timeline.Voice == 1 && !Chosen().Tracks[1].Volume.IsEmpty && Chosen().Volume.IsEmpty && Chosen().Tracks[0].Volume.IsEmpty);
+        Undo();
+        Key(PhysicalKey.Digit4);
+        Key(PhysicalKey.L);
+        VoiceLoop? own = Chosen().Tracks[1].Loop;
+        Check("4 and L loop that voice, not the tune", own is not null && Chosen().Loop is null);
+        Key(PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Key(PhysicalKey.ArrowRight, RawInputModifiers.Shift);
+        VoiceLoop? changed = Chosen().Tracks[1].Loop;
+        Check($"Alt+down repeats it less, Shift+right makes it a beat longer ({Status()})", own is not null && changed is not null && changed.Until < own.Until - 0.01
+            && Math.Abs((changed.To - own.To) * Chosen().Bpm!.Value / 60 - 1) < 0.01 && changed.From == own.From);
+        Picture("11b-voice-by-key");
+        Key(PhysicalKey.Delete, RawInputModifiers.Alt);
+        Check("Alt+Del removes it", Chosen().Tracks[1].Loop is null);
+        Undo(); Undo(); Undo(); Undo();
+        Key(PhysicalKey.V, RawInputModifiers.Shift); Key(PhysicalKey.V, RawInputModifiers.Shift);
+        Key(PhysicalKey.L);
+        Key(PhysicalKey.ArrowUp, RawInputModifiers.Alt);
+        Check($"back at the tune, L and Alt+up loop it three times ({Status()})", timeline.Voice < 0 && Chosen().Loop?.Times == 3);
+        Undo(); Undo();
         Key(PhysicalKey.Digit1);
 
         // A slider by key, and back to the timeline.

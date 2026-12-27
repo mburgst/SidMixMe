@@ -124,7 +124,7 @@
       <Border Grid.Column="2" Classes="panel" Padding="10,8">
         <Panel>
           <TextBlock x:Name="NothingSelected" Classes="soft" Text="Click a tune in the timeline to change it here, or choose one with the up and down keys." />
-          <ScrollViewer x:Name="Inspector" IsVisible="False">
+          <ScrollViewer x:Name="Inspector" Opacity="0" IsEnabled="False">
             <StackPanel Spacing="6" Margin="0,0,14,0">
               <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6">

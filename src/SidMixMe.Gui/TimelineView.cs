@@ -65,6 +65,30 @@ internal sealed class TimelineView : Control
     public EditMode Mode { get; private set; }
     public bool SnapToBeat { get; set; } = true;
 
+    private string? _voiceOf;
+    private int _voice = -1;
+
+    /// <summary>
+    /// The voice of the chosen tune that keys work on, or -1 for the tune as a whole.
+    /// Only where voices have something of their own: their volume and their loops.
+    /// </summary>
+    public int Voice => Mode is EditMode.Volume or EditMode.Loop && _document?.Selected is { } clip && clip.Id == _voiceOf && _voice < clip.Tracks.Count ? _voice : -1;
+
+    /// <summary>Goes on to the next voice and after the last one back to the whole tune.</summary>
+    public string ChooseVoice(Clip clip, int direction)
+    {
+        if (Mode is not (EditMode.Volume or EditMode.Loop))
+            return "Voices have a volume and loops of their own: press 2 or 4 first.";
+        int[] all = [-1, .. Enumerable.Range(0, clip.Tracks.Count).Where(i => IsShown(clip, i))];
+        int next = all[(Array.IndexOf(all, Voice) + direction + all.Length) % all.Length];
+        (_voiceOf, _voice) = (clip.Id, next);
+        InvalidateVisual();
+        return next < 0 ? $"{clip.Title}, the whole tune." : $"{clip.Title}, {VoiceName(clip, next)}.";
+    }
+
+    private static string VoiceName(Clip clip, int track) =>
+        (track % 4 == 3 ? "samples" : $"voice {track % 4 + 1}") + (clip.Tracks.Count > Mixing.Clip.TracksPerChip ? $" of chip {track / 4 + 1}" : "");
+
     /// <summary>Where the playhead stands, for snapping to it.</summary>
     public double Playhead { get; set; }
 
@@ -307,6 +331,8 @@ internal sealed class TimelineView : Control
             DrawLoop(context, clip, time, heardIn, track, Plot(track, strip));
             DrawCurve(context, clip, time, heardIn, track, Plot(track, strip));
             DrawLabels(context, clip, track, strip, sound, colours);
+            if (selected && track >= 0 && track == Voice)
+                context.DrawRectangle(null, SelectedPen, strip.Deflate(new Thickness(1.5, 1)));
         }
         foreach (double cue in clip.Cues.Where(c => c >= clip.In && c <= clip.Out))
         {
@@ -590,6 +616,8 @@ internal sealed class TimelineView : Control
         (Clip clip, int track, Rect strip) = hit;
         _document.Select(clip);
         (_clip, _track) = (clip, track);
+        (_voiceOf, _voice) = (clip.Id, track);
+        InvalidateVisual();
         if (buttons.IsRightButtonPressed)
         {
             RightClick(clip, track, strip, at);
@@ -719,12 +747,12 @@ internal sealed class TimelineView : Control
     public bool IsDragging => _drag != Drag.None;
 
     /// <summary>
-    /// Moves the curve shown of a whole tune by a step at a place, for work by key.
+    /// Moves the curve shown, the tune's or the chosen voice's, by a step at a place, for work by key.
     /// 0 takes the point there away. Returns what the curve says there now.
     /// </summary>
     public string BendCurve(Clip clip, double at, int direction)
     {
-        Curve curve = CurveOf(clip, -1)!;
+        Curve curve = CurveOf(clip, Voice)!;
         CurvePoint? there = curve.Points.Where(p => Math.Abs(p.At - at) < 0.05).MinBy(p => Math.Abs(p.At - at));
         if (direction == 0 && there is null)
             return "The curve has no point here.";
@@ -750,7 +778,41 @@ internal sealed class TimelineView : Control
             else curve.Points[curve.Points.IndexOf(there)] = there with { Value = next };
         });
         double value = curve.At(at, Neutral);
-        return $"{Mode}: " + (Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{value * clip.Speed * bpm:F1} BPM" : Mode == EditMode.Filter ? FilterText(clip.Filter + value) : $"{value:P0}");
+        return $"{Mode}{(Voice < 0 ? "" : $" of {VoiceName(clip, Voice)}")}: " + (Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{value * clip.Speed * bpm:F1} BPM" : Mode == EditMode.Filter ? FilterText(clip.Filter + value) : $"{value:P0}");
+    }
+
+    /// <summary>
+    /// Changes the loop of the tune or the chosen voice, for work by key: by whole repeats,
+    /// or its length by beats. Null takes it away. Returns what there is now.
+    /// </summary>
+    public string ChangeLoop(Clip clip, int repeats, int? beats)
+    {
+        int track = Voice;
+        if (LoopOf(clip, track) is not (double from, double to, double end))
+            return "There is no loop yet. L sets one at the playhead.";
+        double length = to - from, beat = clip.Bpm is double bpm ? 60 / bpm : 0.5;
+        // One that ends within a repeat goes to the nearest whole one in that direction.
+        double times = (end - from) / length;
+        times = repeats > 0 ? Math.Floor(times + 1e-6) + repeats : repeats < 0 ? Math.Ceiling(times - 1e-6) + repeats : times;
+        double longer = length + (beats ?? 0) * beat, room = (track < 0 ? clip.Length : clip.ArrangedLength) - from;
+        if (longer < beat / 2 || longer > room + 1e-6)
+            longer = length;
+        _document!.Edit(() =>
+        {
+            if (track < 0)
+                clip.SetLoop(beats is null ? null : new TuneLoop(from, from + longer, Math.Clamp((int)Math.Round(times), 2, 999)));
+            else if (beats is null)
+                clip.Tracks[track].Loop = null;
+            else
+            {
+                double last = Math.Max(clip.Out, clip.ArrangedLength), until = repeats == 0 ? end : from + times * length;
+                clip.Tracks[track].Loop = new VoiceLoop(from, from + longer, Math.Clamp(until, from + longer, Math.Max(from + longer, last)));
+            }
+        });
+        if (LoopOf(clip, track) is not (double first, double second, double stop))
+            return "The loop is gone.";
+        string size = clip.Bpm is null ? $"{second - first:F1} s" : $"{(second - first) / beat:0.##} beats";
+        return $"Loop{(track < 0 ? "" : $" of {VoiceName(clip, track)}")}: {size}, {(stop - first) / (second - first):0.#} times.";
     }
 
     private void Take(Curve curve, CurvePoint point)

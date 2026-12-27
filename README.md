@@ -85,12 +85,13 @@ be done with it. The ones to begin with:
 | Left, Right | move it by a beat, with Alt by 5 ms |
 | Ctrl+Up, Down | move it to another lane |
 | I, O, D | cut off its start, its end, or divide it at the playhead |
-| L | loop four bars |
+| L | loop four bars; after 4, Shift+Left and Right change its length, Alt+Up and Down the repeats |
 | M, S; Alt+1 to 8 | mute and solo the tune; a voice, with Shift solo |
 | X, P | blend in, hear the transition |
 | H, K, E | match the beat, match the key, chip sound |
 | 1 to 8 | move, volume, tempo, loop, bass, mid, treble, filter |
 | Alt+Up, Down | bend the curve at the playhead |
+| V | in volume and loop: go on to the next voice, for its own curve and loop |
 | C, B, T | cue, a bar starts here, tap the beat |
 | Ctrl+Z, Ctrl+Y | undo, redo |
 | Ctrl+wheel, F | zoom, show everything |

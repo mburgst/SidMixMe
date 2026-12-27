@@ -25,7 +25,9 @@ internal sealed class HelpWindow : Window
     [
         ("Curves", [
             ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
-            ("Alt+Del", "Remove the curve's point at the playhead")]),
+            ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")]),
+        ("Loops, after 4", [
+            ("L", "Loop 4 bars of the tune or the chosen voice"), ("Shift+Left, Right", "A beat shorter or longer"), ("Alt+Up, Down", "Once more or less"), ("Alt+Del", "Remove the loop")]),
         ("View and files", [
             ("+, -, F", "Zoom, whole mix"), ("Page up, down", "Scroll"), ("G", "Snap to the beat on or off"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
             ("Ctrl+N, O, S, E", "New, open, save, export"), ("Ctrl+F", "Search tunes; Down goes to the list"), ("Enter, Ctrl+Enter", "In the list: listen, add to the mix"),

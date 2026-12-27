@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.3.1 (2026-12-27)
+
+- Single voices by key too: after 2 (volume) or 4 (loop) V goes from voice to voice. Alt+Up and Down then bend that voice's curve, and L loops it
+- Loops by key: Shift+Left and Right make one a beat shorter or longer, Alt+Up and Down repeat it once more or less, Alt+Del removes it
+- The window no longer stands still when the first tune is added, also while other programs keep the computer busy
+- With 12 or more processor threads, three or four tunes are rendered at the same time instead of two
+
 ## 0.3.0 (2026-12-27)
 
 Better sound, more colour, and everything by key as well as by mouse.

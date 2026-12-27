@@ -67,12 +67,15 @@ internal sealed partial class MainWindow : Window
         _tick.Tick += (_, _) => Tick();
         Opened += (_, _) =>
         {
+            // The window answers although other programs, or our own renderings, keep the computer busy.
+            Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
             _browser.Load();
             Search();
             ShowState();
             _tick.Start();
             Timeline.SetMode(EditMode.Move);
             Timeline.Focus();
+            Dispatcher.UIThread.Post(() => { _laidOut = true; ShowState(); }, DispatcherPriority.ApplicationIdle);
             if (file is not null)
             {
                 if (Path.GetExtension(file).Equals(".sid", StringComparison.OrdinalIgnoreCase)) _document.Add(file);
@@ -271,6 +274,8 @@ internal sealed partial class MainWindow : Window
             {
                 >= Key.D1 and <= Key.D8 when clip is not null => () => SwitchVoice(clip, key - Key.D1, shift),
                 Key.Left or Key.Right when onTimeline && clip is not null => () => _document.Nudge(clip, key == Key.Left ? -1 : 1, fine: true),
+                Key.Up or Key.Down when onTimeline && clip is not null && Timeline.Mode == EditMode.Loop => () => Say(Timeline.ChangeLoop(clip, key == Key.Up ? 1 : -1, 0)),
+                Key.Delete or Key.Back when onTimeline && clip is not null && Timeline.Mode == EditMode.Loop => () => Say(Timeline.ChangeLoop(clip, 0, null)),
                 Key.Up or Key.Down when onTimeline && clip is not null => () => BendCurve(clip, key == Key.Up ? 1 : -1),
                 Key.Delete or Key.Back when onTimeline && clip is not null => () => BendCurve(clip, 0),
                 _ => null
@@ -293,12 +298,14 @@ internal sealed partial class MainWindow : Window
             Key.T when clip is not null => () => Tap(clip),
             Key.I or Key.O when clip is not null => () => _document.Trim(clip, _cursor, key == Key.I, snap),
             Key.D when clip is not null => () => _document.Split(clip, _cursor, snap),
-            Key.L when clip is not null => () => _document.ToggleLoop(clip, _cursor, snap),
+            Key.L when clip is not null => () => _document.ToggleLoop(clip, _cursor, snap, Timeline.Voice),
+            Key.V when clip is not null => () => Say(Timeline.ChooseVoice(clip, shift ? -1 : 1)),
             Key.E when clip is not null => () => ShowSound(clip),
             Key.M when clip is not null => () => _document.Edit(() => clip.Mute = !clip.Mute),
             Key.S when clip is not null => () => _document.Edit(() => clip.Solo = !clip.Solo),
             Key.OemComma => () => JumpToCue(-1),
             Key.OemPeriod => () => JumpToCue(1),
+            Key.Left or Key.Right when shift && onTimeline && clip is not null && Timeline.Mode == EditMode.Loop => () => Say(Timeline.ChangeLoop(clip, 0, key == Key.Left ? -1 : 1)),
             Key.Left or Key.Right when onTimeline && clip is not null => () => _document.Nudge(clip, key == Key.Left ? -1 : 1, fine: false),
             Key.Left or Key.Right when onTimeline => () => StepPlayhead(key == Key.Left ? -1 : 1, 1),
             Key.Up or Key.Down when onTimeline => () => Choose(key == Key.Up ? -1 : 1),
@@ -347,7 +354,7 @@ internal sealed partial class MainWindow : Window
     /// <summary>Raises or lowers the curve shown at the playhead by a step; 0 takes the point there away.</summary>
     private void BendCurve(Clip clip, int direction)
     {
-        if (Timeline.Mode is EditMode.Move or EditMode.Loop)
+        if (Timeline.Mode == EditMode.Move)
             Say("Choose a curve first: 2 volume, 3 tempo, 5 to 8 bass, mid, treble and filter.");
         else if (MixDocument.PositionIn(clip, _cursor) is not double at)
             Say("The playhead is not inside the chosen tune.");
@@ -779,6 +786,8 @@ internal sealed partial class MainWindow : Window
 
     private static string Decibels(double gain) => gain == 1 ? "original" : gain < 0.003 ? "out" : $"{20 * Math.Log10(gain):+0.0;-0.0} dB";
 
+    private bool _laidOut;
+
     private void ShowState()
     {
         _showing = true;
@@ -789,7 +798,9 @@ internal sealed partial class MainWindow : Window
             RedoButton.IsEnabled = _document.CanRedo;
             MasterSlider.Value = _document.Mix.Gain;
             Clip? clip = _document.Selected;
-            Inspector.IsVisible = clip is not null;
+            // Up to the first idle moment it is laid out unseen: that takes a while, and the first tune would wait for it.
+            Inspector.IsVisible = clip is not null || !_laidOut;
+            (Inspector.IsEnabled, Inspector.Opacity) = (clip is not null, clip is not null ? 1 : 0);
             NothingSelected.IsVisible = clip is null;
             if (clip is not null)
                 ShowClip(clip);
