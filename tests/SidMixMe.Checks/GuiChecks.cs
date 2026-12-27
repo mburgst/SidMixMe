@@ -575,9 +575,11 @@ internal static class GuiChecks
         // One voice by key: its volume, and its loop.
         string Status() => Named<TextBlock>("StatusText").Text ?? "";
         Key(PhysicalKey.Digit2);
+        string Curves(params int[] tracks) => string.Join(";", tracks.Select(t => t < 0 ? Chosen().Volume : Chosen().Tracks[t].Volume).Select(c => string.Join(",", c.Points)));
+        (string others, string second) = (Curves(-1, 0, 2), Curves(1));
         Key(PhysicalKey.V); Key(PhysicalKey.V);
         Key(PhysicalKey.ArrowDown, RawInputModifiers.Alt);
-        Check($"2, V, V and Alt+down lower voice 2 alone ({Status()})", timeline.Voice == 1 && !Chosen().Tracks[1].Volume.IsEmpty && Chosen().Volume.IsEmpty && Chosen().Tracks[0].Volume.IsEmpty);
+        Check($"2, V, V and Alt+down lower voice 2 alone ({Status()})", timeline.Voice == 1 && Curves(1) != second && Curves(-1, 0, 2) == others);
         Undo();
         Key(PhysicalKey.Digit4);
         Key(PhysicalKey.L);
