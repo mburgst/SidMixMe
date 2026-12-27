@@ -34,8 +34,7 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
 
     private readonly ConcurrentDictionary<string, Job> _jobs = new();
     private readonly ConcurrentDictionary<string, Lazy<Task<SidRecording>>> _recordings = new();
-    // A tune keeps four cores busy, and memory for more than four at once is not a given.
-    private readonly SemaphoreSlim _turns = new(Math.Clamp(Environment.ProcessorCount / 4, 2, 4));
+    private readonly SemaphoreSlim _turns = new(2);
     private readonly CancellationTokenSource _closing = new();
     private readonly Lock _gate = new();
 
