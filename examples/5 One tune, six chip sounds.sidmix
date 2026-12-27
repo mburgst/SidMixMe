@@ -1,0 +1,618 @@
+{
+  "Version": 1,
+  "Gain": 1,
+  "Clips": [
+    {
+      "Id": "79a8dd40dd3e42e79ac364991ef425a3",
+      "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
+      "Md5": "84f79056f36c234c40de8faabb221b19",
+      "Title": "Cybernoid, usual",
+      "Author": "Jeroen Tel",
+      "Song": 1,
+      "Length": 400,
+      "Start": 0,
+      "Lane": 0,
+      "In": 0,
+      "Out": 20,
+      "Sound": {
+        "Engine": "ReSidFp",
+        "Chip": "Mos6581",
+        "Curve6581": 0.5,
+        "Range6581": 0.5,
+        "Curve8580": 0.5,
+        "Capacitors6581": "Pf470",
+        "CombinedWaveforms": "Average",
+        "DacLeakage": 1,
+        "Offset6581": 1,
+        "DcBlocker": 0,
+        "Noise": 5,
+        "StrongPulseSaw": false,
+        "DigiBoost": false,
+        "FilterOff": false
+      },
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": []
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31118028411667,
+      "FirstBeat": 0.04202387412887836,
+      "Key": "Dm",
+      "Tuning": 0.352,
+      "Cues": []
+    },
+    {
+      "Id": "805d448859d04e0785e55bef5595c123",
+      "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
+      "Md5": "84f79056f36c234c40de8faabb221b19",
+      "Title": "Cybernoid, dark filter",
+      "Author": "Jeroen Tel",
+      "Song": 1,
+      "Length": 400,
+      "Start": 20,
+      "Lane": 0,
+      "In": 0,
+      "Out": 20,
+      "Sound": {
+        "Engine": "ReSidFp",
+        "Chip": "Mos6581",
+        "Curve6581": 0.1,
+        "Range6581": 0.3,
+        "Curve8580": 0.5,
+        "Capacitors6581": "Pf470",
+        "CombinedWaveforms": "Average",
+        "DacLeakage": 1,
+        "Offset6581": 1,
+        "DcBlocker": 0,
+        "Noise": 5,
+        "StrongPulseSaw": false,
+        "DigiBoost": false,
+        "FilterOff": false
+      },
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": []
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31118028411667,
+      "FirstBeat": 0.04202387412887836,
+      "Key": "Dm",
+      "Tuning": 0.352,
+      "Cues": []
+    },
+    {
+      "Id": "7c274d1d2a4447d18ce1e1695774f8ef",
+      "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
+      "Md5": "84f79056f36c234c40de8faabb221b19",
+      "Title": "Cybernoid, bright filter",
+      "Author": "Jeroen Tel",
+      "Song": 1,
+      "Length": 400,
+      "Start": 40,
+      "Lane": 0,
+      "In": 0,
+      "Out": 20,
+      "Sound": {
+        "Engine": "ReSidFp",
+        "Chip": "Mos6581",
+        "Curve6581": 0.9,
+        "Range6581": 0.7,
+        "Curve8580": 0.5,
+        "Capacitors6581": "Pf470",
+        "CombinedWaveforms": "Average",
+        "DacLeakage": 1,
+        "Offset6581": 1,
+        "DcBlocker": 0,
+        "Noise": 5,
+        "StrongPulseSaw": false,
+        "DigiBoost": false,
+        "FilterOff": false
+      },
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": []
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31118028411667,
+      "FirstBeat": 0.04202387412887836,
+      "Key": "Dm",
+      "Tuning": 0.352,
+      "Cues": []
+    },
+    {
+      "Id": "d6b1dc9f1ac743d1bd9efaf6ab399968",
+      "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
+      "Md5": "84f79056f36c234c40de8faabb221b19",
+      "Title": "Cybernoid, 2200 pF",
+      "Author": "Jeroen Tel",
+      "Song": 1,
+      "Length": 400,
+      "Start": 60,
+      "Lane": 0,
+      "In": 0,
+      "Out": 20,
+      "Sound": {
+        "Engine": "ReSidFp",
+        "Chip": "Mos6581",
+        "Curve6581": 0.5,
+        "Range6581": 0.5,
+        "Curve8580": 0.5,
+        "Capacitors6581": "Pf2200",
+        "CombinedWaveforms": "Average",
+        "DacLeakage": 1,
+        "Offset6581": 1,
+        "DcBlocker": 0,
+        "Noise": 5,
+        "StrongPulseSaw": false,
+        "DigiBoost": false,
+        "FilterOff": false
+      },
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": []
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31118028411667,
+      "FirstBeat": 0.04202387412887836,
+      "Key": "Dm",
+      "Tuning": 0.352,
+      "Cues": []
+    },
+    {
+      "Id": "561aa44b5a124a75be1b9d15ec01c0e6",
+      "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
+      "Md5": "84f79056f36c234c40de8faabb221b19",
+      "Title": "Cybernoid, 8580",
+      "Author": "Jeroen Tel",
+      "Song": 1,
+      "Length": 400,
+      "Start": 80,
+      "Lane": 0,
+      "In": 0,
+      "Out": 20,
+      "Sound": {
+        "Engine": "ReSidFp",
+        "Chip": "Mos8580",
+        "Curve6581": 0.5,
+        "Range6581": 0.5,
+        "Curve8580": 0.5,
+        "Capacitors6581": "Pf470",
+        "CombinedWaveforms": "Average",
+        "DacLeakage": 1,
+        "Offset6581": 1,
+        "DcBlocker": 0,
+        "Noise": 5,
+        "StrongPulseSaw": false,
+        "DigiBoost": false,
+        "FilterOff": false
+      },
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": []
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31118028411667,
+      "FirstBeat": 0.04202387412887836,
+      "Key": "Dm",
+      "Tuning": 0.352,
+      "Cues": []
+    },
+    {
+      "Id": "aa869d40a9074ca8ae8bf3cccaf82f26",
+      "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
+      "Md5": "84f79056f36c234c40de8faabb221b19",
+      "Title": "Cybernoid, SIDLite",
+      "Author": "Jeroen Tel",
+      "Song": 1,
+      "Length": 400,
+      "Start": 100,
+      "Lane": 0,
+      "In": 0,
+      "Out": 20,
+      "Sound": {
+        "Engine": "SidLite",
+        "Chip": "Mos6581",
+        "Curve6581": 0.5,
+        "Range6581": 0.5,
+        "Curve8580": 0.5,
+        "Capacitors6581": "Pf470",
+        "CombinedWaveforms": "Average",
+        "DacLeakage": 1,
+        "Offset6581": 1,
+        "DcBlocker": 0,
+        "Noise": 5,
+        "StrongPulseSaw": false,
+        "DigiBoost": false,
+        "FilterOff": false
+      },
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": []
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31118028411667,
+      "FirstBeat": 0.04202387412887836,
+      "Key": "Dm",
+      "Tuning": 0.352,
+      "Cues": []
+    }
+  ]
+}

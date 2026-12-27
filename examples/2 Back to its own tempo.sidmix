@@ -1,0 +1,232 @@
+{
+  "Version": 1,
+  "Gain": 1,
+  "Clips": [
+    {
+      "Id": "a2afaf7af5db4a1c9c6cbccf02983853",
+      "File": "hvsc:/MUSICIANS/H/Hubbard_Rob/Commando.sid",
+      "Md5": "6d019ecba831a9f853675aac29a61c10",
+      "Title": "Commando",
+      "Author": "Rob Hubbard",
+      "Song": 1,
+      "Length": 235.594,
+      "Start": 0,
+      "Lane": 0,
+      "In": 0,
+      "Out": 74.70250400513436,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 67.04161854350211,
+            "Value": 1
+          },
+          {
+            "At": 74.70250400513436,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 66.8022158728261,
+              "Value": 1
+            },
+            {
+              "At": 67.28102121417812,
+              "Value": 0
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31188526547409,
+      "FirstBeat": 0.008870754219862855,
+      "Key": "A",
+      "Tuning": 0.019,
+      "Cues": [],
+      "FadeOut": {
+        "From": 59.380733081869856,
+        "To": 74.70250400513436,
+        "WasOut": 75
+      }
+    },
+    {
+      "Id": "416fa65f330f48ba88d4e027f235d406",
+      "File": "hvsc:/MUSICIANS/H/Hubbard_Rob/Monty_on_the_Run.sid",
+      "Md5": "793f0300acaca2f4c6ba23910f65c2e6",
+      "Title": "Monty on the Run",
+      "Author": "Rob Hubbard",
+      "Song": 1,
+      "Length": 350,
+      "Start": 59.368918801825494,
+      "Lane": 1,
+      "In": 0,
+      "Out": 75,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.015752121025839335,
+            "Value": 0
+          },
+          {
+            "At": 10.23010242452157,
+            "Value": 1
+          }
+        ]
+      },
+      "Speed": 1.3333119721802276,
+      "Tempo": {
+        "Points": [
+          {
+            "At": 20.4444527280173,
+            "Value": 1
+          },
+          {
+            "At": 40.87315333500878,
+            "Value": 0.7500120158411262
+          }
+        ]
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 9.910903977537329,
+              "Value": 0
+            },
+            {
+              "At": 10.549300871505812,
+              "Value": 1
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 93.98541967681014,
+      "FirstBeat": 0.015752121025839335,
+      "Key": "G",
+      "Tuning": 0.044,
+      "Cues": [],
+      "FadeIn": {
+        "From": 0.015752121025839335,
+        "To": 20.4444527280173
+      }
+    }
+  ]
+}

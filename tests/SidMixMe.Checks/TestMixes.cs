@@ -47,33 +47,37 @@ internal static class TestMixes
             })
     ];
 
+    /// <summary>The mixes that go along with the program: only what is done with the tunes, not the tunes.</summary>
+    public static async Task<int> Examples(string folder, string hvsc)
+    {
+        (string From, string Name, string[]? Titles)[] wanted =
+        [
+            ("03", "1 Four tunes, blended over 8 bars", null), ("06", "2 Back to its own tempo", null), ("07", "3 One voice in a loop", null), ("05", "4 Two SID chips in stereo", null),
+            ("08", "5 One tune, six chip sounds", ["usual", "dark filter", "bright filter", "2200 pF", "8580", "SIDLite"])
+        ];
+        Directory.CreateDirectory(folder);
+        using var stems = new StemService(C64Roms.None, Rate);
+        foreach ((string from, string name, string[]? titles) in wanted)
+        {
+            Mix mix = await Build(All.First(s => s.Name.StartsWith(from)), hvsc, stems);
+            if (titles is not null)
+                for (int i = 0; i < titles.Length; i++)
+                    mix.Clips[i].Title = $"{mix.Clips[i].Title.Split(',')[0]}, {titles[i]}";
+            MixFile.Save(Path.Combine(folder, name + ".sidmix"), mix, hvsc);
+            Console.WriteLine($"{name}: {string.Join(", ", mix.Clips.Select(c => c.Title))}");
+        }
+        return 0;
+    }
+
     public static async Task<int> Run(string folder, string hvsc, string? only)
     {
         Directory.CreateDirectory(folder);
         using var stems = new StemService(C64Roms.None, Rate);
         foreach (Spec spec in All.Where(s => only is null || s.Name.StartsWith(only)))
         {
-            var mix = new Mix();
-            foreach (string tune in spec.Tunes)
-            {
-                string file = Path.GetFullPath(Path.Combine(hvsc, "MUSICIANS", tune + ".sid"));
-                byte[] data = StemService.ReadSid(file);
-                SidFile info = SidFile.Parse(data);
-                double length = SongLengths.Lookup(Path.Combine(hvsc, "DOCUMENTS", "Songlengths.md5"), data, info.StartSong) ?? 180;
-                SidRecording recording = await stems.Record(file, info.StartSong, Math.Min(length, 90));
-                TuneAnalysis found = TuneAnalysis.Of(recording).AsHeard(recording);
-                mix.Clips.Add(new Clip
-                {
-                    File = file, Song = info.StartSong, Title = info.Title, Author = info.Author, Length = length, Out = Math.Min(length, spec.Seconds),
-                    Start = mix.Clips.Count * spec.Seconds, Bpm = found.Bpm, FirstBeat = found.FirstBeat, Key = found.Key, Tuning = found.Tuning,
-                    Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
-                });
-            }
-            spec.Before?.Invoke(mix);
-            if (spec.Blended)
-                Blend.All(mix, spec.Options);
+            Mix mix = await Build(spec, hvsc, stems);
             string path = Path.Combine(folder, spec.Name);
-            File.WriteAllText(path + ".sidmix", mix.ToJson());
+            MixFile.Save(path + ".sidmix", mix, hvsc);
             await MixExport.ToFile(mix, stems, path + ".flac", null, default);
             await MixExport.ToFile(mix, stems, path + ".mp3", null, default);
             string sheet = await Sheet(spec, mix, stems);
@@ -81,6 +85,30 @@ internal static class TestMixes
             Console.WriteLine(sheet);
         }
         return 0;
+    }
+
+    private static async Task<Mix> Build(Spec spec, string hvsc, StemService stems)
+    {
+        var mix = new Mix();
+        foreach (string tune in spec.Tunes)
+        {
+            string file = Path.GetFullPath(Path.Combine(hvsc, "MUSICIANS", tune + ".sid"));
+            byte[] data = StemService.ReadSid(file);
+            SidFile info = SidFile.Parse(data);
+            double length = SongLengths.Lookup(Path.Combine(hvsc, "DOCUMENTS", "Songlengths.md5"), data, info.StartSong) ?? 180;
+            SidRecording recording = await stems.Record(file, info.StartSong, Math.Min(length, 90));
+            TuneAnalysis found = TuneAnalysis.Of(recording).AsHeard(recording);
+            mix.Clips.Add(new Clip
+            {
+                File = file, Song = info.StartSong, Title = info.Title, Author = info.Author, Length = length, Out = Math.Min(length, spec.Seconds),
+                Start = mix.Clips.Count * spec.Seconds, Bpm = found.Bpm, FirstBeat = found.FirstBeat, Key = found.Key, Tuning = found.Tuning,
+                Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
+            });
+        }
+        spec.Before?.Invoke(mix);
+        if (spec.Blended)
+            Blend.All(mix, spec.Options);
+        return mix;
     }
 
     private static async Task<string> Sheet(Spec spec, Mix mix, StemService stems)

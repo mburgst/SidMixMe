@@ -509,6 +509,17 @@ internal static class GuiChecks
 
         string saved = Path.Combine(_folder, "check.sidmix");
         Check("saved and opened again", document.Save(saved) && !document.IsModified && document.Open(saved) && document.Mix.Clips.Count == 2);
+        string project = Path.Combine(_folder, $"project-{Environment.ProcessId}.7z");
+        Check("packed with its tunes and opened again", document.Pack(project) && document.Open(project) && document.Mix.Clips.Count == 2 && document.FilePath is { } unpacked
+            && unpacked.StartsWith(Path.ChangeExtension(project, null)) && document.Mix.Clips.All(c => File.Exists(c.File)));
+        foreach (string example in MixDocument.Examples)
+        {
+            Check($"example \"{Path.GetFileNameWithoutExtension(example)}\" opens as a new mix", document.Open(example) && document.Mix.Clips.Count > 1 && document.FilePath is null && !document.IsModified);
+            Wait(0.3);
+        }
+        Check($"{MixDocument.Examples.Length} examples ({Named<TextBlock>("StatusText").Text})", MixDocument.Examples.Length == 5);
+        Picture("9b-example");
+        document.Open(saved);
         ByKey(timeline, document);
         Menu(timeline, document);
         Sound(timeline, document);

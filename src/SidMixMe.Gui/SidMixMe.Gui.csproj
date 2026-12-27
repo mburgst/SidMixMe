@@ -11,6 +11,7 @@
 
   <ItemGroup>
     <AvaloniaResource Include="Assets/**" />
+    <Content Include="..\..\examples\*.sidmix" Link="examples\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     <InternalsVisibleTo Include="SidMixMe.Checks" />
     <ProjectReference Include="..\SidMixMe.Core\SidMixMe.Core.csproj" />
     <PackageReference Include="Avalonia" Version="12.2.2" />

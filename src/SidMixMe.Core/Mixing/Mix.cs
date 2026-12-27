@@ -83,6 +83,10 @@ public sealed class Clip
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     public string File { get; set; } = "";
+
+    /// <summary>The sum of the file as the mix was saved, for tunes of the HVSC. See <see cref="MixFile"/>.</summary>
+    public string? Md5 { get; set; }
+
     public string Title { get; set; } = "";
     public string Author { get; set; } = "";
     public int Song { get; set; }
@@ -198,20 +202,6 @@ public sealed class Mix
     public List<Clip> Clips { get; set; } = [];
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
-
-    /// <summary>Opens a file. A tune that lay beside the mix may have moved with it.</summary>
-    public static Mix Load(string path)
-    {
-        Mix mix = FromJson(File.ReadAllText(path));
-        string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        foreach (Clip clip in mix.Clips)
-        {
-            string beside = Path.Combine(folder, Path.GetFileName(clip.File.Replace('\\', '/')));
-            if (!File.Exists(clip.File) && File.Exists(beside))
-                clip.File = beside;
-        }
-        return mix;
-    }
 
     public static Mix FromJson(string json)
     {

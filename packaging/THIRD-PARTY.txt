@@ -26,6 +26,8 @@ MIT licence, below
                        https://github.com/mono/SkiaSharp
   MicroCom.Runtime     Copyright (c) Nikita Tsukanov
                        https://github.com/kekekeks/MicroCom
+  SharpCompress        Copyright (c) 2025 Adam Hathcock
+                       https://github.com/adamhathcock/sharpcompress
 
 Others
   Skia                 BSD 3-Clause, Copyright (c) 2011 Google Inc.

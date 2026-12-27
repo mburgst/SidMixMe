@@ -72,6 +72,15 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 5. Choose **Volume**, **Tempo** or **Effect** to change the curves by hand.
 6. **Export…** the mix, or save it as a `.sidmix` file and go on later.
 
+A right-click on the empty timeline offers five example mixes. They hold only what is done
+with the tunes, not the music, so they need the HVSC.
+
+**Passing a mix on.** A `.sidmix` file is JSON. It names tunes of the HVSC by their path in the
+collection, so it opens on any computer that has one; tunes from other folders are kept with
+their full path. To send everything at once, choose *Project with its tunes, 7z* under
+**Export…**: mix, playlist and tunes in one file, which **Open…** unpacks and opens again.
+The tunes belong to their authors, so mind whom you pass them to.
+
 ![Searching the collection](docs/images/search.png)
 
 Everything works by mouse and by key. F1 shows all keys, a right-click on a tune what can
@@ -98,7 +107,7 @@ be done with it. The ones to begin with:
 | Shift while dragging | no snapping |
 
 On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or `.wav`,
-`.mp3`) exports without opening a window.
+`.mp3`, `.7z`) exports without opening a window.
 
 ## Good to know
 

@@ -1,5 +1,6 @@
 using Avalonia;
 using SidMixMe.Audio;
+using SidMixMe.Files;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
@@ -21,7 +22,12 @@ internal static class Program
         try
         {
             using var stems = new StemService(MixDocument.FindRoms(), Player.SampleRate);
-            MixExport.ToFile(Mix.Load(mix), stems, wav, null, default).GetAwaiter().GetResult();
+            string? hvsc = Settings.Load().HvscFolder;
+            Mix loaded = MixFile.Load(ProjectPackage.IsPackage(mix) ? ProjectPackage.Import(mix) : mix, hvsc);
+            if (ProjectPackage.IsPackage(wav))
+                ProjectPackage.Export(wav, loaded, hvsc);
+            else
+                MixExport.ToFile(loaded, stems, wav, null, default).GetAwaiter().GetResult();
             return 0;
         }
         catch (Exception e)

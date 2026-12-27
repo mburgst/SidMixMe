@@ -47,6 +47,10 @@ dotnet publish src/SidMixMe.Gui/SidMixMe.Gui.csproj -c Release -r "$RID" --self-
   -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false -p:DebugType=None -p:DebugSymbols=false -v quiet -nologo
 mv "$PROGRAM/SidMixMe.Gui$EXE" "$PROGRAM/SidMixMe$EXE"
 rm -f "$PROGRAM"/*.pdb
+[ -n "$(ls "$PROGRAM"/examples/*.sidmix 2>/dev/null)" ] || { echo "The examples are missing from the package." >&2; exit 1; }
+! grep -l '"File": "[^h]' "$PROGRAM"/examples/*.sidmix || { echo "An example holds a path of somebody's computer." >&2; exit 1; }
+# The signature wants nothing but code beside the program.
+[ "$OS" != macos ] || mv "$PROGRAM/examples" "$TEXTS/"
 
 # The Commodore ROMs must never leave this computer, under whatever name.
 if find "$STAGE" \( -iname '*roms*' -o -iname '*.bin' -o -iname '*901226*' -o -iname '*901225*' -o -iname '*901227*' \) | grep .; then

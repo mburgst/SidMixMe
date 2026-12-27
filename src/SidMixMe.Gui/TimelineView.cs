@@ -267,7 +267,7 @@ internal sealed class TimelineView : Control
         }
         if (_document.Mix.Clips.Count == 0)
         {
-            FormattedText empty = Format("Drag tunes here from the browser below", 15, Soft);
+            FormattedText empty = Format(MixDocument.Examples.Length == 0 ? "Drag tunes here from the browser below" : "Drag tunes here from the browser below, or right-click for examples", 15, Soft);
             context.DrawText(empty, new Point((Bounds.Width - empty.Width) / 2, Bounds.Height / 2 - 10));
         }
         if (_dropAt is double drop)

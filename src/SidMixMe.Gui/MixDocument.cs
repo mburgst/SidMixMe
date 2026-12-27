@@ -1,5 +1,6 @@
 using Avalonia.Threading;
 using SidMixMe.Audio;
+using SidMixMe.Files;
 using SidMixMe.Library;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
@@ -147,6 +148,9 @@ internal sealed class MixDocument : IDisposable
         to.Add(Mix.ToJson());
         Mix = Mix.FromJson(from[^1]);
         from.RemoveAt(from.Count - 1);
+        // Or before the collection was chosen.
+        foreach (Clip clip in Mix.Clips)
+            MixFile.Locate(clip, _settings.HvscFolder);
         // The step may lie before the analysis was done. The recording is still there.
         foreach (Clip clip in Mix.Clips.Where(c => c.Bpm is null && c.Key is null))
             Analyse(clip);
@@ -475,17 +479,60 @@ internal sealed class MixDocument : IDisposable
 
     public bool Open(string path) => Try(() =>
     {
-        Mix mix = Mix.Load(path);
+        bool package = ProjectPackage.IsPackage(path);
+        if (package)
+            path = ProjectPackage.Import(path);
+        Mix mix = MixFile.Load(path, _settings.HvscFolder);
         Player.Stop();
-        Reset(mix, path);
+        // An example is a beginning; it is not saved over.
+        Reset(mix, IsExample(path) ? null : path);
+        if (package)
+            Failed?.Invoke($"Unpacked to {Path.GetDirectoryName(path)}");
+        ReportMissing();
     });
+
+    /// <summary>Writes the mix and its tunes into one 7z file.</summary>
+    public bool Pack(string path) => Try(() => ProjectPackage.Export(path, Mix, _settings.HvscFolder));
+
+    private static string? _examples;
+
+    /// <summary>The mixes that come with the program.</summary>
+    public static string[] Examples
+    {
+        get
+        {
+            _examples ??= new[] { Path.Combine(AppContext.BaseDirectory, "examples"), Path.Combine(AppContext.BaseDirectory, "..", "Resources", "examples") }.FirstOrDefault(Directory.Exists) ?? "";
+            return _examples.Length == 0 ? [] : [.. Directory.GetFiles(_examples, "*.sidmix").Order(StringComparer.Ordinal)];
+        }
+    }
+
+    private static bool IsExample(string path) => Examples.Any(e => Path.GetFullPath(e) == Path.GetFullPath(path));
+
+    private void ReportMissing()
+    {
+        string[] missing = [.. Mix.Clips.Where(c => !File.Exists(c.File)).Select(c => c.Title).Distinct()];
+        if (missing.Length > 0)
+            Failed?.Invoke($"Not found: {string.Join(", ", missing)}. " + (_settings.HvscFolder is null ? "Choose the folder of the collection with HVSC…" : "Are they in this HVSC?"));
+    }
+
+    /// <summary>Looks again for tunes that were missing, after another folder was chosen for the collection.</summary>
+    public void Relocate()
+    {
+        bool saved = !IsModified, found = false;
+        foreach (Clip clip in Mix.Clips)
+            found |= MixFile.Locate(clip, _settings.HvscFolder);
+        if (!found)
+            return;
+        if (saved)
+            _saved = Mix.ToJson();
+        Touch();
+        ReportMissing();
+    }
 
     public bool Save(string path) => Try(() =>
     {
-        string json = Mix.ToJson(), temporary = path + ".tmp";
-        File.WriteAllText(temporary, json);
-        File.Move(temporary, path, overwrite: true);
-        (FilePath, _saved) = (path, json);
+        MixFile.Save(path, Mix, _settings.HvscFolder);
+        (FilePath, _saved) = (path, Mix.ToJson());
         Changed?.Invoke();
     });
 

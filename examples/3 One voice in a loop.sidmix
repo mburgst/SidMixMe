@@ -1,0 +1,228 @@
+{
+  "Version": 1,
+  "Gain": 1,
+  "Clips": [
+    {
+      "Id": "412c2c1ba1ab4aaf9d0db71b07ffa612",
+      "File": "hvsc:/MUSICIANS/H/Hubbard_Rob/Commando.sid",
+      "Md5": "6d019ecba831a9f853675aac29a61c10",
+      "Title": "Commando",
+      "Author": "Rob Hubbard",
+      "Song": 1,
+      "Length": 235.594,
+      "Start": 0,
+      "Lane": 0,
+      "In": 0,
+      "Out": 59.380733081869856,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 51.7198476202376,
+            "Value": 1
+          },
+          {
+            "At": 59.380733081869856,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          },
+          "Loop": {
+            "From": 30.652412600748896,
+            "To": 38.31329806238115,
+            "Until": 59.380733081869856
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 51.480444949561594,
+              "Value": 1
+            },
+            {
+              "At": 51.95925029091361,
+              "Value": 0
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.31188526547409,
+      "FirstBeat": 0.008870754219862855,
+      "Key": "A",
+      "Tuning": 0.019,
+      "Cues": [],
+      "FadeOut": {
+        "From": 44.05896215860535,
+        "To": 59.380733081869856,
+        "WasOut": 60
+      }
+    },
+    {
+      "Id": "dc3764c0e2f04861ac2e1c6aa387d198",
+      "File": "hvsc:/MUSICIANS/G/Galway_Martin/Comic_Bakery.sid",
+      "Md5": "017e3b4b60780bc3e5726cf0fdab8e15",
+      "Title": "Comic Bakery",
+      "Author": "Martin Galway",
+      "Song": 1,
+      "Length": 189,
+      "Start": 44.01940783825529,
+      "Lane": 1,
+      "In": 0,
+      "Out": 60,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.039554820368547315,
+            "Value": 0
+          },
+          {
+            "At": 7.700537125641054,
+            "Value": 1
+          }
+        ]
+      },
+      "Speed": 1.0000126413116,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 7.461131428601288,
+              "Value": 0
+            },
+            {
+              "At": 7.93994282268082,
+              "Value": 1
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.3103011789102,
+      "FirstBeat": 0.039554820368547315,
+      "Key": "Gm",
+      "Tuning": -0.264,
+      "Cues": [],
+      "FadeIn": {
+        "From": 0.039554820368547315,
+        "To": 15.36151943091356
+      }
+    }
+  ]
+}

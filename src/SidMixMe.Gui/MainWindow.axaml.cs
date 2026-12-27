@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using SidMixMe.Audio;
+using SidMixMe.Files;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 using Track = SidMixMe.Mixing.Track;
@@ -21,6 +22,9 @@ internal sealed partial class MainWindow : Window
 
     private static readonly DataFormat<string> TuneFormat = DataFormat.CreateStringApplicationFormat("sidmixme-tune");
     private static readonly FilePickerFileType MixFiles = new("SidMixMe mix") { Patterns = ["*.sidmix"] };
+
+    private static readonly FilePickerFileType PackageFiles = new("Project with its tunes, 7z") { Patterns = ["*.7z"] };
+    private static readonly FilePickerFileType OpenFiles = new("Mixes and projects") { Patterns = ["*.sidmix", "*.7z"] };
 
     private readonly Settings _settings = Settings.Load();
     private readonly MixDocument _document;
@@ -409,6 +413,17 @@ internal sealed partial class MainWindow : Window
         {
             Item("Whole mix", Timeline.ZoomToFit, "F");
             Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
+            if (MixDocument.Examples is { Length: > 0 } examples)
+            {
+                var list = new MenuItem { Header = "Examples" };
+                foreach (string example in examples)
+                {
+                    var one = new MenuItem { Header = Path.GetFileNameWithoutExtension(example) };
+                    one.Click += async (_, _) => { if (await MayDiscard() && _document.Open(example)) Timeline.ZoomToFit(); };
+                    list.Items.Add(one);
+                }
+                menu.Items.Add(list);
+            }
         }
         menu.Closed += (_, _) => Timeline.Focus();
         menu.Open(Timeline);
@@ -472,6 +487,7 @@ internal sealed partial class MainWindow : Window
         _settings.Save();
         ShowFolders();
         _browser.Load();
+        _document.Relocate();
         Search();
     }
 
@@ -630,7 +646,7 @@ internal sealed partial class MainWindow : Window
                 return;
             }
             string[] files = [.. (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>()];
-            if (files.FirstOrDefault(f => f.EndsWith(".sidmix", StringComparison.OrdinalIgnoreCase)) is { } mix)
+            if (files.FirstOrDefault(f => f.EndsWith(".sidmix", StringComparison.OrdinalIgnoreCase) || ProjectPackage.IsPackage(f)) is { } mix)
             {
                 if (await MayDiscard() && _document.Open(mix)) Timeline.ZoomToFit();
                 return;
@@ -906,7 +922,7 @@ internal sealed partial class MainWindow : Window
     {
         if (!await MayDiscard())
             return;
-        IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open a mix", FileTypeFilter = [MixFiles] });
+        IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open a mix", FileTypeFilter = [OpenFiles, MixFiles, PackageFiles] });
         if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path && _document.Open(path))
             Timeline.ZoomToFit();
     }
@@ -932,7 +948,8 @@ internal sealed partial class MainWindow : Window
     [
         (".wav", new FilePickerFileType("WAV, 24 bits") { Patterns = ["*.wav"] }),
         (".flac", new FilePickerFileType("FLAC, 24 bits, lossless and smaller") { Patterns = ["*.flac"] }),
-        (".mp3", new FilePickerFileType("MP3, 320 kbit/s") { Patterns = ["*.mp3"] })
+        (".mp3", new FilePickerFileType("MP3, 320 kbit/s") { Patterns = ["*.mp3"] }),
+        (ProjectPackage.Ending, PackageFiles)
     ];
 
     /// <summary>A name with a known ending says the format itself; any other gets the one of the chosen format.</summary>
@@ -960,6 +977,13 @@ internal sealed partial class MainWindow : Window
         {
             // The dialog has only asked about the name without the ending.
             Say($"{Path.GetFileName(path)} exists already. Export again and choose that file to replace it.");
+            return;
+        }
+
+        if (ProjectPackage.IsPackage(path))
+        {
+            if (_document.Pack(path))
+                Say($"Packed with its tunes: {path}");
             return;
         }
 

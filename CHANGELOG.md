@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.4.0 (2026-12-28)
+
+- Mixes keep tunes of the HVSC by their path within the collection, so they open wherever it lies, on any computer. A tune that a newer HVSC has moved is found by its MD5. Tunes from folders of your own are kept with their full path as before, and older mixes still open
+- *Export…* also packs a project: one 7z file with the mix, a playlist to read and the tunes. *Open…*, or dropping it on the window, unpacks it into a folder beside it and opens the mix, with or without an HVSC
+- Five example mixes come along, without the music: right-click the empty timeline. They need the HVSC
+
 ## 0.3.1 (2026-12-27)
 
 - Single voices by key too: after 2 (volume) or 4 (loop) V goes from voice to voice. Alt+Up and Down then bend that voice's curve, and L loops it

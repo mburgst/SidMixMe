@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using SidMixMe;
 using SidMixMe.Audio;
+using SidMixMe.Files;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -509,6 +510,95 @@ internal static class MixChecks
 
         string json = new Mix { Clips = [a, b] }.ToJson();
         Check("a mix survives saving and loading", Mix.FromJson(json).ToJson() == json);
+        InCollection(Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, "collections"), file);
+    }
+
+    /// <summary>A mix finds the tunes of the HVSC wherever that lies, by small collections of one tune.</summary>
+    private static void InCollection(string folder, string tune)
+    {
+        byte[] data = File.ReadAllBytes(tune), other = [.. data];
+        other[0x20] ^= 1;
+        string md5 = Convert.ToHexString(System.Security.Cryptography.MD5.HashData(data)).ToLowerInvariant();
+        string Collection(string name, string within, byte[] content, string listed)
+        {
+            string root = Path.Combine(folder, name, "C64Music");
+            Directory.CreateDirectory(Path.Combine(root, "DOCUMENTS"));
+            Directory.CreateDirectory(Path.GetDirectoryName(Path.Combine(root, within))!);
+            File.WriteAllBytes(Path.Combine(root, within), content);
+            File.WriteAllText(Path.Combine(root, "DOCUMENTS", "Songlengths.md5"), $"[Database]\n; /{listed}\n{md5}=1:00\n");
+            return root;
+        }
+        const string Here = "MUSICIANS/T/Test/Tune.sid", There = "MUSICIANS/N/New/Tune.sid";
+        string one = Collection("one", Here, data, Here), two = Collection("two", Here, data, Here), moved = Collection("moved", There, data, There);
+        // The old name now belongs to another tune.
+        string replaced = Collection("replaced", There, data, There);
+        Directory.CreateDirectory(Path.Combine(replaced, "MUSICIANS/T/Test"));
+        File.WriteAllBytes(Path.Combine(replaced, Here), other);
+
+        string saved = Path.Combine(folder, "mix.sidmix"), full = Path.GetFullPath(Path.Combine(one, Here));
+        MixFile.Save(saved, new Mix { Clips = [NewClip(full, 60)] }, one);
+        string text = File.ReadAllText(saved);
+        Check("a mix holds no folder of this computer", text.Contains($"\"hvsc:/{Here}\"") && !text.Contains("collections") && text.Contains(md5));
+        string? Opened(string? hvsc) => MixFile.Load(saved, hvsc).Clips[0].File;
+        Check("it opens with the collection elsewhere", Opened(two) == Path.GetFullPath(Path.Combine(two, Here)) && Opened(one) == full);
+        Check("and finds a tune that was moved", Opened(moved) == Path.GetFullPath(Path.Combine(moved, There)) && Opened(replaced) == Path.GetFullPath(Path.Combine(replaced, There)));
+        Mix lost = MixFile.Load(saved, null);
+        Check("without a collection it opens too, and finds the tune later", lost.Clips[0].File == "hvsc:/" + Here && MixFile.Locate(lost.Clips[0], two) && lost.Clips[0].File == Path.GetFullPath(Path.Combine(two, Here)));
+        MixFile.Save(saved, MixFile.Load(saved, null), null);
+        Check("saved without one, it keeps what it knows", File.ReadAllText(saved) == text);
+        MixFile.Save(saved, new Mix { Clips = [NewClip(full, 60)] }, two);
+        Check("a tune of another copy of the collection counts as well", File.ReadAllText(saved) == text || File.ReadAllText(saved).Contains($"\"hvsc:/{Here}\""));
+
+        // As versions up to 0.3.1 saved them, on another computer.
+        File.WriteAllText(saved, new Mix { Clips = [NewClip(@"D:\Music\C64Music\MUSICIANS\T\Test\Tune.sid", 60)] }.ToJson());
+        Check("an old mix with the full path of another computer opens", Opened(two) == Path.GetFullPath(Path.Combine(two, Here)));
+        File.WriteAllText(saved, new Mix { Clips = [NewClip(full, 60)] }.ToJson());
+        Check("and one of this computer as before", Opened(two) == full);
+        File.WriteAllText(saved, new Mix { Clips = [NewClip("hvsc:/MUSICIANS/../../../one/C64Music/MUSICIANS/T/Test/Tune.sid", 60)] }.ToJson());
+        Check("no path leads out of the collection", Opened(two)!.StartsWith("hvsc:"));
+        string own = Path.Combine(folder, "own.sid");
+        File.WriteAllBytes(own, data);
+        MixFile.Save(saved, new Mix { Clips = [NewClip(own, 60)] }, one);
+        Check("tunes outside keep their full path", Opened(null) == own && File.ReadAllText(saved).Contains(System.Text.Json.JsonSerializer.Serialize(own)));
+
+        // A project with its tunes: one of the collection, two of the same name from elsewhere.
+        string twin = Path.Combine(folder, "twin", "own.sid"), package = Path.Combine(folder, "My project.7z");
+        Directory.CreateDirectory(Path.GetDirectoryName(twin)!);
+        File.WriteAllBytes(twin, other);
+        Mix three = new() { Clips = [NewClip(full, 60), NewClip(own, 60), NewClip(twin, 60), NewClip(full, 30)] };
+        three.Clips[1].Volume.Add(5, 0.5);
+        ProjectPackage.Export(package, three, one);
+        string unpacked = ProjectPackage.Import(package), home = Path.GetDirectoryName(unpacked)!;
+        string[] within = [.. Directory.GetFiles(home, "*", SearchOption.AllDirectories).Select(f => Path.GetRelativePath(home, f).Replace('\\', '/')).Order(StringComparer.Ordinal)];
+        Check($"a project holds {string.Join(", ", within)}", within.SequenceEqual(["My project.sidmix", "playlist.txt", $"tunes/{Here}", "tunes/own/own 2.sid", "tunes/own/own.sid"]));
+        Check("and no folder of this computer", !File.ReadAllText(unpacked).Contains("collections") && !File.ReadAllText(Path.Combine(home, "playlist.txt")).Contains("collections"));
+        Mix back = MixFile.Load(unpacked, null);
+        Check("without a collection its own tunes are used, byte for byte", back.Clips.Count == 4 && back.Clips.Zip(three.Clips).All(c => File.ReadAllBytes(c.First.File).AsSpan().SequenceEqual(File.ReadAllBytes(c.Second.File)))
+            && back.Clips.All(c => c.File.StartsWith(home)) && back.Clips[1].Volume.At(5) == 0.5);
+        Check("with one those of the collection", MixFile.Load(unpacked, two).Clips[0].File == Path.GetFullPath(Path.Combine(two, Here)));
+        MixFile.Save(unpacked, back, null);
+        string elsewhere = Path.Combine(folder, "carried");
+        Directory.Move(home, elsewhere);
+        Check("saved and carried elsewhere it still finds them", MixFile.Load(Path.Combine(elsewhere, "My project.sidmix"), null).Clips.All(c => c.File.StartsWith(elsewhere) && File.Exists(c.File)));
+        string first = ProjectPackage.Import(package), again = ProjectPackage.Import(package);
+        Check("unpacked twice, the first stays as it is", first != again && File.Exists(first) && File.Exists(again));
+
+        string bad = Path.Combine(folder, "bad.7z");
+        using (FileStream file = File.Create(bad))
+        using (var writer = new SharpCompress.Writers.SevenZip.SevenZipWriter(file, new SharpCompress.Writers.SevenZip.SevenZipWriterOptions(SharpCompress.Common.CompressionType.LZMA2)))
+        {
+            foreach (string name in new[] { "bad.sidmix", "tunes/../../escaped.sid", "tunes/run.exe", "start.bat", "tunes/own/good.sid" })
+                writer.Write(name, new MemoryStream(name.EndsWith("mix") ? System.Text.Encoding.UTF8.GetBytes(new Mix().ToJson()) : data), null);
+        }
+        string kept = Path.GetDirectoryName(ProjectPackage.Import(bad))!;
+        Check("of a foreign package only mix and tunes are unpacked", Directory.GetFiles(kept, "*", SearchOption.AllDirectories).Length == 2 && !File.Exists(Path.Combine(folder, "escaped.sid")) && !File.Exists(Path.Combine(kept, "escaped.sid")));
+        byte[] broken = File.ReadAllBytes(package);
+        for (int i = 40; i < broken.Length; i += 7) broken[i] ^= 0x55;
+        File.WriteAllBytes(bad, broken);
+        string refused = "";
+        try { ProjectPackage.Import(bad); }
+        catch (InvalidDataException e) { refused = e.Message; }
+        Check($"a damaged one is refused ({refused})", refused.Length > 0);
     }
 
     // ---- helpers ----------------------------------------------------------------

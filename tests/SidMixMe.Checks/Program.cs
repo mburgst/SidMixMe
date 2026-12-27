@@ -123,6 +123,8 @@ if (args is ["--speed", ..])
     }
     return 0;
 }
+if (args is ["--examples", var examplesFolder, var collection])
+    return await TestMixes.Examples(examplesFolder, collection);
 if (args is ["--testmix", ..])
     return await TestMixes.Run(args[1], args[2], args.Length > 3 ? args[3] : null);
 if (args is ["--set", ..])
