@@ -269,10 +269,24 @@ internal static class MixChecks
 
     private static async Task Beats(StemService stems, string file)
     {
-        TuneAnalysis found = TuneAnalysis.Of(await stems.Record(file, 1, 30));
+        SidRecording recording = await stems.Record(file, 1, 30);
+        TuneAnalysis found = TuneAnalysis.Of(recording);
         double expected = 60 / (24 * 63 * 312 / 985248.6);
         Check($"beat found: {found.Bpm:F3} BPM, expected {expected:F3}", found.Bpm is double bpm && Math.Abs(bpm - expected) < 0.02);
         Check($"key found: {found.Key}", found.Key is "A" or "Am");
+
+        // This tune falls for the bug in the envelopes: every note opens up to 33 ms late. And as many
+        // players do it, the waveform may follow the gate, here by 40 ms.
+        SidRecording late = recording.With([.. recording.Writes.SelectMany(w => w.Register == 4 && w.Value == 0x11
+            ? new[] { w with { Value = 0x09 }, w with { Cycle = w.Cycle + (long)(0.04 * recording.CpuHz) } } : [w])], recording.EndCycle);
+        double soon = found.AsHeard(recording).FirstBeat - found.FirstBeat, later = TuneAnalysis.Of(late).AsHeard(late).FirstBeat - found.FirstBeat;
+        short[] sound = recording.Render(0, 1, Rate);
+        int note = (int)((found.FirstBeat + 8 * 60 / expected) * Rate);
+        int loudest = sound.AsSpan(note + Rate / 10, Rate / 50).ToArray().Max(s => Math.Abs((int)s));
+        double opened = Enumerable.Range(note, Rate / 10).First(i => Math.Abs((int)sound[i]) > loudest / 2 && i > note + Rate / 100) - note;
+        Check($"the beat is where it is heard, {soon * 1000:F0} ms behind the gate (libresidfp opens the note after {opened * 1000 / Rate:F0} ms), {later * 1000:F0} ms with 40 ms of silence",
+            // A rise counts from its beginning, a little before half the loudness, and in all tunes alike.
+            opened / Rate - soon is > 0 and < 0.009 && 0.04 - later is > 0 and < 0.009);
     }
 
     /// <summary>What was cut off is not rendered at a new tempo, until it is wanted.</summary>
@@ -302,6 +316,13 @@ internal static class MixChecks
 
     private static void Keys()
     {
+        // Notes between the beats must not draw the beat aside, wherever most of them are.
+        foreach (int[] places in new int[][] { [0, 2, 3], [0, 3], [0, 0, 1, 2], [0, 1, 2, 3] })
+        {
+            List<double> onsets = [.. Enumerable.Range(0, 120).SelectMany(beat => places.Select(place => 0.3 + (beat + place / 4.0) * 0.48))];
+            (double? bpm, double first) = TuneAnalysis.Beat(onsets);
+            Check($"notes on the quarters {string.Join(", ", places)} of a beat: {bpm:F2} BPM, first beat {(first - 0.3) * 1000:+0.0;-0.0;0} ms off", Math.Abs(bpm - 125 ?? 1) < 0.02 && Math.Abs(first - 0.3) < 0.003);
+        }
         Check("keys: same, relative and a fifth apart fit, others do not",
             MusicKey.Distance("Am", "Am") == 0 && MusicKey.Distance("Am", "C") == 1 && MusicKey.Distance("Am", "Em") == 2 && MusicKey.Distance("Am", "Dm") == 2
             && MusicKey.Distance("Am", "F") == 3 && !MusicKey.Fits("Am", "D") && MusicKey.Distance("B", "F#") == 2 && MusicKey.Distance("F", "C") == 2 && !MusicKey.Fits("Am", "A") && !MusicKey.Fits("C", "C#") && !MusicKey.Fits("C", null));

@@ -2,8 +2,10 @@
 #include "chips.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -267,12 +269,30 @@ int64_t sidmix_render(
         int64_t produced = 0;
         bool cancelled = false;
 
+        // Only a 6581 of libresidfp has something to share.
+        const bool shares = model != 1 && (sound == nullptr || sound->engine == 0);
+        using Clock = std::chrono::steady_clock;
+        constexpr auto Turn = std::chrono::milliseconds(60);
+        std::optional<FilterOf6581> filter;
+        Clock::time_point since = Clock::now();
+        if (shares)
+        {
+            filter.emplace(sound);
+            sid->filterIsHeld(true);
+        }
+
         // Runs the chip up to a cycle. What sounds before startCycle is dropped.
         const auto advance = [&](int64_t target)
         {
             while (now < target && !cancelled)
             {
                 cancelled = cancel != nullptr && *cancel != 0;
+                if (filter && Clock::now() - since > Turn)
+                {
+                    filter.reset();
+                    filter.emplace(sound);
+                    since = Clock::now();
+                }
                 int64_t step = std::min<int64_t>(target - now, StepCycles);
                 if (now < startCycle)
                     step = std::min(step, startCycle - now);
@@ -344,8 +364,26 @@ namespace
     {
         virtual ~Preview() = default;
 
-        /// The next samples, none on failure.
+        /// Adds some samples, none on failure. The filter is held meanwhile.
         virtual void next(std::vector<short>& samples) = 0;
+
+        /// A quarter of a second at once, so that waiting for the filter comes seldom.
+        void refill()
+        {
+            mixed.clear();
+            used = 0;
+            const FilterOf6581 held(hasSound ? &sound : nullptr);
+            for (size_t before = 0; mixed.size() < AtOnce; before = mixed.size())
+            {
+                next(mixed);
+                if (mixed.size() == before)
+                    break;
+            }
+        }
+
+        static constexpr size_t AtOnce = 11025;
+        bool hasSound = false;
+        SidMixSound sound{};
 
         std::vector<uint8_t> data;
         std::unique_ptr<SidTune> tune;
@@ -361,11 +399,11 @@ namespace
 
         void next(std::vector<short>& samples) override
         {
-            const FilterOf6581 filter(nullptr);
             const int frames = std::max(0, engine.play(StepCycles));
-            samples.resize(static_cast<size_t>(frames));
+            const size_t from = samples.size();
+            samples.resize(from + static_cast<size_t>(frames));
             if (frames > 0)
-                engine.mix(samples.data(), static_cast<unsigned int>(frames));
+                engine.mix(samples.data() + from, static_cast<unsigned int>(frames));
         }
     };
 
@@ -379,18 +417,21 @@ namespace
         std::vector<int64_t> clocks;
         std::vector<std::vector<int>> waiting;
 
-        void open(const SidMixSound& sound, int32_t model, int32_t sampleRate)
+        void open(const SidMixSound& settings, int32_t model, int32_t sampleRate)
         {
+            hasSound = true;
+            sound = settings;
             const size_t count = std::min<size_t>(3, engine.installedSIDs());
             for (size_t i = 0; i < count; i++)
                 chips.push_back(Chip::create(&sound, model < 0 ? builder.chips[i]->is8580 : model == 1, 7, builder.chips[i]->cpuHz, sampleRate));
+            for (const auto& chip : chips)
+                chip->filterIsHeld(true);
             clocks.resize(count);
             waiting.resize(count);
         }
 
         void next(std::vector<short>& samples) override
         {
-            samples.clear();
             if (engine.play(StepCycles) < 0)
                 return;
             const int64_t now = builder.chips[0]->now();
@@ -420,13 +461,14 @@ namespace
             size_t ready = waiting[0].size();
             for (const auto& chip : waiting)
                 ready = std::min(ready, chip.size());
-            samples.resize(ready);
+            const size_t from = samples.size();
+            samples.resize(from + ready);
             for (size_t at = 0; at < ready; at++)
             {
                 int sum = 0;
                 for (const auto& chip : waiting)
                     sum += chip[at];
-                samples[at] = static_cast<short>(std::clamp(sum / std::sqrt(static_cast<double>(waiting.size())), -32768.0, 32767.0));
+                samples[from + at] = static_cast<short>(std::clamp(sum / std::sqrt(static_cast<double>(waiting.size())), -32768.0, 32767.0));
             }
             for (auto& chip : waiting)
                 chip.erase(chip.begin(), chip.begin() + static_cast<std::ptrdiff_t>(ready));
@@ -472,8 +514,7 @@ int32_t sidmix_preview_read(SidMixPreview handle, int16_t* output, int32_t count
         {
             if (preview.used == preview.mixed.size())
             {
-                preview.next(preview.mixed);
-                preview.used = 0;
+                preview.refill();
                 if (preview.mixed.empty())
                     break;
             }

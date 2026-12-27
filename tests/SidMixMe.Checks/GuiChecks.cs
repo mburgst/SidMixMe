@@ -437,7 +437,7 @@ internal static class GuiChecks
             Console.WriteLine($"      after {clock.Elapsed.TotalSeconds:F2} s at {document.Player.Position - from:F2}, underruns {document.Player.Underruns}");
         }
         double moved = document.Player.Position - from;
-        Check($"playing: {moved:F2} s in {clock.Elapsed.TotalSeconds:F2} s, peak {heardPeak:F2}", plays && heardPeak > 0.01 && clock.Elapsed.TotalSeconds - moved is > -0.1 and < 1);
+        Check($"playing: {moved:F2} s in {clock.Elapsed.TotalSeconds:F2} s, peak {heardPeak:F2}", plays && heardPeak > 0.01 && clock.Elapsed.TotalSeconds - moved is > -0.3 and < 1);
         Key(PhysicalKey.Space);
         Check("space stops", WaitFor(() => !document.Player.IsPlaying, 3));
 

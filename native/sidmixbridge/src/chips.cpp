@@ -82,14 +82,17 @@ namespace
 
         int clock(unsigned int cycles, short* output) override
         {
-            if (is8580_)
+            if (is8580_ || held_)
                 return sid_.clock(cycles, output);
             const FilterOf6581 filter(&filter_);
             return sid_.clock(cycles, output);
         }
 
+        void filterIsHeld(bool held) override { held_ = held; }
+
     private:
         reSIDfp::residfp sid_;
+        bool held_ = false;
         SidMixSound filter_ = usualFilter();
         uint32_t voices_;
         bool is8580_;

@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.3.0 (2026-12-26)
+## 0.3.0 (2026-12-27)
 
 Better sound, more colour, and everything by key as well as by mouse.
 
@@ -12,7 +12,8 @@ Better sound, more colour, and everything by key as well as by mouse.
 - New colours: every tune and every kind of curve has its own
 - The whole timeline by key: choose, move, trim, divide and loop tunes, mute voices, bend curves. F1 shows all keys
 - A menu on right-click, trimming and dividing at the playhead, the view scrolls along while dragging, Esc gives up a drag
-- Fixed: the view jumped back to the playhead while you looked elsewhere; clips snapped to where the playhead had been; Del in the list of tunes removed one from the mix
+- Fixed: the beat that was found lay up to 55 ms beside the notes in many tunes, and a SID opens the notes of some up to 35 ms late, which is now measured too. Blended tunes did not quite fall together before. In a mix saved before, take such a tune out and add it again, or set its beat with B
+- Fixed: the view jumped back to the playhead while you looked elsewhere; clips snapped to where the playhead had been; Del in the list of tunes removed one from the mix; Down did not go from the search into the list
 
 ## 0.2.1 (2026-12-26)
 

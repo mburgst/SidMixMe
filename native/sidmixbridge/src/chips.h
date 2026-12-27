@@ -7,7 +7,8 @@
 
 /// libresidfp keeps the range and the capacitors of the 6581's filter once for the whole
 /// process. Whoever runs a 6581 holds this meanwhile: chips with equal values run side by
-/// side, others take turns.
+/// side, others take turns. Changing the values takes a while, so hold it for some time,
+/// but not for long: others may be waiting to be heard. Never hold two.
 class FilterOf6581
 {
 public:
@@ -28,6 +29,9 @@ public:
     virtual int clock(unsigned int cycles, short* output) = 0;
 
     static constexpr unsigned int StepCycles = 3000;
+
+    /// While someone holds the filter for this chip, it does not ask for it at every step.
+    virtual void filterIsHeld(bool) {}
 
     /// @param voices a bit for each voice that is heard
     static std::unique_ptr<Chip> create(const SidMixSound* sound, bool is8580, uint32_t voices, double cpuHz, int sampleRate);

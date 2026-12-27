@@ -263,8 +263,13 @@ void Sounds()
     SidRecording[] mixed = [busy, busy.With(d with { Range6581 = 0.9 }), busy.With(d with { Capacitors6581 = FilterCapacitors.Pf2200 }), busy];
     short[][] alone = [.. mixed.Select(r => r.Render(0, 7, Rate))], together = new short[mixed.Length * 2][];
     Thread[] threads = [.. Enumerable.Range(0, together.Length).Select(i => new Thread(() => together[i] = mixed[i % mixed.Length].Render(0, 7, Rate)))];
+    var clock = System.Diagnostics.Stopwatch.StartNew();
     foreach (Thread thread in threads) thread.Start();
     foreach (Thread thread in threads) thread.Join();
+    double turns = clock.Elapsed.TotalSeconds;
+    clock.Restart();
+    foreach (SidRecording recording in mixed.Concat(mixed)) recording.Render(0, 7, Rate);
+    Console.WriteLine($"      in {turns:F2} s taking turns, one after the other {clock.Elapsed.TotalSeconds:F2} s");
     Check("different filters at the same time leave each other alone", Enumerable.Range(0, together.Length).All(i => together[i].AsSpan().SequenceEqual(alone[i % mixed.Length])) && alone[0].AsSpan().SequenceEqual(usual));
     Check("a 6581 tune on the 8580", busy.With(d with { Chip = ChipChoice.Mos8580 }).Render(0, 7, Rate).AsSpan().SequenceEqual(Busy(SidModel.Mos8580).Render(0, 7, Rate)));
 

@@ -194,7 +194,7 @@ internal sealed class MixDocument : IDisposable
         try
         {
             SidRecording recording = await Stems.Record(clip.File, song, Math.Min(clip.Length, AnalysedSeconds));
-            TuneAnalysis found = await Task.Run(() => TuneAnalysis.Of(recording));
+            TuneAnalysis found = await Task.Run(() => TuneAnalysis.Of(recording).AsHeard(recording));
             // Undo may have replaced the object meanwhile.
             if (Mix.Clips.FirstOrDefault(c => c.Id == clip.Id) is { } current && current.Song == song)
             {

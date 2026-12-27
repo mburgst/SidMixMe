@@ -1,4 +1,5 @@
 using SidMixMe.Interop;
+using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;
 
@@ -65,7 +66,50 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
         return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3));
     }
 
-    private static (double?, double) Beat(List<double> onsets)
+    /// <summary>
+    /// The beat moved to where it is heard. A SID may take up to 33 ms to open a note, for the
+    /// bug in its envelopes, and some players start it with a frame of silence; both differ
+    /// from tune to tune. SIDLite is exact enough to measure that, and quick.
+    /// </summary>
+    public TuneAnalysis AsHeard(SidRecording recording)
+    {
+        if (Bpm is not double bpm)
+            return this;
+        const int Rate = 44100, Hop = Rate / 400;
+        SidRecording light = recording.With(ChipSound.Default with { Engine = SoundEngine.SidLite });
+        short[][] chips = [.. Enumerable.Range(0, recording.Chips.Count).Select(chip => light.Render(chip, 7, Rate))];
+        int hops = chips[0].Length / Hop;
+        double seconds = recording.Seconds * Hop / chips[0].Length;
+
+        // The loudness of the changes, over 10 ms each.
+        var changes = new double[hops];
+        for (int hop = 1; hop < hops; hop++)
+            for (int i = hop * Hop; i < (hop + 1) * Hop; i++)
+            {
+                double change = chips.Sum(c => c[i] - c[i - 1]) / 32768.0;
+                changes[hop] += change * change;
+            }
+        const int Window = 4;
+        double[] loudness = [.. Enumerable.Range(0, Math.Max(0, hops - Window)).Select(h => Math.Log(1e-5 + changes[h] + changes[h + 1] + changes[h + 2] + changes[h + 3]))];
+
+        double quarter = 15 / bpm, x = 0, y = 0, sum = 0;
+        for (int hop = 2; hop < loudness.Length - 2; hop++)
+        {
+            double rise = Math.Max(0, loudness[hop + 2] - loudness[hop - 2]);
+            (double sin, double cos) = Math.SinCos(2 * Math.PI * ((hop + Window / 2) * seconds - FirstBeat) / quarter);
+            (x, y, sum) = (x + rise * cos, y + rise * sin, sum + rise);
+        }
+        if (Math.Sqrt(x * x + y * y) < 0.2 * sum)
+            return this;
+        double late = Math.Atan2(y, x) / (2 * Math.PI) * quarter;
+        // Late it can be, early hardly.
+        if (late < -0.01)
+            late += quarter;
+        return late < 0.045 ? this with { FirstBeat = FirstBeat + late } : this;
+    }
+
+    /// <param name="onsets">When a note starts in any voice, in order.</param>
+    internal static (double? Bpm, double FirstBeat) Beat(List<double> onsets)
     {
         if (onsets.Count < 16)
             return (null, 0);
@@ -102,12 +146,26 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             foreach (double bpm in new[] { best - step, best + step })
                 if (Score(bpm) is var score && score > bestScore) (best, bestScore) = (bpm, score);
 
-        double quarter = Strength(15 / best).Length;
-        if (quarter < 0.35)
+        // The notes lie on quarters of the beat. The phase of the beats themselves would be
+        // drawn aside by every note between them.
+        double quarter = 15 / best, period = 60 / best;
+        (double strength, double phase) = Strength(quarter);
+        if (strength < 0.35)
             return (null, 0);
-        double phase = Strength(60 / best).Phase;
+        double grid = phase * quarter;
+        int Place(double onset) => (int)(((long)Math.Round((onset - grid) / quarter) % 4 + 4) % 4);
+
+        // Which of the four is the beat: where most notes are, and where a tune begins,
+        // with its first note and with the first two together.
+        var weight = new double[4];
+        foreach (double onset in onsets)
+            weight[Place(onset)] += 1.0 / onsets.Count;
+        weight[Place(onsets[0])] += 0.1;
+        int chord = Enumerable.Range(1, onsets.Count - 1).FirstOrDefault(i => onsets[i] - onsets[i - 1] < 0.005);
+        if (chord > 0)
+            weight[Place(onsets[chord])] += 0.1;
+        double beat = grid + Array.IndexOf(weight, weight.Max()) * quarter;
         // The first note begins the first bar; it may come a little before its beat.
-        double period = 60 / best, beat = phase * period;
         return (best, beat + Math.Round((onsets[0] - beat) / period) * period);
     }
 

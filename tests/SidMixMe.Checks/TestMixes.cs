@@ -22,7 +22,7 @@ internal static class TestMixes
     [
         new("03-vier-tunes-8-takte", "Vier Tunes, je 75 s, Übergänge über 8 Takte mit Basswechsel (die Voreinstellung).", [Commando, Cybernoid, Bakery, Athena], 75, new()),
         new("04a-vergleich-4-takte", "Dasselbe Paar wie 04b bis 04d, Übergang über 4 Takte.", [Commando, Bakery], 60, new(4)),
-        new("04b-vergleich-16-takte", "Dasselbe Paar, Übergang über 16 Takte.", [Commando, Bakery], 60, new(16)),
+        new("04b-vergleich-16-takte", "Dasselbe Paar, Übergang über 16 Takte.", [Commando, Bakery], 90, new(16)),
         new("04c-vergleich-ohne-basswechsel", "Dasselbe Paar, 8 Takte, beide Bässe laufen durch.", [Commando, Bakery], 60, new(8, SwapBass: false)),
         new("04d-vergleich-tonart-angepasst", "Dasselbe Paar, 8 Takte, zweites Tune mit \"Match key\" in der Tonhöhe angepasst.", [Commando, Bakery], 60, new(),
             Before: mix => mix.Clips[1].Semitones = MusicKey.PitchToFit(mix.Clips[1], mix.Clips[0]) ?? 0),
@@ -60,7 +60,8 @@ internal static class TestMixes
                 byte[] data = StemService.ReadSid(file);
                 SidFile info = SidFile.Parse(data);
                 double length = SongLengths.Lookup(Path.Combine(hvsc, "DOCUMENTS", "Songlengths.md5"), data, info.StartSong) ?? 180;
-                TuneAnalysis found = TuneAnalysis.Of(await stems.Record(file, info.StartSong, Math.Min(length, 90)));
+                SidRecording recording = await stems.Record(file, info.StartSong, Math.Min(length, 90));
+                TuneAnalysis found = TuneAnalysis.Of(recording).AsHeard(recording);
                 mix.Clips.Add(new Clip
                 {
                     File = file, Song = info.StartSong, Title = info.Title, Author = info.Author, Length = length, Out = Math.Min(length, spec.Seconds),

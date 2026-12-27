@@ -417,13 +417,14 @@ internal sealed partial class MainWindow : Window
     {
         _typing.Tick += (_, _) => { _typing.Stop(); Search(); };
         SearchBox.TextChanged += (_, _) => { _typing.Stop(); _typing.Start(); };
-        SearchBox.KeyDown += (_, e) =>
+        // Before the text box, which uses the key for itself.
+        SearchBox.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key != Key.Down || TuneList.ItemCount == 0) return;
             TuneList.SelectedIndex = Math.Max(0, TuneList.SelectedIndex);
             FocusMarked();
             e.Handled = true;
-        };
+        }, RoutingStrategies.Tunnel);
         TuneList.DoubleTapped += (_, _) => AddMarked();
         TuneList.AddHandler(KeyDownEvent, (_, e) =>
         {
