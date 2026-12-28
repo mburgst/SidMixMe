@@ -136,7 +136,7 @@ internal sealed partial class MainWindow
         {
             { Total: 0 } => "Audio & cache",
             { Failed: > 0 } => $"Audio · {status.Failed} failed · {status.Ready}/{status.Total} ready",
-            _ when busy || _document.PendingRender => $"{(status.Ready > 0 ? "Preview" : "Rendering")} · {status.Ready}/{status.Total}",
+            _ when busy || _document.PendingRender => $"{(status.HasLiveAudio || status.Ready > 0 ? "Preview" : "Rendering")} · {status.Ready}/{status.Total}",
             _ => $"Final · {status.Ready}/{status.Total}"
         };
         if (_document.Player.IsLooping) text = "Loop  ·  " + text;

@@ -257,8 +257,13 @@ internal sealed partial class MainWindow
             Name = "DurationSeconds", Text = (tune.MaxSeconds is > 0 ? tune.MaxSeconds.Value : Math.Max(1, (int)Math.Ceiling(tune.Length))).ToString(),
             IsVisible = mode.SelectedIndex == 2, MaxLength = 4, PlaceholderText = "1 to 3600 seconds"
         };
-        mode.SelectionChanged += (_, _) => seconds.IsVisible = mode.SelectedIndex == 2;
         var error = new TextBlock { Foreground = Brush.Parse(Colours.Bad), IsVisible = false };
+        seconds.TextChanged += (_, _) => error.IsVisible = false;
+        mode.SelectionChanged += (_, _) =>
+        {
+            error.IsVisible = false;
+            seconds.IsVisible = mode.SelectedIndex == 2;
+        };
         var apply = new Button { Content = "Apply", Classes = { "accent" }, IsDefault = true };
         apply.Click += (_, _) =>
         {

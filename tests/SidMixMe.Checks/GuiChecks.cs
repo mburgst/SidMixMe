@@ -849,6 +849,10 @@ internal static partial class GuiChecks
         _window.Height = 860;
         Wait(0.2);
         Picture("25-desktop");
+        var snap = Named<CheckBox>("SnapBox");
+        Check("transport, modes and file controls do not overlap at desktop size",
+            snap.TranslatePoint(new Point(snap.Bounds.Width, 0), _window)!.Value.X < Named<Button>("UndoButton").TranslatePoint(default, _window)!.Value.X
+            && Inside(Named<Button>("RecentButton"), _window));
         Check("enlarging the window restores the toolbar and clears excess vertical scroll",
             Named<Button>("PlayButton").TranslatePoint(default, _window)!.Value.Y == Named<Button>("UndoButton").TranslatePoint(default, _window)!.Value.Y
             && timeline.OffsetY <= Math.Max(0, timeline.ContentHeight - timeline.Bounds.Height));

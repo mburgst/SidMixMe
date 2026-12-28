@@ -47,7 +47,7 @@ internal sealed partial class MainWindow
         if (lower.Height.IsAbsolute && lower.Height.Value == (compact ? 290 : 248))
             lower.Height = new GridLength(compact ? 248 : 290);
         Workspace.Classes.Set("compact", compact);
-        Workspace.Margin = new Thickness(compact ? 6 : 8);
+        Workspace.Margin = compact ? new Thickness(6, 4) : new Thickness(8);
         Panels.ColumnSpacing = compact ? 6 : 8;
         Panels.ColumnDefinitions[1].Width = new GridLength(compact ? 292 : 346);
         Panels.ColumnDefinitions[2].Width = new GridLength(compact ? 1.08 : 1.02, GridUnitType.Star);
@@ -59,7 +59,7 @@ internal sealed partial class MainWindow
         TuneControls.RowSpacing = compact ? 0 : 2;
         TuneControls.ColumnDefinitions[2].Width = compact ? new GridLength(78) : GridLength.Star;
         ShowSection(_section);
-        if (_document.Selected is { } clip) ShowSpeed(clip);
+        ShowState();
     }
 
     private int _section;

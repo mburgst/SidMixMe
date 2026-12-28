@@ -19,6 +19,7 @@ public sealed record ClipSound(StemSet? Sound, bool IsExact, bool IsFinal, doubl
 public readonly record struct RenderStatus(int Ready, int Running, int Queued, int Failed, long CacheBytes, long RecordingBytes)
 {
     public int Total => Ready + Running + Queued + Failed;
+    public bool HasLiveAudio { get; init; }
 }
 
 /// <summary>
@@ -71,13 +72,15 @@ public sealed class StemService : IDisposable
             lock (_gate)
             {
                 int ready = 0, running = 0, failed = 0;
+                bool live = false;
                 foreach (Job job in _jobs.Values)
                 {
+                    live |= job.Live is not null;
                     if (job.Result is not null) ready++;
                     else if (job.Error is not null) failed++;
                     else if (job.Running is not null) running++;
                 }
-                return new(ready, running, _jobs.Count - ready - running - failed, failed, _cache.Bytes, _recordingBytes);
+                return new(ready, running, _jobs.Count - ready - running - failed, failed, _cache.Bytes, _recordingBytes) { HasLiveAudio = live };
             }
         }
     }
