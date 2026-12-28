@@ -22,7 +22,7 @@ internal sealed class MixDocument : IDisposable
     private string _saved;
     private string? _snapshot;
     private long _revision;
-    private string Snapshot => _snapshot ??= Mix.ToJson();
+    internal string Snapshot => _snapshot ??= Mix.ToJson();
 
     public MixDocument(Settings settings)
     {

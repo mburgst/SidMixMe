@@ -297,8 +297,11 @@ internal static partial class GuiChecks
             early4 = [.. Enumerable.Range(0, 4).Select(t => playable!.Track(t).ToArray())];
             earlyRate = playable!.SamplesPerSecond;
             Key(PhysicalKey.Space);
-            Wait(1.5);
-            Check($"plays meanwhile, at {document.Player.Position:F2} s, peak {Named<ProgressBar>("PeakBar").Value:F2}", document.Player.IsPlaying && Named<ProgressBar>("PeakBar").Value > 0.005);
+            // Opening the default device for the first time may take longer than a
+            // fixed delay. Require both the device clock and a non-silent signal.
+            var peak = Named<ProgressBar>("PeakBar");
+            bool previewPlaying = WaitFor(() => document.Player.IsPlaying && document.Player.Position > 0.05 && peak.Value > 0.005, 8);
+            Check($"plays meanwhile, at {document.Player.Position:F2} s, peak {peak.Value:F2}", previewPlaying);
             Key(PhysicalKey.Space);
             Picture("2b-growing");
         }

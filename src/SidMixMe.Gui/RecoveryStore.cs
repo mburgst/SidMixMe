@@ -50,7 +50,14 @@ internal sealed class RecoveryStore : IDisposable
                 lease?.Dispose();
                 continue;
             }
-            if (store.Files.Length == 0) store.Discard();
+            bool empty;
+            try
+            {
+                foreach (string temp in Directory.GetFiles(Root, id + "-*.sidmix.tmp")) File.Delete(temp);
+                empty = store.Files.Length == 0;
+            }
+            catch { store.Dispose(); throw; }
+            if (empty) store.Discard();
             else yield return store;
         }
     }
@@ -84,7 +91,6 @@ internal sealed class RecoveryStore : IDisposable
             try
             {
                 foreach (string file in Files) File.Delete(file);
-                foreach (string temp in Directory.GetFiles(Root, _id + "-*.sidmix.tmp")) File.Delete(temp);
             }
             finally { Dispose(); }
             File.Delete(_lease.Name);

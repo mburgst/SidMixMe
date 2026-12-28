@@ -130,8 +130,11 @@ internal sealed partial class MainWindow
         {
             Mix copy = MixFile.Load(choice, _settings.HvscFolder);
             if (!await MayDiscard()) return false;
+            // Keep the other versions when going back to an earlier autosave of this session.
+            bool keep = interrupted || _recovery == session;
+            if (_recovery == session) _recovery = null;
             _document.OpenLoaded(copy, choice, recovered: true);
-            if (interrupted) _recovery = session;
+            if (keep) _recovery = session;
             ShowProject();
             await Autosave();
             return true;
@@ -208,7 +211,7 @@ internal sealed partial class MainWindow
     internal async Task ExportProject(string path)
     {
         bool package = ProjectPackage.IsPackage(path);
-        string snapshot = _document.Mix.ToJson();
+        string snapshot = _document.Snapshot;
         string? hvsc = _settings.HvscFolder;
         await FileWork("Export", async (report, cancel) =>
         {
