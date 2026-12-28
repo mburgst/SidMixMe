@@ -284,16 +284,23 @@ internal static class GuiChecks
         double earlyRate = 0;
         if (document.Stems.Peek(a).Sound is not { IsLive: false })
         {
-            bool early = WaitFor(() => document.Stems.Peek(a).Sound is { IsLive: true } live && live.Track(0).Length > 2 * 44100, 240);
-            Check($"playable after {clock.Elapsed.TotalSeconds:F1} s, while it is rendered", early);
+            // The final mapping can replace the preview between two UI ticks. Either
+            // is playable. Keep the actual prefix we observed, before starting playback.
+            StemSet? playable = null;
+            bool ready = WaitFor(() =>
+            {
+                playable = document.Stems.Peek(a).Sound;
+                return playable is not null && playable.Track(0).Length > 2 * Player.SampleRate;
+            }, 240);
+            Check($"playable after {clock.Elapsed.TotalSeconds:F1} s ({(playable?.IsLive == true ? "preview" : "final")})", ready);
+            if (!ready) return;
+            early4 = [.. Enumerable.Range(0, 4).Select(t => playable!.Track(t).ToArray())];
+            earlyRate = playable!.SamplesPerSecond;
             Key(PhysicalKey.Space);
             Wait(1.5);
             Check($"plays meanwhile, at {document.Player.Position:F2} s, peak {Named<ProgressBar>("PeakBar").Value:F2}", document.Player.IsPlaying && Named<ProgressBar>("PeakBar").Value > 0.005);
             Key(PhysicalKey.Space);
             Picture("2b-growing");
-            StemSet growing = document.Stems.Peek(a).Sound!;
-            early4 = [.. Enumerable.Range(0, 4).Select(t => growing.Track(t).ToArray())];
-            earlyRate = growing.SamplesPerSecond;
         }
         bool rendered = WaitFor(() => document.Stems.Peek(a).Sound is { IsLive: false } && document.Stems.Peek(b).Sound is { IsLive: false }, 300);
         Check($"both rendered after {clock.Elapsed.TotalSeconds:F0} s ({a.Length + b.Length:F0} s of music)", rendered);

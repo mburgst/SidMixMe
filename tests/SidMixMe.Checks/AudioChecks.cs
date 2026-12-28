@@ -13,10 +13,22 @@ internal static class AudioChecks
         for (int i = 0; i < tracks.Length; i++)
             Array.Fill(tracks[i], (short)(i == 3 ? 6144 : 2048));
         var live = new LiveStems(tracks, [false], 2, rate);
+        // Check a partial render without relying on the GUI polling it before the
+        // final mapping is ready. The slowest voice bounds every track's preview.
+        var preview = new StemSet(live);
+        live.Advance([rate, rate, rate / 2, rate]);
+        int ready = preview.Track(0).Length;
+        check("the preview only exposes the complete part of every track",
+            ready > 0 && ready <= rate / 2 && Enumerable.Range(0, 4).All(i => preview.Track(i).Length == ready)
+            && preview.Track(3)[^1] == 0 && tracks[3][rate] == 6144);
+        live.Advance([rate, rate, rate, rate]);
+        check("the preview grows before completion without changing the first samples",
+            preview.Track(0).Length > ready && preview.Track(0).Length <= rate
+            && preview.Track(3)[0] == 0 && preview.Track(3)[^1] == 0);
         Array.Fill(live.Lengths, tracks[0].Length);
         StemData data = live.Finish();
         var clip = new Clip { Length = 2, In = 0.07, Out = 2, Speed = 1.19, Start = 0.013 };
-        var sound = new ClipSound(new StemSet(live), false, false, 1, null);
+        var sound = new ClipSound(preview, false, false, 1, null);
         var plan = MixPlan.Create(new Mix { Clips = [clip] }, _ => sound);
         var renderer = new MixRenderer(rate);
         var block = new float[2 * 509];
