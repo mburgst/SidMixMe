@@ -50,6 +50,7 @@ jobs:
         run: |
           mkdir -p artifacts/pictures
           if [ "$RUNNER_OS" = Linux ]; then
+            command -v xwininfo || sudo apt-get install -y --no-install-recommends x11-utils
             xvfb-run -a -s '-screen 0 1024x768x24' bash scripts/try-package.sh "$PWD/artifacts/pictures/linux.png"
           else
             bash scripts/try-package.sh "$PWD/artifacts/pictures/$RUNNER_OS-$RUNNER_ARCH.png"

@@ -14,8 +14,8 @@ internal sealed partial class MainWindow
         if (area.Width <= 24 || area.Height <= 56) return;
         MinWidth = Math.Min(MinWidth, area.Width - 24);
         MinHeight = Math.Min(MinHeight, area.Height - 56);
-        Width = Math.Min(Width, area.Width - 24);
-        Height = Math.Min(Height, area.Height - 56);
+        Width = Math.Min(1360, area.Width - 24);
+        Height = Math.Min(860, area.Height - 56);
     }
 
     private bool _compact;
