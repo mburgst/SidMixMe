@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.2 (unreleased)
+## 0.5.2 (2026-12-28)
 
 - SidMixMe now opens within the desktop work area on a 1024 × 768 display. The toolbar uses two rows in narrow windows. The browser, setlist and tune editor stay side by side.
 - Select a tune to switch between **Mix**, **Effects**, **Beat & key** and **Voices** in the compact editor. Wider windows show all four sections together.
