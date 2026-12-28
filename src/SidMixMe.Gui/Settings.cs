@@ -11,6 +11,20 @@ internal sealed class Settings
     public bool SwapBass { get; set; } = true;
     /// <summary>All tunes of a mix at the median of their tempos instead of each at its own.</summary>
     public bool MedianTempo { get; set; }
+    public int MaxTempoPercent { get; set; }
+    public int CacheGiB { get; set; } = 20;
+    public List<string> Recent { get; set; } = [];
+
+    public void Remember(string path)
+    {
+        string full = Path.GetFullPath(path);
+        Recent.RemoveAll(p => SamePath(p, full));
+        Recent.Insert(0, full);
+        if (Recent.Count > 10) Recent.RemoveRange(10, Recent.Count - 10);
+    }
+
+    private static bool SamePath(string a, string b) =>
+        string.Equals(a, b, OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
     /// <summary>Seconds that a mix made of the setlist plays of each tune at most; 0 for whole tunes.</summary>
     public int MostSeconds { get; set; } = 180;
@@ -22,8 +36,9 @@ internal sealed class Settings
     [System.Text.Json.Serialization.JsonIgnore]
     public Mixing.AutoMixOptions Defaults
     {
-        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo);
-        set => (MostSeconds, BlendBars, SwapBass, MedianTempo) = (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo);
+        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent);
+        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent) =
+            (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent);
     }
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
@@ -38,6 +53,8 @@ internal sealed class Settings
         if (!settings.Defaults.IsValid)
             settings.Defaults = new();
         settings.Folders ??= [];
+        settings.Recent = [.. (settings.Recent ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)).Take(10)];
+        if (settings.CacheGiB is not (1 or 5 or 10 or 20 or 50)) settings.CacheGiB = 20;
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         settings.HvscFolder ??= new[] { @"C:\C64\C64Music", @"C:\HVSC\C64Music", Path.Combine(home, "C64Music"), Path.Combine(home, "HVSC", "C64Music") }
             .FirstOrDefault(Directory.Exists);
@@ -49,7 +66,9 @@ internal sealed class Settings
         try
         {
             Directory.CreateDirectory(AppFolders.Data);
-            File.WriteAllText(FilePath, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            string temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+            File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
+            File.Move(temp, FilePath, overwrite: true);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {

@@ -67,13 +67,17 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 ## Your first mix
 
 1. Choose **Add SID files…** (Ctrl+I) and pick one or more files, or drop them into the empty window. To browse a collection, choose **Folders…** and add your HVSC or personal folders. **Listen** previews a search result. Double-click to add it to the setlist.
-2. Drag the setlist into order or use **Best order**. Right-click a tune to pick another song. **Fits** puts matches for the selected timeline tune or the last tune in your setlist first.
+2. Drag the setlist into order or use **Best order**. Use **…** beside a tune (F2) to pin its position or give it an individual length. Right-click a tune to pick another song. **Fits** puts matches for the selected timeline tune or the last tune in your setlist first.
 3. Choose **Glide** or **Median** below the timeline. **Options…** sets the maximum length per tune, the number of bars in each transition and the bass swap.
 4. Press **Make the mix**. Once a timeline exists, this button becomes **Rebuild mix** and replaces it with a new mix from the setlist. Ctrl+Z reverses the entire operation.
-5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. Click its title to edit it. Click an empty lane to return to the overview.
+5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. **Transitions** (Ctrl+T) lists every pair and explains any warnings. Choose **Loop** to repeat the transition while editing. Space stops the preview.
 6. Save a `.sidmix` to continue later or choose **Export…** for audio or a portable project.
 
 **Example mixes…** offers five arrangements to try with your HVSC. They contain no music.
+
+**Best order** keeps the first tune and every pinned position (•) in place. Each occurrence of a tune
+can have its own setting. Choose the project length, the whole tune or a limit in seconds of source
+music. Playback time can differ because of tempo changes, phrase boundaries and overlaps.
 
 ### Small screens
 
@@ -93,6 +97,11 @@ transition gradually moves from 94 to 120. **Median** targets 120 BPM for all th
 Half and double time count as equivalent. The cyan BPM display follows the playhead,
 including tempo curves. During an overlap it follows the tune with the highest voice gain.
 
+**Options… → Tempo limit** restricts automatic changes to ±6%, ±10% or ±15% of each
+tune's original tempo. **Unlimited** preserves the previous behaviour. At ±15%, 94 and
+120 BPM can meet in time. At ±10%, their ranges have no common tempo, so the mix
+uses a short free fade. The transition list shows where and why this happens.
+
 To apply new settings to an existing timeline, use **Blend all**. This keeps speeds
 set by hand. **Reset** (R) restores the selected tune. **Reset all tempos** (Shift+R)
 restores the original speeds and switches the project back to Glide. Both keep existing
@@ -111,6 +120,17 @@ the setlist order, length limit, tempo mode, transition length and bass swap. Ol
 without these settings use your local defaults. The tunes belong to their authors, so
 mind whom you pass them to.
 
+**Recent** (Ctrl+Shift+O) lists the last ten projects. An imported package opens from
+its unpacked folder the next time. Package import and export run in the background.
+Use **Cancel** next to the progress bar to stop. Export takes a snapshot, so edits made
+during packing stay in the editor. Opening a package also protects edits made during import.
+
+SidMixMe keeps up to five local autosaves of unsaved changes, checking every two minutes.
+If the app closes unexpectedly, the next normal start offers recovery. Choose a version
+to open as a new mix, then save it under a new name. **Recent → Recover an autosave…**
+also opens the backups. Saving or deliberately discarding changes clears the session's backups.
+Autosaves contain the project and paths to the tunes. Keep the SID files in place.
+
 ![Searching the collection](docs/images/search.png)
 
 Everything works by mouse and by key. F1 shows all keys, a right-click on a tune what can
@@ -127,6 +147,9 @@ be done with it. The ones to begin with:
 | L | loop four bars; after 4, Shift+Left and Right change its length, Alt+Up and Down the repeats |
 | M, S; Alt+1 to 8 | mute and solo the tune; a voice, with Shift solo |
 | X, P | blend in, hear the transition |
+| Shift+P, Ctrl+T | repeat a transition, review all transitions |
+| F2 in the setlist | edit tune length and pin position |
+| Ctrl+Shift+O | recent projects and recovery |
 | Ctrl+I, Ctrl+M | add SID files to the setlist, make or rebuild the mix |
 | R, Shift+R | restore original tempo for one tune or all tunes |
 | H, K, E | match the beat, match the key, chip sound |
@@ -150,8 +173,11 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
 - **Preview.** A tune can be played while it is still being rendered. After a change of
   tempo a stretched preview plays until the exact rendering is ready. The export always
   waits for the exact one.
-- **Space.** Renderings are kept, 20 GB at most, in `SidMixMe/cache` below the local
-  application data. The variable `SIDMIXME_DIR` moves that folder.
+- **Audio and cache.** Click the audio status at the bottom right for each tune's progress,
+  any errors and the cache limit (1–50 GiB, default 20 GiB). The counts cover distinct
+  renderings, including originals and tempo or pitch changes. Files in use may temporarily
+  exceed the limit. The cache lives in `SidMixMe/cache` below the local application data.
+  The variable `SIDMIXME_DIR` moves that folder.
 - **Rights.** The music belongs to its composers. Ask them before you publish a mix.
 
 ## How it works

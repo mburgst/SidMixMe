@@ -105,6 +105,13 @@ public sealed class Clip
     /// <summary>Seconds of the tune that are recorded.</summary>
     public double Length { get; set; }
 
+    /// <summary>Setlist override. Null follows the project, zero means the whole tune.</summary>
+    public int? MaxSeconds { get; set; }
+
+    /// <summary>Keep this setlist entry in its slot when choosing the best order.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Pinned { get; set; }
+
     public double Start { get; set; }
     public int Lane { get; set; }
     public double In { get; set; }
@@ -199,8 +206,11 @@ public sealed class Clip
         foreach (Track track in Tracks.Where(t => t.Loop is not null))
             track.Loop = new VoiceLoop(Move(track.Loop!.From), Move(track.Loop.To), Move(track.Loop.Until));
         Cues = [.. Cues.Select(Move)];
-        BlendMark? Moved(BlendMark? mark) => mark is null ? null : new BlendMark(Move(mark.From), Move(mark.To), mark.WasOut is double was ? Move(was) : null,
-            mark.Tempo is null ? null : new Glide(Move(mark.Tempo.From), Move(mark.Tempo.To), [.. mark.Tempo.Was.Select(p => p with { At = Move(p.At) })]));
+        BlendMark? Moved(BlendMark? mark) => mark is null ? null : mark with
+        {
+            From = Move(mark.From), To = Move(mark.To), WasOut = mark.WasOut is double was ? Move(was) : null,
+            Tempo = mark.Tempo is null ? null : new Glide(Move(mark.Tempo.From), Move(mark.Tempo.To), [.. mark.Tempo.Was.Select(p => p with { At = Move(p.At) })])
+        };
         (FadeIn, FadeOut) = (Moved(FadeIn), Moved(FadeOut));
         Loop = loop;
     }
@@ -261,11 +271,12 @@ public sealed class Mix
         {
             if (clip is null || clip.Tracks.Exists(t => t is null))
                 throw new InvalidDataException("The project has an empty tune or voice entry.");
-            if (!(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
+            if (clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
                 || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
                 || clip.Sound is { IsValid: false }
+                || clip.FadeIn?.Timed is { IsValid: false } || clip.FadeOut?.Timed is { IsValid: false }
                 || clip.Curves.Concat(clip.Tracks.Select(t => t.Volume)).Any(c => c.Points.Exists(InvalidPoint))
                 || clip.FadeIn?.Tempo?.Was.Exists(InvalidPoint) == true || clip.FadeOut?.Tempo?.Was.Exists(InvalidPoint) == true
                 || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))

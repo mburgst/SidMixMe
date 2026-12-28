@@ -15,8 +15,8 @@ public static class MixExport
     /// </summary>
     public static async Task ToFile(Mix mix, StemService stems, string path, Action<string, double>? progress, CancellationToken cancel)
     {
-        await stems.Finish(mix.Clips, done => progress?.Invoke("Rendering voices", done), cancel);
-        MixPlan plan = MixPlan.Create(mix, stems);
+        ClipSound[] sounds = await stems.FinalSounds(mix.Clips, done => progress?.Invoke("Rendering voices", done), cancel);
+        MixPlan plan = MixPlan.FromSounds(mix, sounds);
         long frames = (long)Math.Ceiling(plan.Length * Player.SampleRate);
         if (frames == 0)
             throw new InvalidOperationException("The mix is empty.");

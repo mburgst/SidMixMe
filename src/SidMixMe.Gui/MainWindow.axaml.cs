@@ -52,7 +52,11 @@ internal sealed partial class MainWindow : Window
 
         _document.Changed += ShowState;
         _document.Failed += Say;
-        _document.Player.Stopped += error => Dispatcher.UIThread.Post(() => { if (error is not null) Say(error); });
+        _document.Player.Stopped += error => Dispatcher.UIThread.Post(() =>
+        {
+            if (!_closing && !_document.Player.IsAuditioning) _document.Stems.Audition(null);
+            if (error is not null) Say(error);
+        });
         Timeline.Hint += Say;
         Timeline.ViewChanged += ShowScroll;
         Timeline.SizeChanged += (_, _) => ShowScroll();
@@ -61,6 +65,8 @@ internal sealed partial class MainWindow : Window
         _browser.Grown += () => Dispatcher.UIThread.Post(Search);
 
         WireTools();
+        WireProjects();
+        WireAudio();
         WireBrowser();
         WireSetlist();
         WireInspector();
@@ -72,7 +78,7 @@ internal sealed partial class MainWindow : Window
         AddHandler(Button.ClickEvent, (_, _) => { if (_byMouse) Timeline.Focus(); }, handledEventsToo: true);
 
         _tick.Tick += (_, _) => Tick();
-        Opened += (_, _) =>
+        Opened += async (_, _) =>
         {
             // The window answers although other programs, or our own renderings, keep the computer busy.
             Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
@@ -86,8 +92,9 @@ internal sealed partial class MainWindow : Window
             if (file is not null)
             {
                 if (Path.GetExtension(file).Equals(".sid", StringComparison.OrdinalIgnoreCase)) AddToSetlist(file, null);
-                else if (_document.Open(file)) ShowProject();
+                else await OpenProject(file);
             }
+            else await OfferRecovery();
         };
         Closing += OnClosing;
         Closed += (_, _) =>
@@ -95,6 +102,8 @@ internal sealed partial class MainWindow : Window
             _tick.Stop();
             _typing.Stop();
             _tapped.Stop();
+            _autosave.Stop();
+            ClearRecovery();
             _export?.Cancel();
             _browser.Dispose();
             _document.Dispose();
@@ -187,7 +196,7 @@ internal sealed partial class MainWindow : Window
         {
             if (_cursor >= player.Plan.Length - 0.05)
                 _cursor = 0;
-            player.Play(_cursor);
+            PlayAt(_cursor);
             ShowCursor();
         }
     }
@@ -205,7 +214,8 @@ internal sealed partial class MainWindow : Window
         _cursor = seconds;
         ShowCursor();
         if (_document.Player.IsPlaying)
-            _document.Player.Play(seconds);
+            PlayAt(seconds);
+        else Prioritize();
     }
 
     private void Tick()
@@ -231,8 +241,8 @@ internal sealed partial class MainWindow : Window
             LiveTempo.Text = player.IsAuditioning ? "Preview" : player.Plan.BpmAt(_cursor) is double tempo ? $"{tempo:F1} BPM" : "— BPM";
         if (_ticks % 8 == 0)
         {
-            if (_document.Mix.Clips.Any(c => _document.Stems.Peek(c) is { Error: null, Sound: not { IsLive: false } }))
-                Timeline.InvalidateVisual();
+            if (player.IsPlaying) Prioritize();
+            ShowRenderStatus();
         }
         if (_ticks % 15 == 0)
             RefreshFacts();
@@ -255,6 +265,7 @@ internal sealed partial class MainWindow : Window
         VerticalBar.LargeChange = Timeline.Bounds.Height * 0.8;
         VerticalBar.Value = Timeline.OffsetY;
         PlayheadLine.MoveTo(Timeline.ToX(_cursor));
+        Prioritize();
     }
 
     private void OnKey(object? sender, KeyEventArgs e)
@@ -266,7 +277,9 @@ internal sealed partial class MainWindow : Window
         Action? always = e.Key switch
         {
             Key.S when control && !alt => () => _ = Save(shift),
+            Key.O when control && shift && !alt => ShowRecent,
             Key.O when control && !alt => () => _ = Open(),
+            Key.T when control && !alt => ShowTransitions,
             Key.I when control && !alt => () => _ = PickSids(),
             Key.E when control && !alt => () => _ = Export(),
             Key.N when control && !alt => () => _ = New(),
@@ -327,6 +340,7 @@ internal sealed partial class MainWindow : Window
             Key.F => Timeline.ZoomToFit,
             Key.G => () => SnapBox.IsChecked = SnapBox.IsChecked != true,
             Key.X when clip is not null => () => _document.BlendIn(clip),
+            Key.P when clip is not null && shift => () => HearLoop(clip),
             Key.P when clip is not null => () => Hear(clip),
             Key.H when clip is not null => () => _document.MatchLeader(clip),
             Key.R when shift && AllTemposButton.IsEnabled => () => _document.ResetTempo(null),
@@ -428,6 +442,7 @@ internal sealed partial class MainWindow : Window
             menu.Items.Add(new Separator());
             Item("Blend in from the tune before", () => _document.BlendIn(clip), "X", before is not null);
             Item("Hear the way in", () => Hear(clip), "P");
+            Item("Loop transition", () => HearLoop(clip), "Shift+P");
             Item("Match the beat", () => _document.MatchLeader(clip), "H", clip.Bpm is not null && _document.Leader(clip) is not null);
             Item("Original tempo", () => _document.ResetTempo(clip), "R", !MixDocument.HasOwnTempo(clip));
             Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null);
@@ -712,7 +727,7 @@ internal sealed partial class MainWindow : Window
             string[] files = [.. (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>()];
             if (files.FirstOrDefault(f => f.EndsWith(".sidmix", StringComparison.OrdinalIgnoreCase) || ProjectPackage.IsPackage(f)) is { } mix)
             {
-                if (await MayDiscard() && _document.Open(mix)) ShowProject();
+                await OpenProject(mix);
                 return;
             }
             List<string> tunes = [];
@@ -832,7 +847,7 @@ internal sealed partial class MainWindow : Window
     {
         double from = clip.FadeIn is { } fade ? MixDocument.PlaceOf(clip, fade.From) : clip.Start;
         _cursor = Math.Max(0, from - 4);
-        _document.Player.Play(_cursor);
+        PlayAt(_cursor);
         ShowCursor();
     }
 
@@ -1024,11 +1039,9 @@ internal sealed partial class MainWindow : Window
 
     private async Task Open()
     {
-        if (!await MayDiscard())
-            return;
         IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open a mix", FileTypeFilter = [OpenFiles, MixFiles, PackageFiles] });
-        if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path && _document.Open(path))
-            ShowProject();
+        if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path)
+            await OpenProject(path);
     }
 
     private async Task<bool> Save(bool elsewhere)
@@ -1092,38 +1105,7 @@ internal sealed partial class MainWindow : Window
             return;
         }
 
-        if (ProjectPackage.IsPackage(path))
-        {
-            if (_document.Pack(path))
-                Say($"Packed with its tunes: {path}");
-            return;
-        }
-
-        _export = new CancellationTokenSource();
-        ShowSetlistButtons();
-        WorkBar.IsVisible = CancelButton.IsVisible = true;
-        try
-        {
-            // A copy: the mix may be edited while it is written.
-            await MixExport.ToFile(Mix.FromJson(_document.Mix.ToJson()), _document.Stems, path,
-                (what, done) => Dispatcher.UIThread.Post(() => { if (_export is not null) { Say($"{what}…"); WorkBar.Value = done; } }), _export.Token);
-            Say($"Exported: {path}");
-        }
-        catch (OperationCanceledException)
-        {
-            Say("Export cancelled.");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
-        {
-            Say($"Export failed: {e.Message}");
-        }
-        finally
-        {
-            _export.Dispose();
-            _export = null;
-            ShowSetlistButtons();
-            WorkBar.IsVisible = CancelButton.IsVisible = false;
-        }
+        await ExportProject(path);
     }
 
     /// <summary>Asks about unsaved changes; true when the mix may go.</summary>
@@ -1156,12 +1138,17 @@ internal sealed partial class MainWindow : Window
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_closing || !_document.IsModified)
+        if (_closing || (!_document.IsModified && _fileWork is null))
         {
             _closing = true;
             return;
         }
         e.Cancel = true;
+        if (_fileWork is { } running)
+        {
+            _export?.Cancel();
+            await running.Task;
+        }
         if (await MayDiscard())
         {
             _closing = true;

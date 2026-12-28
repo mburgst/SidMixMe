@@ -15,7 +15,7 @@ using SidMixMe.Sid;
 using Avalonia.Media.Imaging;
 
 /// <summary>Works the real window with mouse and keys, without a screen, and saves pictures of it.</summary>
-internal static class GuiChecks
+internal static partial class GuiChecks
 {
     private static int _failures;
     private static string _folder = "";
@@ -719,6 +719,7 @@ internal static class GuiChecks
         Wait(0.2);
         Picture("20-glide");
         SmallScreen(timeline, document);
+        EditorFeatures(timeline, document);
         string before = document.Mix.ToJson();
         using var cancel = new CancellationTokenSource();
         Task stopped = document.MakeMix((_, _) => cancel.Cancel(), cancel.Token);
@@ -732,6 +733,7 @@ internal static class GuiChecks
             File.WriteAllText(invalid, json);
             Check("invalid project data leaves the editor intact", !document.Open(invalid) && !document.Mix.Tunes.Any());
         }
+        ProjectSafety(document, path);
     }
 
     private static bool Inside(Control child, Control parent) =>
@@ -749,7 +751,8 @@ internal static class GuiChecks
         var editor = Named<ScrollViewer>("Inspector");
         var controls = new[] { "PlayButton", "ToStartButton", "MoveMode", "SnapBox", "UndoButton", "FitButton",
             "HelpButton", "ExportButton", "TempoChoice", "AllTemposButton", "FilesButton", "FoldersButton",
-            "SearchBox", "AddButton", "MakeMixButton", "SortButton", "DropButton", "SetlistBox", "StatusText" };
+            "SearchBox", "AddButton", "MakeMixButton", "SortButton", "DropButton", "SetlistBox", "StatusText",
+            "RenderButton", "RecentButton", "TransitionsButton" };
         foreach (var (w, h) in new[] { (1024, 768), (1000, 660), (960, 600) })
         {
             _window.Width = w;

@@ -1,14 +1,19 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Text;
+using SharpCompress.Common;
+using SharpCompress.Writers.SevenZip;
 using SidMixMe.Files;
+using SidMixMe.Mixing;
 
-/// <summary>Reads the exported formats back, with nothing of the program's own code.</summary>
+/// <summary>Checks project packages and reads back exported audio with independent decoders.</summary>
 internal static class FileChecks
 {
     private const int Rate = 44100;
 
     public static void Run(Action<string, bool> check, string? keep = null)
     {
+        Packages(check).GetAwaiter().GetResult();
         var random = new Random(3);
         (string Name, int Frames, Func<int, (double, double)> Sound)[] sounds =
         [
@@ -56,6 +61,81 @@ internal static class FileChecks
                 catch (Exception e) when (e is InvalidDataException or IndexOutOfRangeException) { problem = ", " + e.Message; }
                 check($"FLAC, {width} bits, {name}: the same samples, {100.0 * file.Length / (44 + samples.Length * width / 8):F0} % of the size{problem}", back.AsSpan().SequenceEqual(samples));
             }
+        }
+    }
+
+    private static async Task Packages(Action<string, bool> check)
+    {
+        string folder = Directory.CreateTempSubdirectory("sidmixme-packages-").FullName;
+        try
+        {
+            string package = Path.Combine(folder, "Travel.7z"), tune = Path.Combine(folder, "tone.sid");
+            byte[] data = [.. MixChecks.Tune(beat: false), .. new byte[140000]];
+            File.WriteAllBytes(tune, data);
+            var mix = new Mix { Setlist = [new Clip { File = tune, Title = "Tone", Length = 30, Out = 30 }] };
+            string before = mix.ToJson();
+            File.WriteAllText(package, "old package");
+            File.WriteAllText(package + ".tmp", "unrelated");
+            string previous = Path.Combine(folder, "Travel");
+            Directory.CreateDirectory(previous);
+            string marker = Path.Combine(previous, "Travel.sidmix");
+            File.WriteAllText(marker, "earlier import");
+            string[] Contents() => [.. Directory.GetFileSystemEntries(folder, "*", SearchOption.AllDirectories).Order()];
+            string[] start = Contents();
+            bool Untouched() => File.ReadAllText(package + ".tmp") == "unrelated" && File.ReadAllText(marker) == "earlier import";
+
+            static async Task<bool> CancelDuringWrite(Func<Action<string, double>, CancellationToken, Task> work)
+            {
+                using var stop = new CancellationTokenSource();
+                try
+                {
+                    await work((_, done) => { if (done is > 0.25 and < 1) stop.Cancel(); }, stop.Token);
+                    return false;
+                }
+                catch (OperationCanceledException) when (stop.IsCancellationRequested) { return true; }
+            }
+
+            check("cancelling while packing keeps the old archive and neighbours, with no temporary file",
+                await CancelDuringWrite((report, token) => ProjectPackage.ExportAsync(package, mix, null, report, token))
+                && File.ReadAllText(package) == "old package" && Untouched() && Contents().SequenceEqual(start));
+
+            var steps = new List<double>();
+            bool Progress() => steps is [0, _, .., 1] && steps.SequenceEqual(steps.Order());
+            await ProjectPackage.ExportAsync(package, mix, null, (_, done) => steps.Add(done));
+            check("packing reports progress, leaves the input mix alone and replaces only the chosen file",
+                Progress() && before == mix.ToJson() && Untouched() && Contents().SequenceEqual(start));
+            byte[] packed = File.ReadAllBytes(package);
+            check("cancelling while unpacking leaves no partial folder or changes to a previous import",
+                await CancelDuringWrite((report, token) => ProjectPackage.ImportAsync(package, report, token))
+                && Contents().SequenceEqual(start) && Untouched() && packed.SequenceEqual(File.ReadAllBytes(package)));
+
+            steps.Clear();
+            string[] opened = await Task.WhenAll(ProjectPackage.ImportAsync(package, (_, done) => steps.Add(done)), ProjectPackage.ImportAsync(package));
+            check("concurrent imports report progress and unpack complete setlists to separate folders",
+                Progress() && Untouched() && opened[0] != opened[1] && Directory.GetDirectories(folder).Length == 3
+                && opened.All(path => File.ReadAllBytes(MixFile.Load(path, null).Setlist.Single().File).SequenceEqual(data)));
+
+            string bad = Path.Combine(folder, "bad.7z");
+            async Task<bool> Rejected(string json, params string[] other)
+            {
+                using (var file = File.Create(bad))
+                using (var writer = new SevenZipWriter(file, new SevenZipWriterOptions(CompressionType.LZMA2)))
+                {
+                    foreach (string name in other)
+                        writer.Write(name, new MemoryStream(data), null);
+                    writer.Write("bad.sidmix", new MemoryStream(Encoding.UTF8.GetBytes(json)), null);
+                }
+                string[] expected = Contents();
+                try { await ProjectPackage.ImportAsync(bad); }
+                catch (InvalidDataException) { return Contents().SequenceEqual(expected) && Untouched(); }
+                return false;
+            }
+            check("bad mix JSON leaves no unpacked tunes", await Rejected("{", "tunes/own/good.sid"));
+            check("case variants cannot silently overwrite a tune", await Rejected(before, "tunes/own/one.sid", "tunes/own/ONE.sid"));
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
         }
     }
 

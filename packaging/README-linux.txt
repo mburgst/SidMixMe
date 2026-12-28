@@ -18,7 +18,9 @@ C64 ROMs
       kernal-901227-03.bin   basic-901226-01.bin   chargen-901225-01.bin
 
 Where things are kept
-  Rendered tunes are kept so that they load at once, 20 GB at most, in
+  Click the audio status at the bottom right to change the cache limit.
+  The default is 20 GiB. Active files may temporarily exceed the limit.
+  Rendered tunes are stored in
     ~/.local/share/SidMixMe/cache
 
 Licence

@@ -312,7 +312,7 @@ internal sealed class TimelineView : Control
     private void DrawClip(DrawingContext context, Clip clip, Rect area)
     {
         bool selected = clip.Id == _document!.SelectedId;
-        ClipSound sound = _document.Stems.Peek(clip);
+        ClipSound sound = _document.Stems.Inspect(clip);
         if (sound.Sound is { } stems)
         {
             SamplesOf[clip.File + "|" + clip.Song] = stems.HasSamples;
@@ -324,7 +324,7 @@ internal sealed class TimelineView : Control
         context.FillRectangle(selected ? colours.SelectedBack : colours.Back, area);
         var time = new TimeMap(clip.Speed, clip.Tempo);
         double heardIn = time.ToHeard(clip.In);
-        StemSet? original = sound.IsExact ? _document.Stems.Peek(Plain(clip)).Sound : sound.Sound;
+        StemSet? original = sound.IsExact ? _document.Stems.Inspect(Plain(clip)).Sound : sound.Sound;
         bool voiceSolo = clip.Tracks.Any(t => t.Solo);
         bool anySolo = _document.Mix.Clips.Any(c => c.Solo);
         bool clipOn = !clip.Mute && (!anySolo || clip.Solo);
@@ -566,8 +566,8 @@ internal sealed class TimelineView : Control
         x += detail.Width + 10;
         if (sound.Error is { } error)
             context.DrawText(Format(error, 11, ErrorText), new Point(x, strip.Y + 3));
-        else if (sound.Sound is not { IsLive: false })
-            context.DrawText(Format($"rendering {sound.Progress:P0}", 11, Accent), new Point(x, strip.Y + 3));
+        else if (!sound.IsFinal)
+            context.DrawText(Format(MainWindow.RenderLabel(sound), 11, Accent), new Point(x, strip.Y + 3));
     }
 
     private static void DrawButton(DrawingContext context, Rect at, string letter, bool on, IBrush color)

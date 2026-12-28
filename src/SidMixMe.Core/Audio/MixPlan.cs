@@ -77,7 +77,14 @@ public sealed class MixPlan
         return bpm;
     }
 
-    public static MixPlan Create(Mix mix, StemService stems) => Create(mix, stems.Get);
+    public static MixPlan Create(Mix mix, StemService stems, bool preview = false) =>
+        FromSounds(mix, stems.Prepare(mix.Clips, preview));
+
+    internal static MixPlan FromSounds(Mix mix, ClipSound[] sounds)
+    {
+        int index = 0;
+        return Create(mix, _ => sounds[index++]);
+    }
 
     public static MixPlan Create(Mix mix, Func<Clip, ClipSound> soundOf)
     {

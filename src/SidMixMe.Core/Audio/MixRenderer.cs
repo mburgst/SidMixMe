@@ -141,7 +141,8 @@ public sealed class MixRenderer(int sampleRate)
     /// <summary>Reads a track along its pieces, step seconds from sample to sample.</summary>
     private void Read(ClipPlan clip, TrackPlan track, double position, double step, Span<float> target)
     {
-        ReadOnlySpan<short> samples = clip.Sound.Track(track.Index);
+        using StemSet.TrackRead read = clip.Sound.ReadTrack(track.Index);
+        ReadOnlySpan<short> samples = read.Samples;
         double rate = clip.Sound.SamplesPerSecond;
         int done = 0;
         while (done < target.Length)

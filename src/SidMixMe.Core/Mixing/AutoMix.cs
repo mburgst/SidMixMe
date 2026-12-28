@@ -22,7 +22,9 @@ public static class AutoMix
             Clip clip = setlist[i].Copy();
             clip.Id = Guid.NewGuid().ToString("N");
             double end = Math.Clamp(ends[i], Math.Min(10, clip.Length), clip.Length);
-            double wanted = Math.Min(end, most ?? end);
+            double limit = clip.MaxSeconds switch { null => most is > 0 ? most.Value : end, 0 => end, int own => own };
+            double wanted = Math.Min(end, clip.In + limit);
+            (clip.Pinned, clip.MaxSeconds) = (false, null);
             clip.Out = wanted;
             // Align an outgoing transition or a deliberate cut to a phrase. Leave
             // the natural ending of the final tune intact, including a short coda.
@@ -73,10 +75,10 @@ public static class AutoMix
         return Math.Min(recording.Seconds, (last - recording.StartCycle) / recording.CpuHz + 2);
     }
 
-    /// <summary>The order in which tempo and key change least. The first tune stays the first.</summary>
+    /// <summary>Keep the first tune and pinned slots. Minimise changes of tempo and key between the rest.</summary>
     public static List<Clip> InBestOrder(IReadOnlyList<Clip> tunes)
     {
-        if (tunes.Count < 3)
+        if (tunes.Count < 3 || tunes.Skip(1).Count(c => !c.Pinned) < 2)
             return [.. tunes];
         // Parse each key once. This table has at most 24 keys and "unknown",
         // regardless of the number of tunes in the setlist.
@@ -105,9 +107,22 @@ public static class AutoMix
         }
 
         // From each to the one that follows best, then improved by turning parts around and moving single tunes.
-        List<int> order = [0], left = [.. Enumerable.Range(1, tunes.Count - 1)];
-        while (left.Count > 0)
+        // Work by position throughout: several entries may name the very same SID.
+        List<int> order = [0], left = [];
+        int[] pins = new int[tunes.Count];
+        for (int i = 1; i < tunes.Count; i++)
         {
+            pins[i] = pins[i - 1] + (tunes[i].Pinned ? 1 : 0);
+            if (!tunes[i].Pinned)
+                left.Add(i);
+        }
+        while (order.Count < tunes.Count)
+        {
+            if (tunes[order.Count].Pinned)
+            {
+                order.Add(order.Count);
+                continue;
+            }
             int next = left.MinBy(t => Cost(order[^1], t));
             left.Remove(next);
             order.Add(next);
@@ -121,8 +136,17 @@ public static class AutoMix
             for (int i = 1; i < order.Count; i++)
                 for (int j = 1; j < order.Count; j++)
                 {
-                    if (i == j) continue;
-                    if (i < j)
+                    if (i == j || tunes[i].Pinned || tunes[j].Pinned) continue;
+                    if (pins[i] != pins[j])
+                    {
+                        // Across a pin we may exchange the two entries, but never shift the run.
+                        if (i > j) continue;
+                        double before = Edge(i - 1, i) + Edge(i, i + 1) + Edge(j - 1, j) + Edge(j, j + 1);
+                        double after = Edge(i - 1, j) + Edge(j, i + 1) + Edge(j - 1, i) + Edge(i, j + 1);
+                        if (after >= before - 1e-9) continue;
+                        (order[i], order[j]) = (order[j], order[i]);
+                    }
+                    else if (i < j)
                     {
                         double before = Edge(i - 1, i) + Edge(j, j + 1);
                         double after = Edge(i - 1, j) + Edge(i, j + 1);

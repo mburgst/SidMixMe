@@ -123,6 +123,7 @@
       <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
         <Button x:Name="NewButton" Classes="tool" Content="New" ToolTip.Tip="Start an empty mix (Ctrl+N)" />
         <Button x:Name="OpenButton" Classes="tool" Content="Open…" ToolTip.Tip="A mix, or a project packed as 7z (Ctrl+O)" />
+        <Button x:Name="RecentButton" Classes="tool" Content="Recent" ToolTip.Tip="Recent projects and autosaves (Ctrl+Shift+O)" />
         <Button x:Name="SaveButton" Classes="tool" Content="Save" ToolTip.Tip="Ctrl+S; with Shift under another name" />
         <Button x:Name="ExportButton" Classes="tool" Content="Export…" ToolTip.Tip="Write the mix as WAV, FLAC or MP3, or pack it with its tunes as 7z (Ctrl+E)" />
         <Button x:Name="HelpButton" Classes="tool" Content="?" ToolTip.Tip="What keys and mouse do (F1)" />
@@ -153,7 +154,10 @@
           <TextBlock x:Name="LiveTempo" Grid.Column="1" Width="92" Foreground="#5CE1FF" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip.Tip="Tempo at the playhead, including curves and transitions" />
           <TextBlock Grid.Column="2" Text="Mix tempo" VerticalAlignment="Center" />
           <ComboBox x:Name="TempoChoice" Grid.Column="3" Width="140" ToolTip.Tip="Used by Make the mix and Blend all. R resets one tune, Shift+R resets all." />
-          <TextBlock x:Name="TempoHint" Grid.Column="4" Classes="soft" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <DockPanel Grid.Column="4">
+            <Button x:Name="TransitionsButton" Classes="tool" Content="Transitions" DockPanel.Dock="Right" ToolTip.Tip="Review transitions and loop a preview (Ctrl+T)" />
+            <TextBlock x:Name="TempoHint" Classes="soft" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,6,0" />
+          </DockPanel>
           <Button x:Name="BlendAllButton" Grid.Column="5" Classes="tool" Content="Blend all" ToolTip.Tip="Apply the transition and tempo settings to the current timeline. Manually set speeds are kept." />
           <Button x:Name="AllTemposButton" Grid.Column="6" Classes="tool" Content="Reset all tempos" ToolTip.Tip="Restore original tempos and return this project to Glide (Shift+R). Undo with Ctrl+Z." />
         </Grid>
@@ -219,19 +223,21 @@
             <TextBlock x:Name="SetlistFacts" Classes="soft" VerticalAlignment="Center" Margin="8,0,4,0" TextTrimming="CharacterEllipsis" />
           </DockPanel>
           <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
-            <Button x:Name="SortButton" Classes="tool" Content="Best order" Padding="5,3" FontSize="13" ToolTip.Tip="Put tunes beside each other that go together in tempo and key. The first one stays the first." />
+            <Button x:Name="SortButton" Classes="tool" Content="Best order" Padding="5,3" FontSize="13" ToolTip.Tip="Sort by tempo and key. The first tune and pinned positions stay in place." />
             <Button x:Name="OptionsButton" Classes="tool" Content="Options…" Padding="5,3" FontSize="13" ToolTip.Tip="Set tune length, tempo, transition length and bass swap">
               <Button.Flyout>
                 <Flyout Placement="TopEdgeAlignedLeft">
-                  <Grid ColumnDefinitions="Auto,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8">
+                  <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8">
                     <TextBlock Text="Each tune" VerticalAlignment="Center" />
                     <ComboBox x:Name="LengthBox" Grid.Column="1" HorizontalAlignment="Stretch" />
                     <TextBlock Grid.Row="1" Text="Tempo" VerticalAlignment="Center" />
                     <ComboBox x:Name="MixTempoBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" />
-                    <TextBlock Grid.Row="2" Text="Transitions" VerticalAlignment="Center" />
-                    <ComboBox x:Name="MixBarsBox" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" />
-                    <CheckBox x:Name="MixSwapBassBox" Grid.Row="3" Grid.Column="1" Content="Swap bass" ToolTip.Tip="The basses change over in the middle, so that never two play at once" />
-                    <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Classes="soft" Width="330" HorizontalAlignment="Left" TextWrapping="Wrap" Text="Rebuild mix replaces the timeline with the setlist. Blend all applies tempo and transitions to the existing mix. Ctrl+Z undoes either action." />
+                    <TextBlock Grid.Row="2" Text="Tempo limit" VerticalAlignment="Center" />
+                    <ComboBox x:Name="LimitBox" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" ToolTip.Tip="Limit automatic speed changes. Tunes with no common tempo fade without beat matching." />
+                    <TextBlock Grid.Row="3" Text="Transitions" VerticalAlignment="Center" />
+                    <ComboBox x:Name="MixBarsBox" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" />
+                    <CheckBox x:Name="MixSwapBassBox" Grid.Row="4" Grid.Column="1" Content="Swap bass" ToolTip.Tip="The basses change over in the middle, so that never two play at once" />
+                    <TextBlock Grid.Row="5" Grid.ColumnSpan="2" Classes="soft" Width="330" HorizontalAlignment="Left" TextWrapping="Wrap" Text="Rebuild mix replaces the timeline. Blend all applies these tempo and transition settings to the current mix. Undo either with Ctrl+Z." />
                   </Grid>
                 </Flyout>
               </Button.Flyout>
@@ -244,10 +250,11 @@
             <ListBox x:Name="SetlistBox" Background="Transparent">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="gui:SetlistRow">
-                  <Grid ColumnDefinitions="22,*,Auto" ColumnSpacing="4" Background="Transparent" ToolTip.Tip="{Binding Tip}">
+                  <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4" Background="Transparent" ToolTip.Tip="{Binding Tip}">
                     <TextBlock Text="{Binding Number}" Classes="soft" VerticalAlignment="Center" />
                     <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="2" Text="{Binding Facts}" Classes="soft" VerticalAlignment="Center" />
+                    <Button Grid.Column="3" Content="…" Padding="4,0" MinHeight="0" Height="20" Click="EditListed" ToolTip.Tip="Set this tune's play time or pin its position (F2)" />
                   </Grid>
                 </DataTemplate>
               </ListBox.ItemTemplate>
@@ -303,7 +310,7 @@
                 <WrapPanel x:Name="BlendTools" ItemSpacing="6" LineSpacing="4">
                   <Button x:Name="BlendButton" Classes="tool accent" Content="Blend in" ToolTip.Tip="Let the tune before pass into this one, bar on bar and faded; the tempo glides from one to the other (X). Cues say where, if there are any." />
                   <ComboBox x:Name="BarsBox" MinWidth="82" ToolTip.Tip="Length of the transition" />
-                  <Button x:Name="HearButton" Classes="tool" Content="Hear it" ToolTip.Tip="Play from shortly before this tune comes in (P)" />
+                  <Button x:Name="HearButton" Classes="tool" Content="Hear it" ToolTip.Tip="Hear this transition (P). Shift+P repeats it. Space stops playback." />
                   <CheckBox x:Name="SwapBassBox" Classes="tool" Content="Swap bass" ToolTip.Tip="The basses change over in the middle, so that never two play at once" />
                 </WrapPanel>
                 <Grid x:Name="TuneControls" ColumnDefinitions="80,*,1*,56" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="4" RowSpacing="2">
@@ -364,10 +371,11 @@
       </Border>
     </Grid>
 
-    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8" Margin="2,4,2,0">
+    <Grid Grid.Row="4" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="8" Margin="2,4,2,0">
       <TextBlock x:Name="StatusText" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
       <ProgressBar x:Name="WorkBar" Grid.Column="1" Width="160" Height="6" MinWidth="0" Maximum="1" IsVisible="False" VerticalAlignment="Center" />
-      <Button x:Name="CancelButton" Grid.Column="2" Content="Cancel" IsVisible="False" Padding="8,2" />
+      <Button x:Name="CancelButton" Grid.Column="2" Content="Cancel" IsVisible="False" Padding="8,1" MinHeight="0" />
+      <Button x:Name="RenderButton" Grid.Column="3" Padding="6,1" MinHeight="0" FontSize="12" Content="Audio &amp; cache" ToolTip.Tip="Audio quality, rendering progress, errors and cache settings" />
     </Grid>
   </Grid>
   </LayoutTransformControl>

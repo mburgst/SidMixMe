@@ -22,10 +22,12 @@ internal static class MixChecks
         {
             Times();
             Tempos(NewClip("none", 120));
+            TransitionChecks.Run(Check);
             Pieces();
             Effects();
             Quality();
             AudioChecks.Run(Check, folder);
+            PlaybackLoopChecks.Run(Check);
             FileChecks.Run(Check, keep);
             string tone = Path.Combine(folder, "tone.sid"), beat = Path.Combine(folder, "beat.sid");
             File.WriteAllBytes(tone, Tune(beat: false));

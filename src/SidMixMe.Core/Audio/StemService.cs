@@ -1,8 +1,10 @@
 using System.Collections.Concurrent;
 using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using SidMixMe.Interop;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -13,30 +15,86 @@ namespace SidMixMe.Audio;
 /// <param name="IsFinal">Nothing better is on its way.</param>
 public sealed record ClipSound(StemSet? Sound, bool IsExact, bool IsFinal, double Progress, string? Error);
 
+/// <summary>Counts distinct original and transformed renderings, including cache hits.</summary>
+public readonly record struct RenderStatus(int Ready, int Running, int Queued, int Failed, long CacheBytes, long RecordingBytes)
+{
+    public int Total => Ready + Running + Queued + Failed;
+}
+
 /// <summary>
-/// Renders what the clips need, in the background, and keeps it in files. A clip that
-/// keeps its pitch at another tempo is rendered for exactly that tempo; until that is
-/// done the player stretches the original.
+/// Renders what the clips need in the background. Until a new tempo or pitch is
+/// ready, the player can already use the original.
 /// </summary>
-public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
+public sealed class StemService : IDisposable
 {
     private const int FormatVersion = 3;
+    private readonly C64Roms _roms;
+    private readonly int _sampleRate;
+    private readonly string _folder = AppFolders.Cache;
+    private readonly StemCache _cache;
+    private readonly Lock _gate = new();
+    private readonly CancellationTokenSource _closing = new();
+    private readonly Dictionary<string, Job> _jobs = [];
+    private readonly Task?[] _workers = new Task?[2];
+    private readonly RenderPriority _priority = new();
+    private readonly Dictionary<string, int> _exports = [];
+    private HashSet<string>? _wanted;
+    private RenderSlot[] _timeline = [];
 
-    private sealed class Job
+    private sealed class Job(string key, Clip clip, bool arranged, Job? original)
     {
-        public volatile StemSet? Result;
-        public volatile StemSet? Live;
+        public readonly string Key = key;
+        public readonly bool Arranged = arranged;
+        public readonly Job? Original = original;
+        public readonly List<RenderSlot> Places = [];
+        public Clip? Source = clip.Copy();
+        public CancellationTokenSource? Running;
+        public StemSet? Result, Live;
         public double Progress;
-        public volatile string? Error;
-        public required CancellationTokenSource Cancel;
-        public Task Task = Task.CompletedTask;
+        public string? Error;
     }
 
-    private readonly ConcurrentDictionary<string, Job> _jobs = new();
-    private readonly ConcurrentDictionary<string, Lazy<Task<SidRecording>>> _recordings = new();
-    private readonly SemaphoreSlim _turns = new(2);
-    private readonly CancellationTokenSource _closing = new();
-    private readonly Lock _gate = new();
+    public StemService(C64Roms roms, int sampleRate, long cacheBytes = 20L << 30)
+    {
+        _roms = roms;
+        _sampleRate = sampleRate;
+        _cache = new StemCache(_folder, key => { lock (_gate) return _jobs.ContainsKey(key); });
+        CacheBytes = cacheBytes;
+    }
+
+    public long CacheBytes { get => _cache.Limit; set => _cache.Limit = value; }
+
+    public RenderStatus Status
+    {
+        get
+        {
+            lock (_gate)
+            {
+                int ready = 0, running = 0, failed = 0;
+                foreach (Job job in _jobs.Values)
+                {
+                    if (job.Result is not null) ready++;
+                    else if (job.Error is not null) failed++;
+                    else if (job.Running is not null) running++;
+                }
+                return new(ready, running, _jobs.Count - ready - running - failed, failed, _cache.Bytes, _recordingBytes);
+            }
+        }
+    }
+
+    /// <summary>Updates just the cursor and viewport, without disturbing work already playing.</summary>
+    public void Prioritize(double position, double visibleFrom, double visibleTo)
+    {
+        lock (_gate)
+            (_priority.Position, _priority.VisibleFrom, _priority.VisibleTo) = (position, visibleFrom, visibleTo);
+    }
+
+    /// <summary>The separate audition player needs no stems. Prefer any matching jobs in the mix.</summary>
+    public void Audition(string? file, int song = 0)
+    {
+        lock (_gate)
+            (_priority.Audition, _priority.Song) = (file, song);
+    }
 
     /// <summary>Raised on a background thread when a rendering is done or has failed.</summary>
     public event Action? Changed;
@@ -49,158 +107,353 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
         return info.Length <= 1 << 20 ? File.ReadAllBytes(path) : throw new InvalidDataException("The file is too large for a SID tune.");
     }
 
-    /// <summary>What there is, without starting another tempo or pitch: for while one is still being dragged.</summary>
-    public ClipSound Peek(Clip clip)
+    private readonly record struct Keys(string Original, string Requested, bool Arranged);
+
+    private Keys KeysOf(Clip clip)
     {
+        string original = OriginalKey(clip, 0);
         bool arranged = clip.KeepPitch && clip.ChangesTempo;
-        string key = arranged ? ArrangedKey(clip) : OriginalKey(clip, clip.Semitones);
-        if (_jobs.TryGetValue(key, out Job? job) && job.Result is { } done)
-            return new ClipSound(done, arranged, true, 1, null);
-        return Describe(Start(OriginalKey(clip, 0), clip, 0, arranged: false));
+        string requested = arranged ? ArrangedKey(clip) : clip.Semitones == 0 ? original : OriginalKey(clip, clip.Semitones);
+        return new Keys(original, requested, arranged);
     }
 
-    public ClipSound Get(Clip clip)
+    private enum Request { Inspect, Preview, Final }
+
+    /// <summary>What there is, without starting another tempo or pitch while one is being dragged.</summary>
+    public ClipSound Peek(Clip clip) => SoundOf(clip, Request.Preview);
+    public ClipSound Get(Clip clip) => SoundOf(clip, Request.Final);
+
+    /// <summary>Report an existing preview, exact sound or error without queueing anything.</summary>
+    public ClipSound Inspect(Clip clip) => SoundOf(clip, Request.Inspect);
+
+    private ClipSound SoundOf(Clip clip, Request request)
     {
-        Job original = Start(OriginalKey(clip, 0), clip, 0, arranged: false);
-        bool arranged = clip.KeepPitch && clip.ChangesTempo;
-        if (!arranged && clip.Semitones == 0)
-            return Describe(original, original);
-        // While waiting, the original is only a preview, even if it finishes
-        // between this test and Describe. Export must wait for the requested job.
-        if (original.Result is null)
-            return Describe(original);
-        string key = arranged ? ArrangedKey(clip) : OriginalKey(clip, clip.Semitones);
-        return Describe(original, Start(key, clip, clip.Semitones, arranged), arranged);
+        Keys keys = KeysOf(clip);
+        lock (_gate)
+        {
+            ClipSound sound = RequestSound(clip, keys, request);
+            if (request != Request.Inspect)
+                StartWorkers();
+            return sound;
+        }
     }
 
-    private static ClipSound Describe(Job original, Job? requested = null, bool arranged = false)
+    /// <summary>Register a whole timeline before the workers pick their first two clips.</summary>
+    internal ClipSound[] Prepare(IReadOnlyList<Clip> clips, bool preview)
     {
+        bool solo = clips.Any(c => c.Solo);
+        Keys[] keys = [.. clips.Select(KeysOf)];
+        RenderSlot[] timeline = [.. clips.Select(c => new RenderSlot(c, solo))];
+        var sounds = new ClipSound[clips.Count];
+        lock (_gate)
+        {
+            _timeline = timeline;
+            foreach (Job job in _jobs.Values)
+                job.Places.Clear();
+            for (int i = 0; i < clips.Count; i++)
+                sounds[i] = RequestSound(clips[i], keys[i], preview ? Request.Preview : Request.Final, timeline[i]);
+            StartWorkers();
+        }
+        return sounds;
+    }
+
+    private ClipSound RequestSound(Clip clip, Keys keys, Request request, RenderSlot? place = null)
+    {
+        ObjectDisposedException.ThrowIf(_closing.IsCancellationRequested, this);
+        if (!_jobs.TryGetValue(keys.Original, out Job? original))
+        {
+            if (request == Request.Inspect)
+                return new(null, false, false, 0, null);
+            original = Enqueue(keys.Original, clip, false, null);
+        }
+        if (place is { } slot)
+            original.Places.Add(slot);
+        if (!_jobs.TryGetValue(keys.Requested, out Job? requested) && request == Request.Final)
+            requested = Enqueue(keys.Requested, clip, keys.Arranged, original);
+        if (place is { } exact && requested is not null && requested != original)
+            requested.Places.Add(exact);
         if (requested?.Result is { } done)
-            return new ClipSound(done, arranged, true, 1, null);
+            return new(done, keys.Arranged, true, 1, null);
         string? error = requested?.Error ?? original.Error;
-        return new ClipSound(original.Result ?? original.Live, false, error is not null, (requested ?? original).Progress, error);
+        Job active = original.Result is null || requested is null ? original : requested;
+        return new(original.Result ?? original.Live, false, error is not null, Volatile.Read(ref active.Progress), error);
     }
 
-    /// <summary>Stops renderings that no clip asks for any more.</summary>
+    /// <summary>Forget obsolete results. Older playback and export plans still own their sounds.</summary>
     public void Keep(IEnumerable<Clip> clips)
     {
-        HashSet<string> wanted = [];
+        HashSet<string> wanted = [], recordings = [];
         foreach (Clip clip in clips)
         {
-            wanted.Add(OriginalKey(clip, 0));
-            if (clip.KeepPitch && clip.ChangesTempo)
-                wanted.Add(ArrangedKey(clip));
-            else if (clip.Semitones != 0)
-                wanted.Add(OriginalKey(clip, clip.Semitones));
+            Keys keys = KeysOf(clip);
+            wanted.Add(keys.Original);
+            wanted.Add(keys.Requested);
+            recordings.Add(RecordingKey(clip.File, clip.Song, clip.Length));
         }
         lock (_gate)
         {
-            foreach ((string key, Job job) in _jobs)
-            {
-                if (!wanted.Contains(key) && job.Result is null && _jobs.TryRemove(key, out _))
-                    job.Cancel.Cancel();
-            }
+            _wanted = wanted;
+            DropUnused();
+            foreach (string key in _recordings.Keys)
+                if (!recordings.Contains(key))
+                    DropRecording(key);
         }
     }
 
-    /// <summary>Waits until every clip has its final sound.</summary>
-    public async Task Finish(IReadOnlyList<Clip> clips, Action<double>? progress, CancellationToken cancel)
+    private void DropUnused()
     {
-        while (true)
+        if (_wanted is null)
+            return;
+        bool removed = false;
+        foreach ((string key, Job job) in _jobs)
         {
-            ClipSound[] sounds = [.. clips.Select(Get)];
-            if (sounds.FirstOrDefault(s => s.Error is not null) is { } failed)
-                throw new InvalidDataException(failed.Error);
-            if (sounds.All(s => s.IsFinal))
-                return;
-            progress?.Invoke(sounds.Average(s => s.IsFinal ? 1 : s.Progress));
-            await Task.Delay(100, cancel);
+            if (_wanted.Contains(key) || _exports.ContainsKey(key))
+                continue;
+            job.Running?.Cancel();
+            _jobs.Remove(key);
+            _pending.Remove(job);
+            removed = true;
         }
+        if (removed && _cache.Bytes > CacheBytes)
+            _cache.Refresh();
     }
 
-    public Task<SidRecording> Record(string file, int song, double length)
-    {
-        string key = $"{Fingerprint(file)}-{song}-{Text(length)}";
-        // Failures are not kept: the file may be back the next time.
-        Lazy<Task<SidRecording>> entry = _recordings.GetOrAdd(key, _ => new(() =>
-            Task.Run(() => SidRecording.Record(ReadSid(file), song, length, roms, _closing.Token))));
-        _ = entry.Value.ContinueWith(t => _recordings.TryRemove(key, out _), TaskContinuationOptions.NotOnRanToCompletion);
-        return entry.Value;
-    }
+    /// <summary>Wait until every clip has its final sound.</summary>
+    public Task Finish(IReadOnlyList<Clip> clips, Action<double>? progress, CancellationToken cancel) =>
+        FinalSounds(clips, progress, cancel);
 
-    private Job Start(string key, Clip clip, double semitones, bool arranged)
+    /// <summary>Capture the exact sounds while they are protected against concurrent edits.</summary>
+    internal async Task<ClipSound[]> FinalSounds(IReadOnlyList<Clip> clips, Action<double>? progress, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
+        Keys[] keys = [.. clips.Select(KeysOf)];
+        HashSet<string> pinned = [.. keys.SelectMany(k => new[] { k.Original, k.Requested })];
         lock (_gate)
         {
-            if (_jobs.TryGetValue(key, out Job? known))
-                return known;
-            var job = new Job { Cancel = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token) };
-            _jobs[key] = job;
-            Clip copy = clip.Copy();
-            double end = arranged ? double.Parse(key[(key.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture) : 0;
-            job.Task = Task.Run(() => Run(job, key, copy, semitones, arranged, end));
-            return job;
+            foreach (string key in pinned)
+                _exports[key] = _exports.GetValueOrDefault(key) + 1;
         }
-    }
-
-    private async Task Run(Job job, string key, Clip clip, double semitones, bool arranged, double end)
-    {
-        CancellationToken cancel = job.Cancel.Token;
         try
         {
-            string path = Path.Combine(AppFolders.Cache, key + ".stems");
-            if (StemSet.TryOpen(path) is { } cached)
+            var sounds = new ClipSound[clips.Count];
+            while (true)
             {
-                try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); } catch (IOException) { }
-                job.Result = cached;
-                return;
-            }
-
-            await _turns.WaitAsync(cancel);
-            try
-            {
-                SidRecording recording = (await Record(clip.File, clip.Song, clip.Length)).With(clip.Sound?.Reduced);
-                Func<SidRecording, int?, SidRecording>? arrange = null;
-                if (arranged)
-                {
-                    var time = new TimeMap(clip.Speed, clip.Tempo);
-                    arrange = (source, track) => SidArranger.Apply(source,
-                        Arrangement.Of(clip, track is int t ? clip.Tracks[t].Loop : null).Until(end), time, semitones);
-                }
-                else if (semitones != 0)
-                    arrange = (source, _) => SidArranger.Apply(source, [new Piece(0, clip.Length, 0)], new TimeMap(1, new Curve()), semitones);
-
-                StemData data = SidStems.Render(recording, sampleRate, arrange,
-                    arranged ? track => clip.Tracks[track].Loop is not null : null, done => job.Progress = done, cancel,
-                    live =>
-                    {
-                        job.Live = new StemSet(live);
-                        Changed?.Invoke();
-                    });
                 cancel.ThrowIfCancellationRequested();
-                job.Result = StemSet.Save(path, data);
-                job.Live = null;
+                lock (_gate)
+                {
+                    for (int i = 0; i < clips.Count; i++)
+                        sounds[i] = RequestSound(clips[i], keys[i], Request.Final);
+                    StartWorkers();
+                }
+                if (sounds.FirstOrDefault(s => s.Error is not null) is { } failed)
+                    throw new InvalidDataException(failed.Error);
+                if (sounds.All(s => s.IsFinal))
+                    return sounds;
+                progress?.Invoke(sounds.Average(s => s.IsFinal ? 1 : s.Progress));
+                await Task.Delay(100, cancel);
             }
-            finally
-            {
-                _turns.Release();
-            }
-            // The buffers are hundreds of megabytes, and nothing else would clear them away soon.
-            GC.Collect(2, GCCollectionMode.Forced, blocking: false);
-        }
-        catch (OperationCanceledException)
-        {
-            _jobs.TryRemove(new KeyValuePair<string, Job>(key, job));
-        }
-        catch (Exception e)
-        {
-            job.Error = e.Message;
         }
         finally
         {
+            lock (_gate)
+            {
+                foreach (string key in pinned)
+                    if (--_exports[key] == 0)
+                        _exports.Remove(key);
+                DropUnused();
+            }
+        }
+    }
+
+    // ---- work queue ----------------------------------------------------------
+
+    private readonly HashSet<Job> _pending = [];
+
+    private Job Enqueue(string key, Clip clip, bool arranged, Job? original)
+    {
+        Job job = new(key, clip, arranged, original);
+        _jobs.Add(key, job);
+        _pending.Add(job);
+        return job;
+    }
+
+    private void StartWorkers()
+    {
+        if (_pending.Count == 0 || !_pending.Any(j => j.Original is not { Result: null, Error: null }))
+            return;
+        for (int i = 0; i < _workers.Length; i++)
+        {
+            int index = i;
+            _workers[i] ??= Task.Run(() => Drain(index));
+        }
+    }
+
+    private Job? Next()
+    {
+        double next = _priority.NextStart(_timeline);
+        Job? best = null;
+        var priority = (int.MaxValue, double.PositiveInfinity);
+        foreach (Job job in _pending)
+        {
+            if (job.Original is { Result: null, Error: null })
+                continue;
+            if (job.Places.Count == 0)
+                job.Places.Add(new RenderSlot(job.Source!, false));
+            foreach (RenderSlot slot in job.Places)
+            {
+                var score = _priority.Of(slot, next);
+                if (score.CompareTo(priority) < 0)
+                    (best, priority) = (job, score);
+            }
+        }
+        return best;
+    }
+
+    private async Task Drain(int index)
+    {
+        while (true)
+        {
+            Job job;
+            lock (_gate)
+            {
+                if (_closing.IsCancellationRequested || Next() is not { } found)
+                {
+                    _workers[index] = null;
+                    return;
+                }
+                job = found;
+                _pending.Remove(job);
+                job.Running = CancellationTokenSource.CreateLinkedTokenSource(_closing.Token);
+            }
+            StemSet? result = null;
+            string? error = job.Original?.Error;
+            try
+            {
+                if (error is null)
+                    result = await Run(job, job.Source!, job.Running.Token);
+            }
+            catch (OperationCanceledException) when (job.Running.IsCancellationRequested) { }
+            catch (Exception e) { error = e.Message; }
+            finally
+            {
+                lock (_gate)
+                {
+                    job.Running.Dispose();
+                    job.Running = null;
+                    job.Source = null;
+                    job.Live = null;
+                    job.Result = result;
+                    job.Error = error;
+                }
+            }
             if (!_closing.IsCancellationRequested)
                 Changed?.Invoke();
         }
+    }
+
+    private async Task<StemSet> Run(Job job, Clip clip, CancellationToken cancel)
+    {
+        string path = Path.Combine(_folder, job.Key + ".stems");
+        if (StemSet.TryOpen(path) is { } cached)
+        {
+            try { File.SetLastWriteTimeUtc(path, DateTime.UtcNow); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            return cached;
+        }
+
+        cancel.ThrowIfCancellationRequested();
+        SidRecording recording = (await Record(clip.File, clip.Song, clip.Length).WaitAsync(cancel)).With(clip.Sound?.Reduced);
+        cancel.ThrowIfCancellationRequested();
+        Func<SidRecording, int?, SidRecording>? arrange = null;
+        if (job.Arranged)
+        {
+            double end = double.Parse(job.Key[(job.Key.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture);
+            var time = new TimeMap(clip.Speed, clip.Tempo);
+            arrange = (source, track) => SidArranger.Apply(source,
+                Arrangement.Of(clip, track is int t ? clip.Tracks[t].Loop : null).Until(end), time, clip.Semitones);
+        }
+        else if (job.Original is not null)
+            arrange = (source, _) => SidArranger.Apply(source, [new Piece(0, clip.Length, 0)], new TimeMap(1, new Curve()), clip.Semitones);
+
+        StemData data = SidStems.Render(recording, _sampleRate, arrange,
+            job.Arranged ? track => clip.Tracks[track].Loop is not null : null, done => Volatile.Write(ref job.Progress, done), cancel,
+            live =>
+            {
+                lock (_gate)
+                    job.Live = new StemSet(live);
+                Changed?.Invoke();
+            });
+        cancel.ThrowIfCancellationRequested();
+        StemSet result = StemSet.Save(path, data);
+        _ = _cache.Refresh();
+        return result;
+    }
+
+    // ---- shared SID recordings ----------------------------------------------
+
+    internal long RecordingBudget { get; init; } = 64L << 20;
+    private readonly Dictionary<string, Recording> _recordings = [];
+    private long _recordingBytes, _sequence;
+
+    private sealed class Recording
+    {
+        public Task<SidRecording> Task = null!;
+        public long Bytes, LastUsed;
+    }
+
+    private string RecordingKey(string file, int song, double length) => $"{Fingerprint(file)}-{song}-{Text(length)}";
+
+    public Task<SidRecording> Record(string file, int song, double length)
+    {
+        string key = RecordingKey(file, song, length);
+        lock (_gate)
+        {
+            _closing.Token.ThrowIfCancellationRequested();
+            if (!_recordings.TryGetValue(key, out Recording? entry))
+            {
+                _recordings.Add(key, entry = new Recording());
+                entry.Task = Task.Run(() =>
+                {
+                    SidRecording? result = null;
+                    try { return result = SidRecording.Record(ReadSid(file), song, length, _roms, _closing.Token); }
+                    finally
+                    {
+                        lock (_gate)
+                        {
+                            if (_recordings.GetValueOrDefault(key) == entry)
+                                Retain(key, entry, result);
+                        }
+                    }
+                });
+            }
+            entry.LastUsed = ++_sequence;
+            return entry.Task;
+        }
+    }
+
+    private void Retain(string key, Recording entry, SidRecording? result)
+    {
+        if (result is null)
+        {
+            DropRecording(key);
+            return;
+        }
+        long bytes = result.Writes.LongLength * Unsafe.SizeOf<SidWrite>();
+        if (bytes > RecordingBudget)
+        {
+            DropRecording(key);
+            return;
+        }
+        entry.Bytes = bytes;
+        _recordingBytes += bytes;
+        while (_recordingBytes > RecordingBudget)
+            DropRecording(_recordings.Where(p => p.Value.Bytes > 0).MinBy(p => p.Value.LastUsed).Key);
+    }
+
+    private void DropRecording(string key)
+    {
+        _recordingBytes -= _recordings[key].Bytes;
+        _recordings.Remove(key);
     }
 
     // ---- names of the cache files --------------------------------------------
@@ -216,7 +469,7 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
     private static string Text(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 
     private string OriginalKey(Clip clip, double semitones) =>
-        $"{Fingerprint(clip.File)}-{clip.Song}-{Text(clip.Length)}-{Text(semitones)}-{sampleRate}-v{FormatVersion}{SoundName(clip)}";
+        $"{Fingerprint(clip.File)}-{clip.Song}-{Text(clip.Length)}-{Text(semitones)}-{_sampleRate}-v{FormatVersion}{SoundName(clip)}";
 
     private static string SoundName(Clip clip) => clip.Sound?.Reduced is { } sound ? "-" + ShortHash(JsonSerializer.Serialize(sound)) : "";
 
@@ -253,9 +506,9 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
             if (!_ends.TryGetValue(name, out List<double>? ends))
             {
                 ends = [];
-                if (Directory.Exists(AppFolders.Cache))
+                if (Directory.Exists(_folder))
                 {
-                    foreach (string file in Directory.EnumerateFiles(AppFolders.Cache, name + "-*.stems"))
+                    foreach (string file in Directory.EnumerateFiles(_folder, name + "-*.stems"))
                     {
                         if (double.TryParse(Path.GetFileNameWithoutExtension(file)[(name.Length + 1)..], CultureInfo.InvariantCulture, out double end))
                             ends.Add(end);
@@ -272,31 +525,23 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
         }
     }
 
-    /// <summary>Deletes the files not used for longest until the rest fits. Call before anything is opened.</summary>
-    public static void Prune(long maxBytes)
-    {
-        try
-        {
-            if (!Directory.Exists(AppFolders.Cache))
-                return;
-            long sum = 0;
-            foreach (FileInfo file in new DirectoryInfo(AppFolders.Cache).GetFiles("*.stems").OrderByDescending(f => f.LastWriteTimeUtc))
-            {
-                sum += file.Length;
-                if (sum > maxBytes)
-                    file.Delete();
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // Another copy of the program is using them. Next time.
-        }
-    }
+    /// <summary>One-off cleanup for callers without an active service.</summary>
+    public static void Prune(long maxBytes) => StemCache.Prune(AppFolders.Cache, maxBytes, _ => false);
 
     public void Dispose()
     {
         _closing.Cancel();
+        Task[] workers;
+        lock (_gate)
+        {
+            workers = [.. _workers.OfType<Task>(), .. _recordings.Values.Select(r => r.Task)];
+            _pending.Clear();
+            _jobs.Clear();
+            _recordings.Clear();
+            _recordingBytes = 0;
+        }
         // The native code must be out of its buffers before the process goes on.
-        try { Task.WaitAll([.. _jobs.Values.Select(j => j.Task)], 5000); } catch (AggregateException) { }
+        try { Task.WaitAll(workers, 5000); } catch (AggregateException) { }
+        _cache.Refresh().Wait(1000);
     }
 }

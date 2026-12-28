@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using SidMixMe.Audio;
@@ -16,6 +17,7 @@ internal sealed record MixRow(Clip Clip, string Time, string Title, string Tempo
 internal sealed partial class MainWindow
 {
     private static readonly DataFormat<string> SetlistFormat = DataFormat.CreateStringApplicationFormat("sidmixme-setlist");
+    private static readonly int[] Limits = [0, 6, 10, 15];
 
     private static readonly (int Seconds, string Text)[] Lengths =
         [(0, "Whole"), (240, "4 minutes at most"), (180, "3 minutes at most"), (120, "2 minutes at most"), (90, "1:30 at most"), (60, "1 minute at most")];
@@ -39,6 +41,7 @@ internal sealed partial class MainWindow
         };
         AllTemposButton.Click += (_, _) => _document.ResetTempo(null);
         SortButton.Click += (_, _) => _document.SortSetlist();
+        TransitionsButton.Click += (_, _) => ShowTransitions();
         ToMixButton.Click += (_, _) => PutListed();
         DropButton.Click += (_, _) => DropListed();
         SetlistBox.DoubleTapped += (_, _) => PutListed();
@@ -52,6 +55,14 @@ internal sealed partial class MainWindow
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
 
+        LimitBox.ItemsSource = Limits.Select(n => n == 0 ? "Unlimited" : $"±{n}%").ToArray();
+        LimitBox.SelectionChanged += (_, _) =>
+        {
+            if (_showing || LimitBox.SelectedIndex < 0) return;
+            _document.SetOptions(_document.Options with { MaxTempoPercent = Limits[LimitBox.SelectedIndex] });
+            if (_document.Mix.Clips.Count > 1)
+                Say("Press Blend all to apply the limit. Tunes with no common tempo will fade without beat matching.");
+        };
         LengthBox.ItemsSource = Lengths.Select(l => l.Text).ToArray();
         LengthBox.SelectionChanged += (_, _) =>
         {
@@ -111,7 +122,7 @@ internal sealed partial class MainWindow
         foreach (string example in MixDocument.Examples)
         {
             var one = new MenuItem { Header = Path.GetFileNameWithoutExtension(example) };
-            one.Click += async (_, _) => { if (await MayDiscard() && _document.Open(example)) ShowProject(); };
+            one.Click += async (_, _) => await OpenProject(example);
             list.Items.Add(one);
         }
     }
@@ -133,6 +144,7 @@ internal sealed partial class MainWindow
     {
         Mix mix = _document.Mix;
         AutoMixOptions options = _document.Options;
+        LimitBox.SelectedIndex = Array.IndexOf(Limits, options.MaxTempoPercent);
         LengthBox.SelectedIndex = Array.FindIndex(Lengths, l => l.Seconds == options.MostSeconds);
         TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.MedianTempo ? 1 : 0;
         BarsBox.SelectedIndex = MixBarsBox.SelectedIndex = Array.IndexOf(BarChoices, options.Bars);
@@ -146,15 +158,14 @@ internal sealed partial class MainWindow
         WelcomeTitle.Text = count == 0 ? "SidMixMe" : count == 1 ? "1 tune in your setlist" : $"{count} tunes in your setlist";
         WelcomeHint.Text = count == 0
             ? "Add SID files or double-click tunes in the browser to start your setlist."
-            : "Drag tunes in the setlist to change the order, then make the mix.";
+            : "Drag to reorder. Use … beside a tune to set its length or pin it.";
         MixLength.Text = $"Mix  {TimelineView.Clock(_document.Player.Plan.Length, false)}";
         BlendAllButton.IsEnabled = mix.Clips.Count > 1;
         AllTemposButton.IsEnabled = mix.Clips.Any(c => !MixDocument.HasOwnTempo(c));
         string mode = options.MedianTempo
             ? Blend.MedianTempo(empty ? mix.Setlist : mix.Clips) is double bpm ? $"Median {bpm:F1} BPM" : "Median of detected tempos"
             : "Smooth tempo changes";
-        TempoHint.Text = $"{mode}  ·  {options.Bars} bars{(options.SwapBass ? "  ·  Bass swap" : "")}";
-        ToolTip.SetTip(TempoHint, TempoHint.Text);
+        ShowTransitionSummary(mode, options);
 
         if (!NothingSelected.IsVisible) return;
         OverviewTitle.Text = empty ? "3  Mix settings" : $"3  Timeline  ·  {mix.Clips.Count} {(mix.Clips.Count == 1 ? "tune" : "tunes")}";
@@ -175,6 +186,7 @@ internal sealed partial class MainWindow
     {
         Key.Enter when control => PutListed,
         Key.Enter => ListenToListed,
+        Key.F2 when Listed is { } tune => () => EditListed(tune),
         Key.Delete or Key.Back => DropListed,
         Key.Up or Key.Down when alt && Listed is { } clip => () => _document.MoveInSetlist(clip.Id, _document.Mix.Setlist.IndexOf(clip) + (key == Key.Up ? -1 : 1)),
         _ => null
@@ -224,6 +236,59 @@ internal sealed partial class MainWindow
         else if (Listed is { } clip) _document.Audition(clip.File, clip.Song, clip.Sound);
     }
 
+    private void EditListed(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: SetlistRow row }) return;
+        SetlistBox.SelectedItem = row;
+        if (Listed is { } tune) EditListed(tune);
+    }
+
+    private void EditListed(Clip tune)
+    {
+        var dialog = PanelWindow("Setlist tune", 400);
+        var pin = new CheckBox { Name = "PinPosition", Content = "Keep this position in Best order", IsChecked = tune.Pinned };
+        var mode = new ComboBox
+        {
+            Name = "DurationMode", ItemsSource = new[] { "Use project setting", "Whole tune", "Limit in seconds" },
+            SelectedIndex = tune.MaxSeconds switch { null => 0, 0 => 1, _ => 2 }, HorizontalAlignment = HorizontalAlignment.Stretch
+        };
+        var seconds = new TextBox
+        {
+            Name = "DurationSeconds", Text = (tune.MaxSeconds is > 0 ? tune.MaxSeconds.Value : Math.Max(1, (int)Math.Ceiling(tune.Length))).ToString(),
+            IsVisible = mode.SelectedIndex == 2, MaxLength = 4, PlaceholderText = "1 to 3600 seconds"
+        };
+        mode.SelectionChanged += (_, _) => seconds.IsVisible = mode.SelectedIndex == 2;
+        var error = new TextBlock { Foreground = Brush.Parse(Colours.Bad), IsVisible = false };
+        var apply = new Button { Content = "Apply", Classes = { "accent" }, IsDefault = true };
+        apply.Click += (_, _) =>
+        {
+            bool valid = int.TryParse(seconds.Text, out int limit) && limit is >= 1 and <= 3600;
+            if (mode.SelectedIndex == 2 && !valid)
+            {
+                (error.Text, error.IsVisible) = ("Enter 1 to 3600 seconds.", true);
+                seconds.Focus();
+                return;
+            }
+            _document.Edit(() =>
+            {
+                tune.Pinned = pin.IsChecked == true;
+                tune.MaxSeconds = mode.SelectedIndex switch { 0 => null, 1 => 0, _ => limit };
+            });
+            dialog.Close();
+        };
+        dialog.Content = new StackPanel
+        {
+            Margin = new Avalonia.Thickness(18), Spacing = 10,
+            Children =
+            {
+                new TextBlock { Text = tune.Title, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                new TextBlock { Text = $"Play time when building the mix  ·  source {TimelineView.Clock(tune.Length, false)}" },
+                mode, seconds, error, pin, DialogButtons(dialog, "Cancel", apply)
+            }
+        };
+        _ = dialog.ShowDialog(this);
+    }
+
     private void ShowSetlistMenu()
     {
         if (Listed is not { } clip)
@@ -240,6 +305,8 @@ internal sealed partial class MainWindow
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
         Item(menu, _document.Player.IsAuditioning ? "Stop" : "Listen", ListenToListed);
         Item(menu, "Add to mix", PutListed);
+        Item(menu, "Play time and position…", () => EditListed(clip));
+        Item(menu, clip.Pinned ? "Unpin position" : "Pin position", () => _document.Edit(() => clip.Pinned = !clip.Pinned));
         if (songs > 1)
         {
             var choice = new MenuItem { Header = $"Song {clip.Song} of {songs}" };
@@ -261,9 +328,10 @@ internal sealed partial class MainWindow
     private void ShowSetlist()
     {
         List<Clip> setlist = _document.Mix.Setlist;
-        List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}", c.Title,
-            string.Join("  ", new[] { c.Bpm is double bpm ? $"{bpm:F0} BPM" : _document.IsAnalysing(c) ? "…" : "no beat", c.Key, TimelineView.Clock(c.Length, false) }.OfType<string>()),
-            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{c.File}"))];
+        List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", c.Title,
+            string.Join("  ", new[] { c.Bpm is double bpm ? $"{bpm:F0} BPM" : _document.IsAnalysing(c) ? "…" : "no beat", c.Key,
+                c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
+            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit play time and position.\n{c.File}"))];
         if (SetlistBox.ItemsSource is not List<SetlistRow> old || !old.SequenceEqual(rows))
         {
             string? marked = (SetlistBox.SelectedItem as SetlistRow)?.Id;

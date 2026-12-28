@@ -29,7 +29,7 @@ internal sealed partial class MainWindow
             DisplayScale.LayoutTransform = scale < 1 ? new ScaleTransform(scale, scale) : null;
 
         double width = size.Width / scale;
-        bool twoRows = width < 1340;
+        bool twoRows = width < 1350;
         Grid.SetRow(ModeTools, twoRows ? 1 : 0);
         Grid.SetColumn(ModeTools, twoRows ? 0 : 1);
         Grid.SetColumnSpan(ModeTools, twoRows ? 2 : 1);

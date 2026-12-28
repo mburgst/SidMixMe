@@ -54,6 +54,8 @@ internal static class AudioChecks
             check("a broken cache entry can be replaced immediately", repaired.Track(0).SequenceEqual(tracks[0]));
         }
         catch (IOException) { check("a broken cache entry can be replaced immediately", false); }
+
+        StemChecks.Run(check, folder).GetAwaiter().GetResult();
     }
 
     private static void Playhead(Action<string, bool> check, ClipSound sound)

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.3 (unreleased)
+
+- Review every transition with Ctrl+T. Warnings explain missing beats, gaps, timing problems and tempo limits. Shift+P repeats the selected transition with four seconds of context on each side.
+- Limit automatic changes to ±6%, ±10% or ±15%. When the tempos cannot meet, SidMixMe uses a short free fade. Existing projects default to unlimited changes.
+- Set a play-time limit for an individual setlist entry and pin positions for Best order. Use the … button or F2.
+- Rendering prioritises the current and next tunes, previews and the visible timeline. Obsolete jobs and recordings are released while playback and export retain their audio. A new status panel shows errors, progress and an adjustable disk cache limit.
+- Unsaved projects keep five rotating autosaves. After an interruption SidMixMe offers to recover a copy. Recent lists the last ten projects.
+- Import and export 7z projects in the background with progress and cancellation. The editor keeps changes made while packing or unpacking.
+
 ## 0.5.2 (2026-12-28)
 
 - SidMixMe now opens within the desktop work area on a 1024 × 768 display. The toolbar uses two rows in narrow windows. The browser, setlist and tune editor stay side by side.

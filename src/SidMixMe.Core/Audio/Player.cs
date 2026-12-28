@@ -18,7 +18,7 @@ public sealed unsafe class Player : IDisposable
     private const int RingFrames = 8192, AheadFrames = 5000, ChunkFrames = 512;
 
     private abstract record Request;
-    private sealed record PlayMix(double From) : Request;
+    private sealed record PlayMix(double From, PlaybackLoop? Loop = null) : Request;
     private sealed record PlayTune(byte[] Sid, int Song, C64Roms Roms, ChipSound? Sound) : Request;
     private sealed record StopAll : Request;
 
@@ -27,7 +27,7 @@ public sealed unsafe class Player : IDisposable
     private readonly MixRenderer _renderer = new(SampleRate);
     private Request? _request;
     private volatile MixPlan _plan = MixPlan.Empty;
-    private volatile bool _closing, _playing, _auditioning;
+    private volatile bool _closing, _playing, _auditioning, _looping;
     private long _heardFrame;
     private float _peak;
 
@@ -43,6 +43,7 @@ public sealed unsafe class Player : IDisposable
     public MixPlan Plan { get => _plan; set => _plan = value; }
     public bool IsPlaying => _playing;
     public bool IsAuditioning => _auditioning;
+    public bool IsLooping => _playing && _looping;
 
     /// <summary>How often the device asked for sound that was not ready, since it was opened.</summary>
     public int Underruns { get; private set; }
@@ -57,6 +58,12 @@ public sealed unsafe class Player : IDisposable
     public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
 
     public void Play(double from) => Ask(new PlayMix(Math.Max(0, from)));
+    public void PlayLoop(double from, double to)
+    {
+        if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to - from < 0.05 || to > long.MaxValue / SampleRate)
+            throw new ArgumentOutOfRangeException(nameof(to));
+        Ask(new PlayMix(from, new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate))));
+    }
     public void Audition(byte[] sid, int song, C64Roms roms, ChipSound? sound = null) => Ask(new PlayTune(sid, song, roms, sound?.Reduced));
     public void Stop() => Ask(new StopAll());
 
@@ -70,6 +77,7 @@ public sealed unsafe class Player : IDisposable
     {
         nint audio = 0, tune = 0;
         long next = 0;
+        PlaybackLoop? loop = null;
         int lastQueued = -1;
         long movedAt = 0;
         var stereo = new float[ChunkFrames * 2];
@@ -104,7 +112,10 @@ public sealed unsafe class Player : IDisposable
                     }
                     else
                     {
-                        next = (long)(((PlayMix)request).From * SampleRate);
+                        var mix = (PlayMix)request;
+                        loop = mix.Loop;
+                        _looping = loop.HasValue;
+                        next = (long)(mix.From * SampleRate);
                         Interlocked.Exchange(ref _heardFrame, next);
                         _playing = true;
                     }
@@ -158,7 +169,7 @@ public sealed unsafe class Player : IDisposable
                 int queued = SidMixNative.sidmix_audio_queued(audio);
                 if (_playing)
                 {
-                    long heard = next - queued;
+                    long heard = loop?.At(next - queued) ?? next - queued;
                     Interlocked.Exchange(ref _heardFrame, heard);
                     if (heard >= _plan.Length * SampleRate)
                     {
@@ -197,7 +208,10 @@ public sealed unsafe class Player : IDisposable
                 }
                 else
                 {
-                    _renderer.Render(_plan, next, stereo);
+                    if (loop is { } range)
+                        range.Render(_renderer, _plan, next, stereo);
+                    else
+                        _renderer.Render(_plan, next, stereo);
                     next += ChunkFrames;
                 }
 
@@ -226,4 +240,33 @@ public sealed unsafe class Player : IDisposable
         _thread.Join(3000);
     }
 
+}
+
+/// <summary>Keep the device clock monotonic, wrapping only when reading the mix or showing the playhead.</summary>
+internal readonly record struct PlaybackLoop(long Start, long End)
+{
+    public long At(long frame) => Start + (frame - Start) % (End - Start);
+
+    public void Render(MixRenderer renderer, MixPlan plan, long frame, Span<float> stereo)
+    {
+        if (stereo.Length % 2 != 0 || End <= Start || frame < Start)
+            throw new ArgumentException("Expected whole stereo frames inside a valid loop.");
+        const int fade = Player.SampleRate / 250;
+        while (!stereo.IsEmpty)
+        {
+            long at = At(frame);
+            int count = (int)Math.Min(End - at, stereo.Length / 2);
+            renderer.Render(plan, at, stereo[..(count * 2)]);
+            // These are arbitrary points in the music. Soften both sides of the jump.
+            if (at < Start + fade || at + count > End - fade)
+                for (int i = 0; i < count; i++)
+                {
+                    float gain = Math.Min(fade, Math.Min(at + i - Start, End - at - i - 1)) / (float)fade;
+                    stereo[2 * i] *= gain;
+                    stereo[2 * i + 1] *= gain;
+                }
+            frame += count;
+            stereo = stereo[(count * 2)..];
+        }
+    }
 }

@@ -13,7 +13,7 @@ internal sealed class HelpWindow : Window
     [
         ("Play", [
             ("Space", "Play and stop"), ("Home, End", "To the start, to the end"), ("Ctrl+Left, Right", "Playhead a beat back or on, with Shift a bar"),
-            (", and .", "To the cue before, to the next one"), ("P", "Hear the way into the chosen tune")]),
+            (", and .", "To the cue before, to the next one"), ("P, Shift+P", "Hear the transition once or repeat it"), ("Ctrl+T", "Review transitions and loop a preview")]),
         ("The chosen tune", [
             ("Up, Down", "Choose the tune before or after"), ("Left, Right", "Move it by a beat, with Alt by 5 ms"), ("Ctrl+Up, Down", "Move it to another lane"),
             ("I, O", "Cut off its start or end at the playhead"), ("D", "Divide it at the playhead"), ("L", "Loop 4 bars from the playhead, again to remove"),
@@ -29,10 +29,10 @@ internal sealed class HelpWindow : Window
         ("Loops, after 4", [
             ("L", "Loop 4 bars of the tune or the chosen voice"), ("Shift+Left, Right", "A beat shorter or longer"), ("Alt+Up, Down", "Once more or less"), ("Alt+Del", "Remove the loop")]),
         ("Setlist", [
-            ("Ctrl+I, Ctrl+M", "Add SID files, make the mix"), ("Alt+Up, Down", "Move a tune up or down"), ("Enter, Ctrl+Enter", "Listen, add to the mix"), ("Del", "Remove"), ("Right-click", "Choose another song of the tune")]),
+            ("Ctrl+I, Ctrl+M", "Add SID files, make the mix"), ("Alt+Up, Down", "Move a tune up or down"), ("Enter, Ctrl+Enter", "Listen, add to the mix"), ("F2", "Set play time or pin position for Best order"), ("Del", "Remove"), ("Right-click", "Choose another song of the tune")]),
         ("View and files", [
             ("+, -, F", "Zoom, whole mix"), ("Page up, down", "Scroll"), ("G", "Snap to the beat on or off"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
-            ("Ctrl+N, O, S, E", "New, open, save, export"), ("Ctrl+F", "Search tunes; Down goes to the list"), ("Enter, Ctrl+Enter", "In the list: listen, put into the setlist"), ("Ctrl+Shift+Enter", "Straight to the end of the mix"),
+            ("Ctrl+N, O, S, E", "New, open, save, export"), ("Ctrl+Shift+O", "Recent projects and recovery"), ("Ctrl+F", "Search tunes; Down goes to the list"), ("Enter, Ctrl+Enter", "In the list: listen, put into the setlist"), ("Ctrl+Shift+Enter", "Straight to the end of the mix"),
             ("Esc", "Give up a drag; back to the timeline"), ("Tab, Enter", "Go through the buttons, press one"), ("Arrows, 0", "On a slider: change it, back to normal")]),
         ("Mouse", [
             ("Wheel", "Scroll, with Ctrl zoom, with Alt up and down"), ("Middle button", "Drag the view"), ("Right-click", "Menu; on a point or loop, remove it"),

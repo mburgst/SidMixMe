@@ -28,8 +28,7 @@ internal sealed class MixDocument : IDisposable
     {
         _settings = settings;
         _roms = FindRoms();
-        StemService.Prune(20L << 30);
-        Stems = new StemService(_roms, Player.SampleRate);
+        Stems = new StemService(_roms, Player.SampleRate, (long)settings.CacheGiB << 30);
         Mix.Options = settings.Defaults;
         _saved = Snapshot;
         // A rendering takes a while, so it waits until the last change has settled.
@@ -85,12 +84,17 @@ internal sealed class MixDocument : IDisposable
     public string? SelectedId { get; private set; }
     public Clip? Selected => Mix.Clips.FirstOrDefault(c => c.Id == SelectedId);
     public bool IsModified => _before is not null || Snapshot != _saved;
+    public long Revision => _revision;
+    public bool IsEditing => _before is not null;
+    public bool PendingRender => _settle.IsEnabled;
+    public string? UnsavedSnapshot => !IsEditing && IsModified ? Snapshot : null;
     public bool CanUndo => _undo.Count > 0;
     public bool CanRedo => _redo.Count > 0;
 
     /// <summary>Anything that is shown may have changed.</summary>
     public event Action? Changed;
     public event Action<string>? Failed;
+    public event Action? ProjectReplacedOrSaved;
 
     public void Select(Clip? clip)
     {
@@ -112,7 +116,7 @@ internal sealed class MixDocument : IDisposable
 
     private void RefreshPlan()
     {
-        Player.Plan = MixPlan.Create(Mix, Stems.Peek);
+        Player.Plan = MixPlan.Create(Mix, Stems, preview: true);
         _settle.Stop();
         _settle.Start();
         Changed?.Invoke();
@@ -288,7 +292,7 @@ internal sealed class MixDocument : IDisposable
             return;
         }
         Edit(() => Mix.Setlist = AutoMix.InBestOrder(Mix.Setlist));
-        Failed?.Invoke("Sorted so that tempo and key change as little as possible. The first tune stayed the first.");
+        Failed?.Invoke("Sorted by tempo and key. The first tune and pinned positions stayed in place.");
     }
 
     /// <summary>Puts a tune of the setlist into the mix. It stays in the list.</summary>
@@ -298,6 +302,8 @@ internal sealed class MixDocument : IDisposable
             return;
         Clip clip = tune.Copy();
         clip.Id = Guid.NewGuid().ToString("N");
+        if (clip.MaxSeconds is > 0) clip.Out = Math.Min(clip.Out, clip.In + clip.MaxSeconds.Value);
+        (clip.MaxSeconds, clip.Pinned) = (null, false);
         Put(clip, start, lane);
     }
 
@@ -663,6 +669,7 @@ internal sealed class MixDocument : IDisposable
     {
         byte[] data = StemService.ReadSid(file);
         _ = SidFile.Parse(data);
+        Stems.Audition(file, song);
         Player.Audition(data, song, _roms, sound ?? _settings.NewTunes);
     });
 
@@ -680,13 +687,17 @@ internal sealed class MixDocument : IDisposable
         if (package)
             path = ProjectPackage.Import(path);
         Mix mix = MixFile.Load(path, _settings.HvscFolder);
-        Player.Stop();
-        // An example is a beginning; it is not saved over.
-        Reset(mix, IsExample(path) ? null : path);
-        if (package)
-            Failed?.Invoke($"Unpacked to {Path.GetDirectoryName(path)}");
-        ReportMissing();
+        OpenLoaded(mix, path, package);
     });
+
+    public void OpenLoaded(Mix mix, string path, bool package = false, bool recovered = false)
+    {
+        Player.Stop();
+        Reset(mix, recovered || IsExample(path) ? null : path, recovered);
+        if (FilePath is not null) _settings.Remember(FilePath);
+        if (package) Failed?.Invoke($"Unpacked to {Path.GetDirectoryName(path)}");
+        ReportMissing();
+    }
 
     /// <summary>Writes the mix and its tunes into one 7z file.</summary>
     public bool Pack(string path) => Try(() => ProjectPackage.Export(path, Mix, _settings.HvscFolder));
@@ -731,11 +742,14 @@ internal sealed class MixDocument : IDisposable
     {
         MixFile.Save(path, Mix, _settings.HvscFolder);
         (FilePath, _saved) = (path, Snapshot);
+        _settings.Remember(path);
+        ProjectReplacedOrSaved?.Invoke();
         Changed?.Invoke();
     });
 
-    private void Reset(Mix mix, string? path)
+    private void Reset(Mix mix, string? path, bool recovered = false)
     {
+        ProjectReplacedOrSaved?.Invoke();
         _revision++;
         mix.Options ??= _settings.Defaults;
         _before = null;
@@ -743,7 +757,9 @@ internal sealed class MixDocument : IDisposable
         _redo.Clear();
         (Mix, FilePath, SelectedId) = (mix, path, null);
         _snapshot = null;
-        _saved = Snapshot;
+        // A recovered mix always needs Save As, even if the damaged original still exists.
+        _saved = recovered ? "" : Snapshot;
+        Stems.Prioritize(0, 0, 0);
         RefreshPlan();
     }
 

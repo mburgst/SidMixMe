@@ -1,13 +1,14 @@
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using SidMixMe.Sid;
 
 namespace SidMixMe.Audio;
 
 /// <summary>
 /// Rendered tracks in a file that is mapped into memory: the system keeps in RAM what
-/// is being played. A set stays mapped until the program ends, because the audio
-/// thread may be reading it.
+/// is being played. The service, each immutable plan and each active reader own
+/// the view for as long as they need it, even across a timeline edit.
 /// </summary>
 public sealed unsafe class StemSet
 {
@@ -15,11 +16,9 @@ public sealed unsafe class StemSet
     private const int Magic = 0x31585353;   // "SSX1"
     private const int HeaderBytes = 64;
 
-    private readonly MemoryMappedFile? _file;
     private readonly MemoryMappedViewAccessor? _view;
     private readonly LiveStems? _live;
     private int _peaksReady;
-    private readonly short* _samples;
 
     public int TrackCount { get; }
     public int Frames { get; }
@@ -72,11 +71,11 @@ public sealed unsafe class StemSet
         return (short)Math.Min(peak, short.MaxValue);
     }
 
-    private StemSet(string path)
+    private StemSet(string path, StemData? justWritten = null)
     {
         // Validate before mapping: a bad entry must not stay locked when the
         // renderer replaces it. Use the same handle for the header and the map.
-        using FileStream file = File.OpenRead(path);
+        using FileStream file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         Span<byte> header = stackalloc byte[HeaderBytes];
         file.ReadExactly(header);
         if (BitConverter.ToInt32(header) != Magic)
@@ -89,17 +88,15 @@ public sealed unsafe class StemSet
             || file.Length != HeaderBytes + (long)TrackCount * Frames * 2)
             throw new InvalidDataException("Damaged cache file.");
         HasSamples = [.. Enumerable.Range(0, TrackCount / 4).Select(chip => (samples >> chip & 1) != 0)];
-        _file = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
-        _view = _file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
-        byte* start = null;
-        _view.SafeMemoryMappedViewHandle.AcquirePointer(ref start);
-        start += _view.PointerOffset;
-        _samples = (short*)(start + HeaderBytes);
+        using var map = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
+        _view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
 
         Peaks = new short[TrackCount][];
         Parallel.For(0, TrackCount, track =>
         {
-            ReadOnlySpan<short> all = Track(track);
+            // After a render the PCM is still in RAM. Don't fault every page of the new map in too.
+            using TrackRead read = justWritten is null ? ReadTrack(track) : new TrackRead(justWritten.Tracks[track].AsSpan(0, Frames));
+            ReadOnlySpan<short> all = read.Samples;
             var peaks = new short[(int)Math.Ceiling(Seconds * PeaksPerSecond)];
             for (int i = 0; i < peaks.Length; i++)
             {
@@ -110,9 +107,38 @@ public sealed unsafe class StemSet
         });
     }
 
-    public ReadOnlySpan<short> Track(int track) => _live is not null
-        ? _live.Tracks[track].AsSpan(0, _live.Ready)
-        : new(_samples + (long)track * Frames, Frames);
+    /// <summary>A bounded, allocation-free borrow. Never leave a permanent AcquirePointer reference on the view.</summary>
+    internal readonly ref struct TrackRead
+    {
+        private readonly SafeMemoryMappedViewHandle? _handle;
+        public ReadOnlySpan<short> Samples { get; }
+
+        internal TrackRead(ReadOnlySpan<short> samples) => Samples = samples;
+
+        internal TrackRead(MemoryMappedViewAccessor view, int track, int frames)
+        {
+            _handle = view.SafeMemoryMappedViewHandle;
+            byte* start = null;
+            _handle.AcquirePointer(ref start);
+            Samples = new((short*)(start + view.PointerOffset + HeaderBytes) + (long)track * frames, frames);
+        }
+
+        public void Dispose() => _handle?.ReleasePointer();
+    }
+
+    internal TrackRead ReadTrack(int track)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(track);
+        ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(track, TrackCount);
+        return _live is null ? new TrackRead(_view!, track, Frames) : new TrackRead(_live.Tracks[track].AsSpan(0, _live.Ready));
+    }
+
+    /// <summary>Snapshot for inspection. A span passed outside the reader must own its backing storage.</summary>
+    public ReadOnlySpan<short> Track(int track)
+    {
+        using TrackRead read = ReadTrack(track);
+        return _live is null ? read.Samples.ToArray() : read.Samples;
+    }
 
     public static StemSet? TryOpen(string path)
     {
@@ -146,6 +172,6 @@ public sealed unsafe class StemSet
         {
             File.Delete(temporary);
         }
-        return new StemSet(path);
+        return new StemSet(path, data);
     }
 }
