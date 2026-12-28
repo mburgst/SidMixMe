@@ -149,11 +149,11 @@ internal sealed class MixDocument : IDisposable
         Mix = Mix.FromJson(from[^1]);
         from.RemoveAt(from.Count - 1);
         // Or before the collection was chosen.
-        foreach (Clip clip in Mix.Clips)
+        foreach (Clip clip in Mix.Tunes)
             MixFile.Locate(clip, _settings.HvscFolder);
         // The step may lie before the analysis was done. The recording is still there.
-        foreach (Clip clip in Mix.Clips.Where(c => c.Bpm is null && c.Key is null))
-            Analyse(clip);
+        foreach (Clip clip in Mix.Tunes.Where(c => c.Bpm is null && c.Key is null))
+            _ = Analyse(clip);
         Touch();
     }
 
@@ -166,26 +166,113 @@ internal sealed class MixDocument : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return DefaultSeconds; }
     }
 
-    /// <summary>Adds a tune. Without a place it goes to the end of the mix, overlapping a little.</summary>
-    public void Add(string file, double? start = null, int? lane = null) => Try(() =>
+    private Clip NewClip(string file)
     {
         byte[] data = StemService.ReadSid(file);
         SidFile info = SidFile.Parse(data);
         double length = SongLength(_settings, data, info.StartSong);
-        Clip? last = Mix.Clips.MaxBy(MixPlan.EndOf);
-        double overlap = last is null ? 0 : Math.Min(10, (last.Out - last.In) / 4);
-        var clip = new Clip
+        return new Clip
         {
             File = file, Song = info.StartSong, Length = length, Out = length, Author = info.Author,
             Title = info.Title.Length > 0 ? info.Title : Path.GetFileNameWithoutExtension(file),
-            Start = Math.Max(0, start ?? (last is null ? 0 : MixPlan.EndOf(last) - overlap)),
-            Lane = lane ?? (last is null ? 0 : last.Lane == 0 ? 1 : 0),
-            Colour = Colours.Next(Mix), Sound = _settings.NewTunes, Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
+            Sound = _settings.NewTunes, Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
         };
+    }
+
+    /// <summary>Adds a tune to the mix. Without a place it goes to the end, overlapping a little.</summary>
+    public void Add(string file, double? start = null, int? lane = null) => Try(() => Put(NewClip(file), start, lane));
+
+    private void Put(Clip clip, double? start, int? lane)
+    {
+        Clip? last = Mix.Clips.MaxBy(MixPlan.EndOf);
+        double overlap = last is null ? 0 : Math.Min(10, (last.Out - last.In) / 4);
+        clip.Start = Math.Max(0, start ?? (last is null ? 0 : MixPlan.EndOf(last) - overlap));
+        clip.Lane = lane ?? (last is null ? 0 : last.Lane == 0 ? 1 : 0);
+        clip.Colour = Colours.Next(Mix);
         Edit(() => Mix.Clips.Add(clip));
         Select(clip);
-        Analyse(clip);
-    });
+        if (clip.Bpm is null && clip.Key is null)
+            _ = Analyse(clip);
+    }
+
+    // ---- the setlist -----------------------------------------------------------
+
+    /// <summary>Adds a tune to the setlist, at the end or before a place.</summary>
+    public Clip? AddToSetlist(string file, int? index = null)
+    {
+        Clip? clip = null;
+        Try(() =>
+        {
+            clip = NewClip(file);
+            Edit(() => Mix.Setlist.Insert(Math.Clamp(index ?? int.MaxValue, 0, Mix.Setlist.Count), clip));
+            _ = Analyse(clip);
+        });
+        return clip;
+    }
+
+    public void MoveInSetlist(string id, int index)
+    {
+        int now = Mix.Setlist.FindIndex(c => c.Id == id);
+        index = Math.Clamp(index, 0, Mix.Setlist.Count - 1);
+        if (now < 0 || now == index)
+            return;
+        Edit(() =>
+        {
+            Clip clip = Mix.Setlist[now];
+            Mix.Setlist.RemoveAt(now);
+            Mix.Setlist.Insert(index, clip);
+        });
+    }
+
+    public void RemoveFromSetlist(string id) => Edit(() => Mix.Setlist.RemoveAll(c => c.Id == id));
+
+    /// <summary>Puts tunes beside each other that go together. The first one stays.</summary>
+    public void SortSetlist()
+    {
+        if (Mix.Setlist.Any(IsAnalysing))
+        {
+            Failed?.Invoke("Tempo and key of some tunes are still being looked for. Try again in a moment.");
+            return;
+        }
+        Edit(() => Mix.Setlist = AutoMix.InBestOrder(Mix.Setlist));
+        Failed?.Invoke("Sorted so that tempo and key change as little as possible. The first tune stayed the first.");
+    }
+
+    /// <summary>Puts a tune of the setlist into the mix. It stays in the list.</summary>
+    public void PutFromSetlist(string id, double? start = null, int? lane = null)
+    {
+        if (Mix.Setlist.Find(c => c.Id == id) is not { } tune)
+            return;
+        Clip clip = tune.Copy();
+        clip.Id = Guid.NewGuid().ToString("N");
+        Put(clip, start, lane);
+    }
+
+    /// <summary>Makes a finished mix of the setlist in place of the one there is. That is one step to undo.</summary>
+    public async Task<string> MakeMix(Action<string, double> progress, CancellationToken cancel)
+    {
+        Clip[] tunes = [.. Mix.Setlist];
+        var ends = new double[tunes.Length];
+        for (int i = 0; i < tunes.Length; i++)
+        {
+            Clip tune = tunes[i];
+            progress($"Listening to {tune.Title}", (double)i / tunes.Length);
+            if (tune.Bpm is null && tune.Key is null)
+                await Analyse(tune).WaitAsync(cancel);
+            // The same recording is what it will be rendered from.
+            SidRecording recording = await Stems.Record(tune.File, tune.Song, tune.Length).WaitAsync(cancel);
+            ends[i] = await Task.Run(() => AutoMix.MusicEnd(recording), cancel);
+        }
+        cancel.ThrowIfCancellationRequested();
+        double? most = _settings.MostSeconds > 0 ? _settings.MostSeconds : null;
+        (List<Clip> clips, int blended) = AutoMix.Build(tunes, ends, most, _settings.Blend);
+        for (int i = 0; i < clips.Count; i++)
+            clips[i].Colour = i % Colours.Tunes.Length;
+        Player.Stop();
+        Edit(() => Mix.Clips = clips);
+        Select(null);
+        return $"{clips.Count} tunes, {TimelineView.Clock(clips.Max(MixPlan.EndOf), false)}, {blended} of {clips.Count - 1} transitions blended.{LargeChanges(clips)} Space plays it, Ctrl+Z takes it back.";
+    }
 
     public void ChangeSong(Clip clip, int song) => Try(() =>
     {
@@ -200,7 +287,7 @@ internal sealed class MixDocument : IDisposable
             foreach (Track track in clip.Tracks)
                 (track.Loop, track.Volume) = (null, new Curve());
         });
-        Analyse(clip);
+        _ = Analyse(clip);
     });
 
     /// <summary>Enough for beat and key, and there long before a whole tune is recorded.</summary>
@@ -211,7 +298,7 @@ internal sealed class MixDocument : IDisposable
     public bool IsAnalysing(Clip clip) => _analysing.Contains(clip.Id);
 
     /// <summary>Finds tempo and key in the background. That is no edit and cannot be undone.</summary>
-    private async void Analyse(Clip clip)
+    private async Task Analyse(Clip clip)
     {
         int song = clip.Song;
         _analysing.Add(clip.Id);
@@ -220,7 +307,7 @@ internal sealed class MixDocument : IDisposable
             SidRecording recording = await Stems.Record(clip.File, song, Math.Min(clip.Length, AnalysedSeconds));
             TuneAnalysis found = await Task.Run(() => TuneAnalysis.Of(recording).AsHeard(recording));
             // Undo may have replaced the object meanwhile.
-            if (Mix.Clips.FirstOrDefault(c => c.Id == clip.Id) is { } current && current.Song == song)
+            foreach (Clip current in Mix.Tunes.Where(c => c.Id == clip.Id).Append(clip).Where(c => c.Song == song))
             {
                 (current.Bpm, current.FirstBeat, current.Key, current.Tuning) = (found.Bpm, found.FirstBeat, found.Key, found.Tuning);
             }
@@ -269,10 +356,25 @@ internal sealed class MixDocument : IDisposable
         double speed = Beats.Fold(bpm * time.TempoAt(Math.Clamp(time.ToArranged(heard), leader.In, leader.Out)) / own);
         Edit(() =>
         {
-            clip.Speed = speed;
-            clip.Start = Math.Max(0, Beats.Align(clip, clip.Start, leader) ?? clip.Start);
+            (clip.Speed, clip.SpeedByHand) = (speed, false);
+            if (clip.FadeIn is null)
+                clip.Start = Math.Max(0, Beats.Align(clip, clip.Start, leader) ?? clip.Start);
+            Blend.Again(Mix, clip, _settings.Blend);
         });
+        Failed?.Invoke($"{clip.Title} runs at {own * speed:F1} BPM now. R gives it its original {own:F1} back.");
     }
+
+    /// <summary>Gives a tune its original tempo back, or all of them. Blends are drawn anew for it.</summary>
+    public void ResetTempo(Clip? clip)
+    {
+        Edit(() => Blend.ResetTempo(Mix, clip is null ? [.. Mix.Clips] : [clip], _settings.Blend));
+        Failed?.Invoke(clip is null ? "Every tune has its original tempo again." : clip.Bpm is double bpm ? $"{clip.Title} runs at its original {bpm:F1} BPM again." : $"{clip.Title} has its original tempo again.");
+    }
+
+    public static bool HasOwnTempo(Clip clip) => clip.Speed == 1 && Blend.OwnTempo(clip).Points.All(p => p.Value == 1);
+
+    /// <summary>To be called when the speed or drift of a tune was changed by hand, before <see cref="End"/>.</summary>
+    public void KeepInStep(Clip clip) => Blend.Again(Mix, clip, _settings.Blend);
 
     // ---- passing from tune to tune -----------------------------------------------
 
@@ -295,7 +397,7 @@ internal sealed class MixDocument : IDisposable
     /// <summary>What the ear notices: tunes that now run much faster or slower than they were written.</summary>
     private static string LargeChanges(IEnumerable<Clip> clips)
     {
-        string[] large = [.. clips.Select(c => (c.Title, Change: c.Speed * c.Tempo.At(c.In) - 1)).Where(c => Math.Abs(c.Change) > LargeChange)
+        string[] large = [.. clips.Select(c => (c.Title, Change: c.Speed - 1)).Where(c => Math.Abs(c.Change) > LargeChange)
             .Select(c => $"{c.Title} {Math.Abs(c.Change):P0} {(c.Change > 0 ? "faster" : "slower")}")];
         return large.Length == 0 ? "" : $" Mind the tempo: {string.Join(", ", large)}.";
     }
@@ -510,16 +612,16 @@ internal sealed class MixDocument : IDisposable
 
     private void ReportMissing()
     {
-        string[] missing = [.. Mix.Clips.Where(c => !File.Exists(c.File)).Select(c => c.Title).Distinct()];
+        string[] missing = [.. Mix.Tunes.Where(c => !File.Exists(c.File)).Select(c => c.Title).Distinct()];
         if (missing.Length > 0)
-            Failed?.Invoke($"Not found: {string.Join(", ", missing)}. " + (_settings.HvscFolder is null ? "Choose the folder of the collection with HVSC…" : "Are they in this HVSC?"));
+            Failed?.Invoke($"Not found: {string.Join(", ", missing)}. " + (_settings.HvscFolder is null ? "Choose the folder of the collection under Folders…" : "Are they in this HVSC?"));
     }
 
     /// <summary>Looks again for tunes that were missing, after another folder was chosen for the collection.</summary>
     public void Relocate()
     {
         bool saved = !IsModified, found = false;
-        foreach (Clip clip in Mix.Clips)
+        foreach (Clip clip in Mix.Tunes)
             found |= MixFile.Locate(clip, _settings.HvscFolder);
         if (!found)
             return;

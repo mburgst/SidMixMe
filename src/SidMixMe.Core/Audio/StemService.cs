@@ -44,7 +44,7 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
     public static byte[] ReadSid(string path)
     {
         if (path.StartsWith(MixFile.Prefix, StringComparison.Ordinal))
-            throw new FileNotFoundException($"{path[MixFile.Prefix.Length..]} was not found. Choose the folder of the collection with HVSC…");
+            throw new FileNotFoundException($"{path[MixFile.Prefix.Length..]} was not found. Choose the folder of the collection under Folders…");
         var info = new FileInfo(path);
         return info.Length <= 1 << 20 ? File.ReadAllBytes(path) : throw new InvalidDataException("The file is too large for a SID tune.");
     }

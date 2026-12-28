@@ -1,9 +1,9 @@
 {
-  "Version": 1,
+  "Version": 2,
   "Gain": 1,
   "Clips": [
     {
-      "Id": "79a4c849f231480391ebcc09326c590d",
+      "Id": "58788f9c3c734772b5af209fdacdb08f",
       "File": "hvsc:/MUSICIANS/C/Cadaver/Sleepwalk_2SID.sid",
       "Md5": "c1e5d188b8da1db70fe41b6171dc73a1",
       "Title": "Sleepwalk",
@@ -30,8 +30,18 @@
         ]
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
-        "Points": []
+        "Points": [
+          {
+            "At": 49.97102607836573,
+            "Value": 1
+          },
+          {
+            "At": 74.8689954584724,
+            "Value": 1.2407392291637827
+          }
+        ]
       },
       "KeepPitch": true,
       "Semitones": 0,
@@ -140,18 +150,23 @@
       "FadeOut": {
         "From": 59.54716814763753,
         "To": 74.8689954584724,
-        "WasOut": 75
+        "WasOut": 75,
+        "Tempo": {
+          "From": 49.97102607836573,
+          "To": 75,
+          "Was": []
+        }
       }
     },
     {
-      "Id": "42d00e574b1f4a32ad42b029e3f867be",
+      "Id": "e2aed0e652344e15b61c6ab1d0b17cfb",
       "File": "hvsc:/MUSICIANS/C/Connolly_Sean/Lovefunk_2SID.sid",
       "Md5": "242e3f0d87ea6557d45c5c6f426f15b7",
       "Title": "Lovefunk",
       "Author": "Sean Connolly (Odie)",
       "Song": 1,
       "Length": 195.394,
-      "Start": 59.506128911074114,
+      "Start": 59.09186626331001,
       "Lane": 1,
       "In": 0,
       "Out": 75,
@@ -170,9 +185,19 @@
           }
         ]
       },
-      "Speed": 0.7500011772877481,
+      "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
-        "Points": []
+        "Points": [
+          {
+            "At": 0.030779475737548828,
+            "Value": 0.8194452947078181
+          },
+          {
+            "At": 18.704285822891848,
+            "Value": 1
+          }
+        ]
       },
       "KeepPitch": true,
       "Semitones": 0,
@@ -280,8 +305,14 @@
       "Cues": [],
       "FadeIn": {
         "From": 0.030779475737548828,
-        "To": 11.522167997063272
+        "To": 11.522167997063272,
+        "Tempo": {
+          "From": 0,
+          "To": 18.704285822891848,
+          "Was": []
+        }
       }
     }
-  ]
+  ],
+  "Setlist": []
 }

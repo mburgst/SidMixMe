@@ -267,8 +267,17 @@ internal sealed class TimelineView : Control
         }
         if (_document.Mix.Clips.Count == 0)
         {
-            FormattedText empty = Format(MixDocument.Examples.Length == 0 ? "Drag tunes here from the browser below" : "Drag tunes here from the browser below, or right-click for examples", 15, Soft);
-            context.DrawText(empty, new Point((Bounds.Width - empty.Width) / 2, Bounds.Height / 2 - 10));
+            string[] steps =
+            [
+                "1   Search for tunes below, on the left, and double-click those you like. They go into the setlist.",
+                "2   Put the setlist in order: drag the tunes, or let \"Best order\" do it.",
+                "3   \"Make the mix\" puts them here, blended into each other. Then change what you like.",
+                MixDocument.Examples.Length == 0 ? "Or drag single tunes straight to here." : "Or drag single tunes straight to here, or right-click for examples."
+            ];
+            FormattedText[] lines = [.. steps.Select((text, i) => Format(text, 15, i < 3 ? Text : Soft))];
+            double left = (Bounds.Width - lines.Max(l => l.Width)) / 2, top = Bounds.Height / 2 - lines.Length * 14;
+            for (int i = 0; i < lines.Length; i++)
+                context.DrawText(lines[i], new Point(left, top + i * 28 + (i == 3 ? 8 : 0)));
         }
         if (_dropAt is double drop)
             context.DrawRectangle(LoopFill, LoopPen, new Rect(ToX(drop), LaneTop(_dropLane), 120, HeaderHeight));
@@ -543,7 +552,7 @@ internal sealed class TimelineView : Control
         x += title.Width + 10;
         string facts = string.Join("  ", new[]
         {
-            clip.Bpm is double bpm ? $"{bpm * clip.Speed * clip.Tempo.At(clip.In):F1} BPM" : null,
+            clip.Bpm is double bpm ? clip.Speed == 1 ? $"{bpm:F1} BPM" : $"{bpm * clip.Speed:F1} BPM ({clip.Speed - 1:+0 %;-0 %})" : null,
             Sid.MusicKey.OfClip(clip), clip.UsesEqualiser ? "EQ" : null, clip.UsesFilter ? "Filter" : null
         }.OfType<string>());
         FormattedText detail = Format(facts, 11, Soft);

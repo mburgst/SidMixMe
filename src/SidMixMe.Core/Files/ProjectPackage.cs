@@ -28,7 +28,7 @@ public static class ProjectPackage
         var tunes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var places = new Dictionary<string, (string File, string Md5)>();
         var headers = new Dictionary<string, SidFile>();
-        foreach (Clip clip in copy.Clips)
+        foreach (Clip clip in copy.Tunes)
         {
             if (!places.TryGetValue(clip.File, out (string File, string Md5) place))
             {

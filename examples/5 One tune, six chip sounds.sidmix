@@ -1,9 +1,9 @@
 {
-  "Version": 1,
+  "Version": 2,
   "Gain": 1,
   "Clips": [
     {
-      "Id": "79a8dd40dd3e42e79ac364991ef425a3",
+      "Id": "3cedfa9c685a43af8ce1d296e037c3e1",
       "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
       "Md5": "84f79056f36c234c40de8faabb221b19",
       "Title": "Cybernoid, usual",
@@ -37,6 +37,7 @@
         "Points": []
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -105,7 +106,7 @@
       "Cues": []
     },
     {
-      "Id": "805d448859d04e0785e55bef5595c123",
+      "Id": "b112ff901cb24c10864ed7be6bc7fdc4",
       "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
       "Md5": "84f79056f36c234c40de8faabb221b19",
       "Title": "Cybernoid, dark filter",
@@ -139,6 +140,7 @@
         "Points": []
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -207,7 +209,7 @@
       "Cues": []
     },
     {
-      "Id": "7c274d1d2a4447d18ce1e1695774f8ef",
+      "Id": "056aa641b151411ebe686c8cad929958",
       "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
       "Md5": "84f79056f36c234c40de8faabb221b19",
       "Title": "Cybernoid, bright filter",
@@ -241,6 +243,7 @@
         "Points": []
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -309,7 +312,7 @@
       "Cues": []
     },
     {
-      "Id": "d6b1dc9f1ac743d1bd9efaf6ab399968",
+      "Id": "a2b31990b8b0444c91f93d1492363b87",
       "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
       "Md5": "84f79056f36c234c40de8faabb221b19",
       "Title": "Cybernoid, 2200 pF",
@@ -343,6 +346,7 @@
         "Points": []
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -411,7 +415,7 @@
       "Cues": []
     },
     {
-      "Id": "561aa44b5a124a75be1b9d15ec01c0e6",
+      "Id": "66f5a90f352a4143a7d4abd144322c2e",
       "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
       "Md5": "84f79056f36c234c40de8faabb221b19",
       "Title": "Cybernoid, 8580",
@@ -445,6 +449,7 @@
         "Points": []
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -513,7 +518,7 @@
       "Cues": []
     },
     {
-      "Id": "aa869d40a9074ca8ae8bf3cccaf82f26",
+      "Id": "b836c7de56624519bc51c66c8f322ee2",
       "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
       "Md5": "84f79056f36c234c40de8faabb221b19",
       "Title": "Cybernoid, SIDLite",
@@ -547,6 +552,7 @@
         "Points": []
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -614,5 +620,6 @@
       "Tuning": 0.352,
       "Cues": []
     }
-  ]
+  ],
+  "Setlist": []
 }

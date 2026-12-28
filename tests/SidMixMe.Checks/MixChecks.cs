@@ -21,6 +21,7 @@ internal static class MixChecks
         try
         {
             Times();
+            Tempos(NewClip("none", 120));
             Pieces();
             Effects();
             Quality();
@@ -396,9 +397,6 @@ internal static class MixChecks
         Check("blending again changes nothing", Rounded(mix) == once);
         Blend.Between(mix, a, b, options with { Bars = 8 });
         Check("nor do 8 bars tried in between", b.FadeIn!.To > 15 && Blend.Between(mix, a, b, options) is not null && Rounded(mix) == once);
-        Blend.Between(mix, a, b, options with { OwnTempoAfter = true });
-        var time = new TimeMap(b.Speed, b.Tempo);
-        Check($"back at its own tempo afterwards ({time.TempoAt(b.FadeIn.To):F3} to {time.TempoAt(b.Out - 1):F3})", Math.Abs(time.TempoAt(b.Out - 1) - 1) < 1e-6);
 
         // Cues say where to leave and where to come in.
         double beat = 60 / a.Bpm!.Value;
@@ -420,6 +418,83 @@ internal static class MixChecks
         unknown.Bpm = 125;
         string kept = mix.ToJson();
         Check("too short a tune is left alone, and so is the rest", Blend.Between(mix, unknown, tiny, options) is null && kept == mix.ToJson());
+    }
+
+    /// <summary>Tunes of 94 and twice 120 BPM: none sets the tempo of the others.</summary>
+    private static void Tempos(Clip first)
+    {
+        Clip Tune(double bpm, double start)
+        {
+            Clip clip = first.Copy();
+            (clip.Id, clip.Title, clip.Bpm, clip.FirstBeat, clip.Start, clip.Length, clip.In, clip.Out) = (Guid.NewGuid().ToString("N"), $"{bpm}", bpm, 0, start, 120, 0, 120);
+            (clip.Speed, clip.Tempo, clip.Volume, clip.Bass, clip.FadeIn, clip.FadeOut, clip.Cues) = (1, new Curve(), new Curve(), new Band(), null, null, []);
+            return clip;
+        }
+        Clip a = Tune(94, 0), b = Tune(120, 110), c = Tune(121, 220);
+        var mix = new Mix { Clips = [a, b, c] };
+        double Heard(Clip clip, double at) => new TimeMap(clip.Speed, clip.Tempo).TempoAt(at) * clip.Bpm!.Value;
+        // Where both sound, beat n of the blend must come at the same time in both.
+        double Apart(Clip old, Clip next)
+        {
+            TimeMap x = new(old.Speed, old.Tempo), y = new(next.Speed, next.Tempo);
+            double beats = (old.FadeOut!.To - old.FadeOut.From) * old.Bpm!.Value / 60, most = 0;
+            for (double n = 0; n <= beats + 1e-6; n++)
+                most = Math.Max(most, Math.Abs(old.Start + x.ToHeard(old.FadeOut.From + n * 60 / old.Bpm.Value) - x.ToHeard(old.In)
+                    - (next.Start + y.ToHeard(next.FadeIn!.From + n * 60 / next.Bpm!.Value) - y.ToHeard(next.In))));
+            return most;
+        }
+        // As an earlier version left them, everything at the tempo of the first.
+        (b.Speed, c.Speed) = (94 / 120.0, 94 / 121.0);
+        var options = new BlendOptions();
+        Check("three tunes blended", Blend.All(mix, options) == 2);
+        Check($"each at its own tempo ({Heard(a, 40):F1}, {Heard(b, 60):F1}, {Heard(c, 60):F1})", Heard(a, 40) == 94 && Math.Abs(Heard(b, 60) - 120) < 1e-9 && Math.Abs(Heard(c, 60) - 121) < 1e-9);
+        Check($"in step while it glides from {Heard(a, a.FadeOut!.Tempo!.From):F1} to {Heard(b, b.FadeIn!.Tempo!.To):F1}, within {Apart(a, b) * 1e6:F1} µs", Apart(a, b) < 1e-6 && Apart(b, c) < 1e-6);
+        double bars = (a.FadeOut.To - a.FadeOut.Tempo.From) * 94 / 240 + (b.FadeIn.Tempo.To - b.FadeIn.To) * 120 / 240;
+        Check($"a large change takes longer than the blend ({bars:F0} bars for 8)", bars is > 12 and < 17);
+        // What is heard; a level curve may have a point more or less.
+        string AllHeard() => string.Join(";", mix.Clips.Select(t => string.Join(",", new[] { t.Start, t.In, t.Out, t.Speed }
+            .Concat(Enumerable.Range(0, 60).SelectMany(n => new[] { t.Tempo.At(n * 2), t.Volume.At(n * 2), t.Bass.At(n * 2) })).Select(v => $"{v:F6}"))));
+        string once = AllHeard();
+        Blend.All(mix, options);
+        Check("the same a second time", AllHeard() == once);
+
+        Blend.All(mix, options with { Tempo = MixTempo.Median });
+        Check($"all at the median ({Heard(a, 40):F1}, {Heard(b, 60):F1}, {Heard(c, 60):F1})", new[] { a, b, c }.All(t => Math.Abs(Heard(t, 60) - 120) < 1e-9 && Math.Abs(Heard(t, t.Out) - 120) < 1e-6) && Apart(a, b) < 1e-6);
+        Check("the median takes half time for the same", Math.Abs(Blend.MedianTempo([Tune(62, 0), Tune(125, 0), Tune(124, 0)])!.Value - 124) < 1e-9);
+        Blend.ResetTempo(mix, [a], options);
+        Check("one tune back at its original tempo, still in step", Heard(a, 40) == 94 && Math.Abs(Heard(b, 60) - 120) < 1e-9 && Apart(a, b) < 1e-6 && Apart(b, c) < 1e-6);
+        Blend.ResetTempo(mix, mix.Clips, options);
+        Check("all of them", AllHeard() == once);
+
+        Blend.SetDrift(b, 1.1);
+        Blend.Again(mix, b, options);
+        double early = Heard(b, b.FadeIn!.Tempo!.To), late = Heard(b, b.FadeOut!.Tempo?.From ?? b.FadeOut.From);
+        Check($"a tune that gets steadily faster ({early:F1} to {late:F1} BPM), in step at both ends", early > 121 && late is > 128 and < 132 && Math.Abs(Blend.Drift(b) - 1.1) < 1e-9 && Apart(a, b) < 1e-6 && Apart(b, c) < 1e-6);
+        Blend.SetDrift(b, 1);
+        Blend.Again(mix, b, options);
+        Check("and steady again", AllHeard() == once);
+        (b.Speed, b.SpeedByHand) = (1.05, true);
+        Blend.All(mix, options);
+        Check("a speed chosen by hand stays", b.Speed == 1.05 && Apart(a, b) < 1e-6 && Apart(b, c) < 1e-6);
+        // From a setlist to a mix.
+        List<Clip> list = [Tune(94, 0), Tune(125, 0), Tune(96, 0), Tune(124, 0), Tune(98, 0)];
+        foreach (Clip tune in list) tune.Key = "Am";
+        List<Clip> ordered = AutoMix.InBestOrder(list);
+        Check($"a setlist in its best order: {string.Join(", ", ordered.Select(t => t.Title))}", ordered[0] == list[0] && ordered.Zip(ordered.Skip(1), (x, y) => Math.Abs(x.Bpm!.Value - y.Bpm!.Value)).Count(d => d > 5) == 1);
+        (List<Clip> made, int blended) = AutoMix.Build(ordered, [.. ordered.Select(_ => 100.0)], 60, options);
+        double length = made.Max(MixPlan.EndOf);
+        Check($"a mix of 5 tunes, a minute of each: {length:F0} s, {blended} blends", blended == 4 && length is > 180 and < 300 && made.All(t => t.Out <= 60.001) && made[^1].Volume.At(made[^1].Out) == 0
+            && made.Zip(made.Skip(1)).All(p => p.First.Lane != p.Second.Lane && p.Second.Start < MixPlan.EndOf(p.First) && Apart(p.First, p.Second) < 1e-6) && list.All(t => t.Start == 0 && t.FadeIn is null));
+        Check("without a beat they follow one another, faded", AutoMix.Build([.. list.Take(2).Select(t => { Clip u = t.Copy(); u.Bpm = null; return u; })], [100, 100], null, options) is { Blended: 1 } plain && plain.Clips[0].Out == 100);
+        Check("the tempo survives saving", Mix.FromJson(mix.ToJson()).ToJson() == mix.ToJson());
+
+        // A mix of version 1, which went back to its own tempo behind the blend.
+        var old = new Mix { Version = 1, Clips = [Tune(94, 0), Tune(120, 100)] };
+        (old.Clips[1].Speed, old.Clips[1].FadeIn, old.Clips[0].FadeOut) = (94 / 120.0, new BlendMark(0, 16), new BlendMark(99, 119, 120));
+        old.Clips[1].Tempo.Points = [new CurvePoint(16, 1), new CurvePoint(32, 120 / 94.0)];
+        old = Mix.FromJson(old.ToJson());
+        Blend.All(old, options);
+        Check("a mix of an earlier version loses its old tempo too", Math.Abs(Heard(old.Clips[1], 60) - 120) < 1e-9);
     }
 
     private static string Rounded(Mix mix) => System.Text.RegularExpressions.Regex.Replace(mix.ToJson(), @"-?\d+\.\d+(E-?\d+)?",

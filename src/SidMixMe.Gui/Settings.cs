@@ -9,14 +9,18 @@ internal sealed class Settings
     public bool Snap { get; set; } = true;
     public int BlendBars { get; set; } = 8;
     public bool SwapBass { get; set; } = true;
-    public bool OwnTempoAfter { get; set; }
+    /// <summary>All tunes of a mix at the median of their tempos instead of each at its own.</summary>
+    public bool MedianTempo { get; set; }
+
+    /// <summary>Seconds that a mix made of the setlist plays of each tune at most; 0 for whole tunes.</summary>
+    public int MostSeconds { get; set; } = 180;
     public bool FittingFirst { get; set; }
 
     /// <summary>The sound tunes begin with; null is the usual one.</summary>
     public Mixing.ChipSound? NewTunes { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public Mixing.BlendOptions Blend => new(Math.Clamp(BlendBars, 1, 64), SwapBass, OwnTempoAfter);
+    public Mixing.BlendOptions Blend => new(Math.Clamp(BlendBars, 1, 64), SwapBass, MedianTempo ? Mixing.MixTempo.Median : Mixing.MixTempo.Own);
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
 

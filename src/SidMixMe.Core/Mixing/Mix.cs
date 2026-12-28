@@ -111,6 +111,9 @@ public sealed class Clip
 
     /// <summary>1 is the original tempo. The curve multiplies it.</summary>
     public double Speed { get; set; } = 1;
+
+    /// <summary>Somebody has chosen the speed; blending leaves it alone then.</summary>
+    public bool SpeedByHand { get; set; }
     public Curve Tempo { get; set; } = new();
     public bool KeepPitch { get; set; } = true;
     public double Semitones { get; set; }
@@ -185,7 +188,8 @@ public sealed class Clip
         foreach (Track track in Tracks.Where(t => t.Loop is not null))
             track.Loop = new VoiceLoop(Move(track.Loop!.From), Move(track.Loop.To), Move(track.Loop.Until));
         Cues = [.. Cues.Select(Move)];
-        BlendMark? Moved(BlendMark? mark) => mark is null ? null : new BlendMark(Move(mark.From), Move(mark.To), mark.WasOut is double was ? Move(was) : null);
+        BlendMark? Moved(BlendMark? mark) => mark is null ? null : new BlendMark(Move(mark.From), Move(mark.To), mark.WasOut is double was ? Move(was) : null,
+            mark.Tempo is null ? null : new Glide(Move(mark.Tempo.From), Move(mark.Tempo.To), [.. mark.Tempo.Was.Select(p => p with { At = Move(p.At) })]));
         (FadeIn, FadeOut) = (Moved(FadeIn), Moved(FadeOut));
         Loop = loop;
     }
@@ -197,24 +201,39 @@ public sealed class Mix
 {
     public static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
-    public int Version { get; set; } = 1;
+    private const int Newest = 2;
+
+    public int Version { get; set; } = Newest;
     public double Gain { get; set; } = 1;
     public List<Clip> Clips { get; set; } = [];
+
+    /// <summary>Tunes chosen for the mix, in their order. They need not be in it yet.</summary>
+    public List<Clip> Setlist { get; set; } = [];
+
+    /// <summary>Every tune the file names, in the mix and in the setlist.</summary>
+    [JsonIgnore]
+    public IEnumerable<Clip> Tunes => Clips.Concat(Setlist);
 
     public string ToJson() => JsonSerializer.Serialize(this, Json);
 
     public static Mix FromJson(string json)
     {
         Mix mix = JsonSerializer.Deserialize<Mix>(json, Json) ?? throw new InvalidDataException("The file holds no mix.");
-        if (mix.Version != 1)
+        if (mix.Version is < 1 or > Newest)
             throw new InvalidDataException("The mix was saved by a newer version of SidMixMe.");
-        foreach (Clip clip in mix.Clips)
+        foreach (Clip clip in mix.Tunes)
         {
             if (!(clip.Length > 0) || !(clip.Out > clip.In) || !(clip.Speed > 0)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
                 || clip.Sound is { IsValid: false }
                 || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))
                 throw new InvalidDataException($"The mix is damaged at \"{clip.Title}\".");
+        }
+        if (mix.Version == 1)
+        {
+            foreach (Clip clip in mix.Clips)
+                Blend.MarkTempo(clip);
+            mix.Version = Newest;
         }
         return mix;
     }

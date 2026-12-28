@@ -131,6 +131,8 @@ if (args is ["--set", ..])
     return GuiChecks.WholeSet(args[1..]);
 if (args is ["--shots", ..])
     return GuiChecks.TakeShots(args[1..]);
+if (args is ["--setlist", ..])
+    return GuiChecks.RunSetlist(args[1..]);
 if (args is ["--gui", ..])
     return GuiChecks.Run(args[1..]);
 if (args is ["--analyse", ..])

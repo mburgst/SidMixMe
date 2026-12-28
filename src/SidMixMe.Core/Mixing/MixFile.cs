@@ -24,7 +24,7 @@ public static class MixFile
     {
         Mix mix = Mix.FromJson(File.ReadAllText(path));
         string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        foreach (Clip clip in mix.Clips)
+        foreach (Clip clip in mix.Tunes)
         {
             Locate(clip, hvsc, folder);
         }
@@ -35,7 +35,7 @@ public static class MixFile
     {
         Mix copy = Mix.FromJson(mix.ToJson());
         string packed = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TunesFolder);
-        foreach (Clip clip in copy.Clips)
+        foreach (Clip clip in copy.Tunes)
         {
             if ((WithinHvsc(clip.File, hvsc) ?? Below(packed, clip.File)) is not { } within)
                 continue;

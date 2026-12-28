@@ -3,22 +3,37 @@ using SidMixMe.Sid;
 
 namespace SidMixMe.Mixing;
 
+/// <summary>The part of a tempo curve that a blend has drawn.</summary>
+/// <param name="Was">The points that were there before.</param>
+public sealed record Glide(double From, double To, List<CurvePoint> Was);
+
 /// <summary>Where a blend has drawn into a tune's curves, so that another one can take it back first.</summary>
 /// <param name="WasOut">Where the tune ended before.</param>
-public sealed record BlendMark(double From, double To, double? WasOut = null);
+public sealed record BlendMark(double From, double To, double? WasOut = null, Glide? Tempo = null);
 
-public sealed record BlendOptions(int Bars = 8, bool SwapBass = true, bool OwnTempoAfter = false);
+public enum MixTempo
+{
+    /// <summary>Every tune has its own tempo; it glides from one to the next where they meet.</summary>
+    Own,
+    /// <summary>All run at the median of their tempos.</summary>
+    Median,
+    /// <summary>The speeds stay as they are.</summary>
+    Kept
+}
+
+public sealed record BlendOptions(int Bars = 8, bool SwapBass = true, MixTempo Tempo = MixTempo.Own);
 
 /// <summary>
-/// Lets one tune pass into the next, as at a mixer: same tempo, bar on bar, the new one
-/// comes up, the basses change over in the middle, the old one goes down. All of it is
-/// drawn as ordinary curves and can be changed by hand afterwards.
+/// Lets one tune pass into the next, as at a mixer: bar on bar, the new one comes up, the
+/// basses change over in the middle, the old one goes down. Meanwhile the tempo glides
+/// from that of the old tune to that of the new. All of it is drawn as ordinary curves
+/// and can be changed by hand afterwards.
 /// </summary>
 public static class Blend
 {
     private const int BeatsPerBar = 4;
-    /// <summary>How many bars the way back to a tune's own tempo takes.</summary>
-    private const int ReturnBars = 8;
+    /// <summary>The tempo changes by no more than this in a bar, if there is room; the glide is then longer than the blend.</summary>
+    private const double ChangePerBar = 0.02;
     private const double Near = 1e-6;
 
     /// <summary>The tune a clip follows on: the one that starts last before it.</summary>
@@ -31,14 +46,117 @@ public static class Blend
 
     private static List<Clip> InOrder(Mix mix) => [.. mix.Clips.OrderBy(c => c.Start)];
 
-    /// <summary>Blends every tune into the next. Returns how many could be.</summary>
+    /// <summary>The tune that was blended in from a clip.</summary>
+    private static Clip? Following(Mix mix, Clip clip)
+    {
+        List<Clip> order = InOrder(mix);
+        int index = order.FindIndex(c => c.Id == clip.Id) + 1;
+        return clip.FadeOut is not null && index > 0 && index < order.Count && order[index].FadeIn is not null ? order[index] : null;
+    }
+
+    /// <summary>The middle one of all tempos, where double and half time count as the same.</summary>
+    public static double? MedianTempo(IEnumerable<Clip> clips)
+    {
+        static double Middle(IEnumerable<double> values)
+        {
+            double[] sorted = [.. values.Order()];
+            return (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
+        }
+        double[] tempos = [.. clips.Select(c => c.Bpm).OfType<double>()];
+        if (tempos.Length == 0)
+            return null;
+        double first = Middle(tempos);
+        return Middle(tempos.Select(t => first / Beats.Fold(first / t)));
+    }
+
+    private static void SetSpeed(Mix mix, Clip clip, MixTempo tempo)
+    {
+        if (!clip.SpeedByHand && tempo != MixTempo.Kept)
+            clip.Speed = tempo == MixTempo.Median && clip.Bpm is double own && MedianTempo(mix.Clips) is double wanted ? Beats.Fold(wanted / own) : 1;
+    }
+
+    /// <summary>Blends every tune into the next. Returns how many could be; the others follow one after the other.</summary>
     public static int All(Mix mix, BlendOptions options)
     {
         List<Clip> order = InOrder(mix);
+        foreach (Clip clip in order)
+        {
+            TakeBack(clip, clip);
+            SetSpeed(mix, clip, options.Tempo);
+        }
         int done = 0;
         for (int i = 1; i < order.Count; i++)
-            if (Between(mix, order[i - 1], order[i], options) is not null) done++;
+        {
+            if (Between(mix, order[i - 1], order[i], options with { Tempo = MixTempo.Kept }) is not null)
+                done++;
+            else
+                order[i].Start = MixPlan.EndOf(order[i - 1]);
+        }
         return done;
+    }
+
+    /// <summary>Draws the blends at both ends of a clip anew after its tempo has changed.</summary>
+    public static void Again(Mix mix, Clip clip, BlendOptions options)
+    {
+        if (clip.FadeIn is not null && Previous(mix, clip) is { FadeOut: not null } old)
+            Between(mix, old, clip, options with { Bars = BarsOf(old, options), Tempo = MixTempo.Kept });
+        if (Following(mix, clip) is { } next)
+            Between(mix, clip, next, options with { Bars = BarsOf(clip, options), Tempo = MixTempo.Kept });
+    }
+
+    private static int BarsOf(Clip old, BlendOptions options) =>
+        old is { FadeOut: { } fade, Bpm: double bpm } ? Math.Max(1, (int)Math.Round((fade.To - fade.From) * bpm / 60 / BeatsPerBar)) : options.Bars;
+
+    /// <summary>Gives tunes their original tempo back. Their blends stay, and what lies behind moves along.</summary>
+    public static void ResetTempo(Mix mix, IReadOnlyList<Clip> clips, BlendOptions options)
+    {
+        foreach (Clip clip in InOrder(mix).Where(clips.Contains))
+        {
+            double end = MixPlan.EndOf(clip);
+            clip.Speed = 1;
+            clip.SpeedByHand = false;
+            SetDrift(clip, 1);
+            double moved = MixPlan.EndOf(clip) - end;
+            foreach (Clip behind in mix.Clips.Where(c => c != clip && c.Start > clip.Start))
+                behind.Start = Math.Max(clip.Start, behind.Start + moved);
+        }
+        foreach (Clip clip in InOrder(mix).Where(clips.Contains))
+            Again(mix, clip, options);
+    }
+
+    /// <summary>The tempo curve as it is without the blends.</summary>
+    public static Curve OwnTempo(Clip clip)
+    {
+        var own = new Curve { Points = [.. clip.Tempo.Points] };
+        TakeBack(own, clip.FadeOut?.Tempo);
+        TakeBack(own, clip.FadeIn?.Tempo);
+        return own;
+    }
+
+    private static double OwnOut(Clip clip) => clip.FadeOut is { WasOut: double was } fade && Math.Abs(clip.Out - fade.To) < Near ? was : clip.Out;
+
+    /// <summary>How much faster a tune is at its end than at its start, apart from blends.</summary>
+    public static double Drift(Clip clip) => OwnTempo(clip) is var own ? own.At(OwnOut(clip)) / own.At(clip.In) : 1;
+
+    /// <summary>
+    /// Lets a tune get steadily faster or slower from start to end; 1 takes every change of
+    /// tempo out. Its blends have to be drawn again afterwards.
+    /// </summary>
+    public static void SetDrift(Clip clip, double drift)
+    {
+        clip.Tempo.Points = Math.Abs(drift - 1) < Near ? [] : [new CurvePoint(clip.In, 1), new CurvePoint(OwnOut(clip), drift)];
+        clip.FadeIn = clip.FadeIn is { } fadeIn ? fadeIn with { Tempo = null } : null;
+        clip.FadeOut = clip.FadeOut is { } fadeOut ? fadeOut with { Tempo = null } : null;
+    }
+
+    /// <summary>For mixes of versions that did not note what a blend had drawn into the tempo.</summary>
+    internal static void MarkTempo(Clip clip)
+    {
+        if (clip.FadeIn is not { Tempo: null } fade || clip.Bpm is not double bpm)
+            return;
+        double last = clip.Tempo.Points.Where(p => p.At <= fade.To + 8 * BeatsPerBar * 60 / bpm + Near).Select(p => p.At).DefaultIfEmpty(fade.From).Last();
+        if (last > fade.From)
+            clip.FadeIn = fade with { Tempo = new Glide(fade.From, last, []) };
     }
 
     /// <summary>
@@ -49,13 +167,13 @@ public static class Blend
     /// <returns>What was done, or null when the tunes are too short.</returns>
     public static string? Between(Mix mix, Clip old, Clip next, BlendOptions options)
     {
-        double wasEnd = MixPlan.EndOf(next);
+        double wasEnd = MixPlan.EndOf(next), wasSpeed = next.Speed;
         Clip[] behind = [.. mix.Clips.Where(c => c != old && c != next && c.Start > next.Start)];
         Clip oldBefore = old.Copy(), nextBefore = next.Copy();
-        double wasFaded = next.FadeIn?.To ?? 0;
         TakeBack(old, next);
+        SetSpeed(mix, next, options.Tempo);
 
-        string? done = old.Bpm is not null && next.Bpm is not null ? OnBeat(old, next, options, wasFaded) : ByTime(old, next, options);
+        string? done = old.Bpm is not null && next.Bpm is not null ? OnBeat(old, next, options) : ByTime(old, next, options);
         if (done is null)
         {
             Restore(old, oldBefore);
@@ -66,12 +184,16 @@ public static class Blend
         foreach (Clip clip in behind)
             clip.Start = Math.Max(0, clip.Start + moved);
         next.Lane = FreeLane(mix, next);
+        // At another speed the tune no longer keeps step with the one behind it.
+        if (Math.Abs(next.Speed - wasSpeed) > Near && Following(mix, next) is { } following)
+            Between(mix, next, following, options with { Bars = BarsOf(next, options), Tempo = MixTempo.Kept });
         return done;
     }
 
-    private static string? OnBeat(Clip old, Clip next, BlendOptions options, double wasFaded)
+    private static string? OnBeat(Clip old, Clip next, BlendOptions options)
     {
-        var oldTime = new TimeMap(old.Speed, old.Tempo);
+        TimeMap oldTime = new(old.Speed, old.Tempo), nextTime = new(next.Speed, next.Tempo);
+        double oldBpm = old.Bpm!.Value, nextBpm = next.Bpm!.Value;
         double oldMiddle = (old.In + old.Out) / 2, nextMiddle = (next.In + next.Out) / 2;
         double? cueOut = old.Cues.Where(c => c >= oldMiddle && c < old.Out).Select(c => (double?)c).LastOrDefault();
         double? cueIn = next.Cues.Where(c => c >= next.In && c < nextMiddle).Select(c => (double?)c).FirstOrDefault();
@@ -80,14 +202,14 @@ public static class Blend
         double anchor = cueIn is double cue ? Beats.Snap(next, cue)
             : Beats.Lines(next, Math.Max(next.In, 0), next.Out).Where(l => l.Number % BeatsPerBar == 0).Select(l => l.At).DefaultIfEmpty(next.In).First();
 
-        // The new tune at the tempo the old one has where the blend begins; half and double fit too.
-        int bars = options.Bars, first;
-        double speed;
+        // How far the new tune goes in a beat of the old one; half and double time fit too.
+        int bars = options.Bars, first, count;
+        double times, step;
         for (; ; bars /= 2)
         {
             if (bars < 1)
                 return null;
-            int count = bars * BeatsPerBar;
+            count = bars * BeatsPerBar;
             if (cueOut is double from)
             {
                 first = Array.IndexOf(beats, beats.MinBy(b => Math.Abs(b.At - from)));
@@ -102,46 +224,66 @@ public static class Blend
             }
             if (old.FadeIn is { } fade && beats[first].At < fade.To - Near)
                 continue;
-            speed = Beats.Fold(old.Bpm!.Value * oldTime.TempoAt(beats[first].At) / next.Bpm!.Value);
-            if ((beats[first + count].At - beats[first].At) * speed / oldTime.TempoAt(beats[first].At) <= (next.Out - anchor) / 2)
+            double apart = oldBpm * oldTime.TempoAt(beats[first].At) / (nextBpm * nextTime.TempoAt(anchor));
+            times = apart / Beats.Fold(apart);
+            step = 60 / (times * nextBpm);
+            if (count * step <= (next.Out - anchor) / 2)
                 break;
         }
 
-        double start = beats[first].At, end = beats[first + bars * BeatsPerBar].At, tempo = oldTime.TempoAt(start);
-        // Both run through their own time in this proportion as long as they keep step.
-        double ratio = speed / tempo, nextEnd = anchor + (end - start) * ratio;
-        double beatIn = 60 / next.Bpm!.Value;
+        double start = beats[first].At, end = beats[first + count].At, nextEnd = anchor + count * step;
 
-        // Whatever tempo the old tune changes to meanwhile, the new one goes along.
-        double wasSpeed = next.Speed, returned = nextEnd + ReturnBars * BeatsPerBar * beatIn;
-        double drawn = Math.Max(nextEnd, wasFaded) + ReturnBars * BeatsPerBar * beatIn + Near;
-        List<CurvePoint> later = [.. next.Tempo.Points.Where(p => p.At > drawn).Select(p => p with { Value = p.Value * wasSpeed / speed })];
-        next.Speed = speed;
-        next.Tempo.Points.Clear();
-        double last = oldTime.TempoAt(end) / tempo;
-        CurvePoint[] bends = [.. old.Tempo.Points.Where(p => p.At > start && p.At < end)];
-        if (bends.Length > 0 || Math.Abs(last - 1) > Near)
+        // From tempo to tempo in even steps. A large change begins before the blend, in the old
+        // tune alone, and goes on behind it in the new one.
+        double wanted = times * nextBpm * nextTime.TempoAt(nextEnd), change = Math.Abs(wanted / (oldBpm * oldTime.TempoAt(start)) - 1);
+        int more = BeatsPerBar * Math.Max(0, ((int)Math.Ceiling(change / ChangePerBar) - bars + 1) / 2);
+        double earliest = Math.Max(oldMiddle, old.FadeIn is { } was ? was.Tempo?.To ?? was.To : 0);
+        int before = Math.Min(more, Math.Max(0, first - Array.FindIndex(beats, b => b.At >= earliest - Near)));
+        double latest = ((cueIn is null ? next.In : anchor) + next.Out) / 2;
+        if (next.FadeOut is { } ending)
+            latest = Math.Min(latest, ending.Tempo?.From ?? ending.From);
+        int after = Math.Min(more, Math.Max(0, (int)((latest - nextEnd) / step)));
+
+        double glideFrom = beats[first - before].At, glideTo = nextEnd + after * step;
+        double slow = oldBpm * oldTime.TempoAt(glideFrom), fast = times * nextBpm * nextTime.TempoAt(glideTo);
+        double At(int beat) => slow + (fast - slow) * beat / (before + count + after);
+        Glide? oldGlide = null, nextGlide = null;
+        if (Math.Abs(fast / slow - 1) > 1e-5 || !old.Tempo.IsEmpty || !next.Tempo.IsEmpty)
         {
-            next.Tempo.Add(anchor, 1);
-            foreach (CurvePoint bend in bends)
-                next.Tempo.Add(anchor + (bend.At - start) * ratio, oldTime.TempoAt(bend.At) / tempo);
-            next.Tempo.Add(nextEnd, last);
+            double level = next.Tempo.At(glideTo);
+            oldGlide = Cut(old.Tempo, glideFrom, Math.Max(end, old.Out));
+            old.Tempo.Add(glideFrom, slow / (oldBpm * old.Speed));
+            old.Tempo.Add(end, At(before + count) / (oldBpm * old.Speed));
+            nextGlide = Cut(next.Tempo, 0, glideTo);
+            next.Tempo.Add(anchor, At(before) / (times * nextBpm * next.Speed));
+            next.Tempo.Add(glideTo, level);
         }
-        if (options.OwnTempoAfter && Math.Abs(speed * last - 1) > 0.001)
-        {
-            if (next.Tempo.IsEmpty) next.Tempo.Add(nextEnd, last);
-            next.Tempo.Add(Math.Min(returned, next.Out), 1 / speed);
-        }
-        else if (later.Count > 0 && next.Tempo.IsEmpty)
-            next.Tempo.Add(nextEnd, 1);
-        next.Tempo.Points.AddRange(later);
 
         if (cueIn is not null)
             next.In = anchor;
         Place(old, next, start, anchor);
-        Fade(old, next, start, end, anchor, nextEnd, 60 / old.Bpm!.Value, beatIn, options.SwapBass);
+        Fade(old, next, start, end, anchor, nextEnd, 60 / oldBpm, 60 / nextBpm, options.SwapBass);
+        (old.FadeOut, next.FadeIn) = (old.FadeOut! with { Tempo = oldGlide }, next.FadeIn! with { Tempo = nextGlide });
         string keys = MusicKey.OfClip(old) is { } a && MusicKey.OfClip(next) is { } b ? MusicKey.Fits(a, b) ? $", {a} and {b} fit" : $", but {a} and {b} do not fit" : "";
-        return $"{bars} {(bars == 1 ? "bar" : "bars")} at {old.Bpm.Value * tempo:F1} BPM{keys}";
+        string tempo = Math.Abs(fast / slow - 1) < 0.002 ? $"at {slow:F1} BPM" : $"from {slow:F1} to {fast:F1} BPM";
+        return $"{bars} {(bars == 1 ? "bar" : "bars")} {tempo}{keys}";
+    }
+
+    /// <summary>Makes room for a glide and keeps what was there.</summary>
+    private static Glide Cut(Curve curve, double from, double to)
+    {
+        bool Within(CurvePoint p) => p.At >= from - Near && p.At <= to + Near;
+        var glide = new Glide(from, to, [.. curve.Points.Where(Within)]);
+        curve.Points.RemoveAll(Within);
+        return glide;
+    }
+
+    private static void TakeBack(Curve curve, Glide? glide)
+    {
+        if (glide is null)
+            return;
+        curve.Points.RemoveAll(p => p.At >= glide.From - Near && p.At <= glide.To + Near);
+        curve.Points = [.. curve.Points.Concat(glide.Was).OrderBy(p => p.At)];
     }
 
     /// <summary>Without a beat in both there is still a crossfade.</summary>
@@ -213,6 +355,7 @@ public static class Blend
         if (old.FadeOut is { } fadeOut)
         {
             Clear(old, fadeOut);
+            TakeBack(old.Tempo, fadeOut.Tempo);
             // Unless it was trimmed since.
             if (fadeOut.WasOut is double wasOut && Math.Abs(old.Out - fadeOut.To) < Near)
                 SetOut(old, wasOut);
@@ -221,6 +364,7 @@ public static class Blend
         if (next.FadeIn is { } fadeIn)
         {
             Clear(next, fadeIn);
+            TakeBack(next.Tempo, fadeIn.Tempo);
             next.FadeIn = null;
         }
     }

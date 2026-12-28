@@ -1,9 +1,9 @@
 {
-  "Version": 1,
+  "Version": 2,
   "Gain": 1,
   "Clips": [
     {
-      "Id": "3a0f9661e56240729fda158d82758205",
+      "Id": "359da92783374f7488bdbcdbad998ec7",
       "File": "hvsc:/MUSICIANS/H/Hubbard_Rob/Commando.sid",
       "Md5": "6d019ecba831a9f853675aac29a61c10",
       "Title": "Commando",
@@ -30,6 +30,7 @@
         ]
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -112,14 +113,14 @@
       }
     },
     {
-      "Id": "cebbbde680034c4ebc59d248bbea1d8e",
+      "Id": "072ec76523b94a2fafceb5169a214896",
       "File": "hvsc:/MUSICIANS/T/Tel_Jeroen/Cybernoid.sid",
       "Md5": "84f79056f36c234c40de8faabb221b19",
       "Title": "Cybernoid",
       "Author": "Jeroen Tel",
       "Song": 1,
       "Length": 400,
-      "Start": 59.33870944415948,
+      "Start": 59.338709207740976,
       "Lane": 1,
       "In": 0,
       "Out": 74.73607733989444,
@@ -133,7 +134,7 @@
             "Value": 0
           },
           {
-            "At": 7.7029524347202125,
+            "At": 7.70295243472022,
             "Value": 1
           },
           {
@@ -150,7 +151,8 @@
           }
         ]
       },
-      "Speed": 1.0000056258456413,
+      "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": []
       },
@@ -195,11 +197,11 @@
         "Curve": {
           "Points": [
             {
-              "At": 7.463548417201733,
+              "At": 7.46354841720174,
               "Value": 0
             },
             {
-              "At": 7.942356452238692,
+              "At": 7.942356452238699,
               "Value": 1
             },
             {
@@ -240,7 +242,7 @@
       "Cues": [],
       "FadeIn": {
         "From": 0.04202387412887836,
-        "To": 15.363880995311547
+        "To": 15.363880995311561
       },
       "FadeOut": {
         "From": 59.414220218711776,
@@ -249,14 +251,14 @@
       }
     },
     {
-      "Id": "8cac3b4733874ef4b192e83f06205485",
+      "Id": "87dac20da70141c4988294ae95d27b06",
       "File": "hvsc:/MUSICIANS/G/Galway_Martin/Comic_Bakery.sid",
       "Md5": "017e3b4b60780bc3e5726cf0fdab8e15",
       "Title": "Comic Bakery",
       "Author": "Martin Galway",
       "Song": 1,
       "Length": 189,
-      "Start": 118.7130410891698,
+      "Start": 118.7133746060842,
       "Lane": 0,
       "In": 0,
       "Out": 74.73413229677553,
@@ -270,7 +272,7 @@
             "Value": 0
           },
           {
-            "At": 7.700537125641046,
+            "At": 7.700537125641057,
             "Value": 1
           },
           {
@@ -287,9 +289,19 @@
           }
         ]
       },
-      "Speed": 1.0000126413116,
+      "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
-        "Points": []
+        "Points": [
+          {
+            "At": 59.41216768623051,
+            "Value": 1
+          },
+          {
+            "At": 74.73413229677553,
+            "Value": 1.0002712133387104
+          }
+        ]
       },
       "KeepPitch": true,
       "Semitones": 0,
@@ -332,11 +344,11 @@
         "Curve": {
           "Points": [
             {
-              "At": 7.46113142860128,
+              "At": 7.461131428601291,
               "Value": 0
             },
             {
-              "At": 7.939942822680812,
+              "At": 7.939942822680823,
               "Value": 1
             },
             {
@@ -377,23 +389,28 @@
       "Cues": [],
       "FadeIn": {
         "From": 0.039554820368547315,
-        "To": 15.361519430913544
+        "To": 15.361519430913567
       },
       "FadeOut": {
         "From": 59.41216768623051,
         "To": 74.73413229677553,
-        "WasOut": 75
+        "WasOut": 75,
+        "Tempo": {
+          "From": 59.41216768623051,
+          "To": 75,
+          "Was": []
+        }
       }
     },
     {
-      "Id": "2ce2bcb9bac542dbb4ec900d1e910c90",
+      "Id": "f0d4abddedd343f8a58f52e7b130a4fd",
       "File": "hvsc:/MUSICIANS/G/Galway_Martin/Athena.sid",
       "Md5": "b6976e76db80c22c3f8a87f5138010ce",
       "Title": "Athena",
       "Author": "Martin Galway",
       "Song": 1,
       "Length": 120,
-      "Start": 177.9914957251608,
+      "Start": 177.99257859949142,
       "Lane": 1,
       "In": 0,
       "Out": 75,
@@ -407,14 +424,24 @@
             "Value": 0
           },
           {
-            "At": 7.791832749121251,
+            "At": 7.791832749121253,
             "Value": 1
           }
         ]
       },
-      "Speed": 0.9997414980820578,
+      "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
-        "Points": []
+        "Points": [
+          {
+            "At": 0.13292764107396157,
+            "Value": 0.9997288601980207
+          },
+          {
+            "At": 15.450737857168544,
+            "Value": 1
+          }
+        ]
       },
       "KeepPitch": true,
       "Semitones": 0,
@@ -457,11 +484,11 @@
         "Curve": {
           "Points": [
             {
-              "At": 7.552491964494773,
+              "At": 7.5524919644947754,
               "Value": 0
             },
             {
-              "At": 8.031173533747728,
+              "At": 8.031173533747731,
               "Value": 1
             }
           ]
@@ -490,8 +517,14 @@
       "Cues": [],
       "FadeIn": {
         "From": 0.13292764107396157,
-        "To": 15.450737857168539
+        "To": 15.450737857168544,
+        "Tempo": {
+          "From": 0,
+          "To": 15.450737857168544,
+          "Was": []
+        }
       }
     }
-  ]
+  ],
+  "Setlist": []
 }

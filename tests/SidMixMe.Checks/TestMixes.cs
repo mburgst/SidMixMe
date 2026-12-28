@@ -27,7 +27,7 @@ internal static class TestMixes
         new("04d-vergleich-tonart-angepasst", "Dasselbe Paar, 8 Takte, zweites Tune mit \"Match key\" in der Tonhöhe angepasst.", [Commando, Bakery], 60, new(),
             Before: mix => mix.Clips[1].Semitones = MusicKey.PitchToFit(mix.Clips[1], mix.Clips[0]) ?? 0),
         new("05-zwei-sid-chips", "Zwei Tunes für zwei SID-Chips, in Stereo.", [Sleepwalk, Lovefunk], 75, new()),
-        new("06-eigenes-tempo-danach", "Monty kommt im Tempo von Commando herein (33 % schneller) und kehrt danach in 8 Takten zu seinem eigenen zurück.", [Commando, Monty], 75, new(OwnTempoAfter: true)),
+        new("06-gleitendes-tempo", "Commando läuft mit 125 BPM, Monty mit 94. Das Tempo gleitet im Übergang vom einen zum anderen.", [Commando, Monty], 75, new()),
         new("07-stimme-in-schleife", "Die dritte Stimme von Commando läuft ab 0:30 als Schleife über 4 Takte weiter, auch in den Übergang hinein.", [Commando, Bakery], 60, new(),
             Before: mix =>
             {
@@ -52,7 +52,7 @@ internal static class TestMixes
     {
         (string From, string Name, string[]? Titles)[] wanted =
         [
-            ("03", "1 Four tunes, blended over 8 bars", null), ("06", "2 Back to its own tempo", null), ("07", "3 One voice in a loop", null), ("05", "4 Two SID chips in stereo", null),
+            ("03", "1 Four tunes, blended over 8 bars", null), ("06", "2 Gliding from tempo to tempo", null), ("07", "3 One voice in a loop", null), ("05", "4 Two SID chips in stereo", null),
             ("08", "5 One tune, six chip sounds", ["usual", "dark filter", "bright filter", "2200 pF", "8580", "SIDLite"])
         ];
         Directory.CreateDirectory(folder);

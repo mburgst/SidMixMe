@@ -49,13 +49,20 @@ internal static class GuiChecks
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         _window = new MainWindow { Width = 1360, Height = 860 };
         _window.Show();
-        try { if (_set) Set(args[1..]); else if (_shots) Shots(args[1..]); else Steps(args[1], args[2]); }
+        try { if (_set) Set(args[1..]); else if (_shots) Shots(args[1..]); else if (_setlist) Setlist(Named<TimelineView>("Timeline"), Named<TimelineView>("Timeline").Document!, args[1], args[2]); else Steps(args[1], args[2]); }
         finally { typeof(MainWindow).GetField("_closing", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(_window, true); _window.Close(); }
         Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} failed.");
         return _failures == 0 ? 0 : 1;
     }
 
-    private static bool _shots, _set;
+    private static bool _shots, _set, _setlist;
+
+    /// <summary>Only the way over the setlist.</summary>
+    public static int RunSetlist(string[] args)
+    {
+        _setlist = true;
+        return Run(args);
+    }
 
     /// <summary>A whole mix of real tunes at their full length, from the search to the export, with times.</summary>
     public static int WholeSet(string[] args)
@@ -95,24 +102,25 @@ internal static class GuiChecks
                 Check($"search finds {name}", false);
                 continue;
             }
-            int before = document.Mix.Clips.Count;
+            int before = document.Mix.Setlist.Count;
             Step("found");
             list.SelectedIndex = Row();
             var press = Stopwatch.StartNew();
             Press("AddButton");
             Console.WriteLine($"           Add itself {press.ElapsedMilliseconds} ms");
-            Check($"added {name}", WaitFor(() => document.Mix.Clips.Count == before + 1, 5));
-            Step($"{name}, {document.Mix.Clips[^1].Length:F0} s, {document.Mix.Clips[^1].Tracks.Count / Clip.TracksPerChip} chips");
+            Check($"added {name}", WaitFor(() => document.Mix.Setlist.Count == before + 1, 5));
+            Step($"{name}, {document.Mix.Setlist[^1].Length:F0} s, {document.Mix.Setlist[^1].Tracks.Count / Clip.TracksPerChip} chips");
         }
         if (tunes.Length < 4) return;
+        Named<ComboBox>("LengthBox", hidden: true).SelectedIndex = 0;
+        Press("MakeMixButton");
+        Check("a mix is made of the setlist", WaitFor(() => document.Mix.Clips.Count == tunes.Length, 900));
+        Step(Named<TextBlock>("StatusText").Text!);
         List<Clip> clips = document.Mix.Clips;
         WaitFor(() => clips.All(c => c.Bpm is not null || !document.IsAnalysing(c)), 900);
         Step("tempo and key: " + string.Join(", ", clips.Select(c => $"{c.Bpm:F1} {c.Key}")));
         WaitFor(() => clips.All(c => document.Stems.Peek(c).Sound is { IsLive: false } || document.Stems.Peek(c).Error is not null), 3600);
         Step($"originals rendered, {clips.Sum(c => c.Length):F0} s of music");
-        Press("BlendAllButton");
-        Wait(1);
-        Step(Named<TextBlock>("StatusText").Text!);
         timeline.ZoomToFit();
         Picture("set-1-blended");
 
@@ -190,7 +198,10 @@ internal static class GuiChecks
         TimelineView timeline = Named<TimelineView>("Timeline");
         MixDocument document = timeline.Document!;
         foreach (string tune in tunes)
+        {
+            document.AddToSetlist(tune);
             document.Add(tune);
+        }
         document.Edit(() =>
         {
             foreach (Clip clip in document.Mix.Clips) clip.Length = clip.Out = 75;
@@ -239,6 +250,9 @@ internal static class GuiChecks
         Named<ListBox>("TuneList").SelectedIndex = 1;
         Picture("search");
     }
+
+    /// <param name="hidden">It is in a flyout, which is not part of the window.</param>
+    private static T Named<T>(string name, bool hidden) where T : Control => hidden ? (T)typeof(MainWindow).GetField(name, System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(_window)! : Named<T>(name);
 
     private static T Named<T>(string name) where T : Control => _window.GetVisualDescendants().OfType<T>().First(c => c.Name == name);
 
@@ -523,6 +537,97 @@ internal static class GuiChecks
         ByKey(timeline, document);
         Menu(timeline, document);
         Sound(timeline, document);
+        Setlist(timeline, document, first, second);
+    }
+
+    /// <summary>From an empty window to a finished mix, and what can be done with its tempo.</summary>
+    private static void Setlist(TimelineView timeline, MixDocument document, string first, string second)
+    {
+        document.New();
+        ListBox setlist = Named<ListBox>("SetlistBox");
+        string Status() => Named<TextBlock>("StatusText").Text ?? "";
+        string Titles() => string.Join(", ", document.Mix.Setlist.Select(c => Path.GetFileNameWithoutExtension(c.File)));
+        string a = Path.GetFileNameWithoutExtension(first), b = Path.GetFileNameWithoutExtension(second);
+        document.AddToSetlist(first);
+        document.AddToSetlist(second);
+        document.AddToSetlist(first);
+        Wait(0.2);
+        Check($"three tunes in the setlist, none in the mix ({Named<TextBlock>("SetlistFacts").Text})", setlist.ItemCount == 3 && document.Mix.Clips.Count == 0);
+        setlist.SelectedIndex = 0;
+        setlist.ContainerFromIndex(0)!.Focus();
+        Key(PhysicalKey.ArrowDown, RawInputModifiers.Alt);
+        Check($"Alt+down moves a tune: {Titles()}", Titles() == $"{b}, {a}, {a}" && setlist.SelectedIndex == 1 && setlist.IsKeyboardFocusWithin);
+        Key(PhysicalKey.Z, RawInputModifiers.Control);
+        Check("undo", Titles() == $"{a}, {b}, {a}");
+
+        // The third to the top, by mouse.
+        ListBoxItem row = (ListBoxItem)setlist.ContainerFromIndex(2)!;
+        Point grab = row.TranslatePoint(new Point(60, 8), _window)!.Value, top = setlist.ContainerFromIndex(0)!.TranslatePoint(new Point(60, 2), _window)!.Value;
+        DataTransfer? carried = null;
+        _window.StartDrag = (_, data) => { carried = data; return Task.CompletedTask; };
+        string id = document.Mix.Setlist[2].Id;
+        _window.MouseMove(grab);
+        _window.MouseDown(grab, MouseButton.Left);
+        for (int i = 1; i <= 3; i++) _window.MouseMove(grab + new Point(0, -5 * i), RawInputModifiers.LeftMouseButton);
+        _window.MouseUp(grab, MouseButton.Left);
+        _window.DragDrop(top, RawDragEventType.DragEnter, carried!, DragDropEffects.Copy);
+        _window.DragDrop(top, RawDragEventType.DragOver, carried!, DragDropEffects.Copy);
+        _window.DragDrop(top, RawDragEventType.Drop, carried!, DragDropEffects.Copy);
+        Wait(0.2);
+        Check("a drag changes the order", document.Mix.Setlist[0].Id == id && document.Mix.Setlist.Count == 3);
+        Key(PhysicalKey.Z, RawInputModifiers.Control);
+        setlist.SelectedIndex = 2;
+        Press("DropButton");
+        Check($"one is taken out: {Titles()}", Titles() == $"{a}, {b}");
+        Picture("16-setlist");
+
+        Named<ComboBox>("LengthBox", hidden: true).SelectedIndex = 5;
+        Press("MakeMixButton");
+        Check("one click makes the mix", WaitFor(() => document.Mix.Clips.Count == 2, 400));
+        Wait(1);
+        Console.WriteLine($"      {Status()}");
+        Clip x = document.Mix.Clips[0], y = document.Mix.Clips[1];
+        Check($"of a minute each, blended, each at its own tempo ({x.Speed:F2}, {y.Speed:F2})", x.Out <= 60.01 && y.Out <= 60.01 && x.FadeOut is not null && y.FadeIn is not null && MixDocument.HasOwnTempo(x) && MixDocument.HasOwnTempo(y));
+        Picture("17-mix-made");
+
+        // The second faster by hand, then steadily slower, then as it was.
+        document.Select(y);
+        double end = Blend.OwnTempo(y).At(30);
+        Slider speed = Named<Slider>("SpeedSlider"), drift = Named<Slider>("DriftSlider");
+        speed.Focus(NavigationMethod.Tab);
+        for (int i = 0; i < 20; i++) Key(PhysicalKey.ArrowRight);
+        double Off()
+        {
+            (Clip p, Clip q) = (document.Mix.Clips[0], document.Mix.Clips[1]);
+            return Math.Abs(MixDocument.PlaceOf(p, p.FadeOut!.To) - MixDocument.PlaceOf(q, q.FadeIn!.To));
+        }
+        Check($"faster by hand ({document.Selected!.Speed:F3}), the blend still fits within {Off() * 1000:F3} ms", document.Selected.Speed > 1.03 && document.Selected.SpeedByHand && Off() < 1e-4);
+        drift.Focus(NavigationMethod.Tab);
+        for (int i = 0; i < 20; i++) Key(PhysicalKey.ArrowLeft);
+        Check($"steadily slower ({Named<TextBlock>("DriftText").Text}), {Off() * 1000:F3} ms", Blend.Drift(document.Selected!) < 0.97 && Off() < 1e-4);
+        Picture("18-steadily-slower");
+        timeline.Focus();
+        Key(PhysicalKey.R);
+        Check($"R brings the original tempo back ({Status()})", MixDocument.HasOwnTempo(document.Selected!) && Off() < 1e-4 && end == 1 && !Named<Button>("OriginalTempoButton").IsVisible);
+        // A flyout is a window of its own, so it is looked at in one.
+        var options = (Flyout)Named<Button>("OptionsButton").Flyout!;
+        var inside = (Control)options.Content!;
+        options.Content = null;
+        var frame = new Window { Content = inside, SizeToContent = SizeToContent.WidthAndHeight, Padding = new Thickness(12) };
+        frame.Show();
+        Picture("19-options", frame);
+        frame.Content = null;
+        frame.Close();
+        options.Content = inside;
+        Named<ComboBox>("MixTempoBox", hidden: true).SelectedIndex = 1;
+        document.BlendAll();
+        double[] tempos = [.. document.Mix.Clips.Select(c => c.Bpm!.Value * c.Speed)];
+        Check($"the median for all: {string.Join(", ", tempos.Select(t => $"{t:F1}"))}", Math.Abs(Beats.Fold(tempos[0] / tempos[1]) - 1) < 1e-9);
+        document.ResetTempo(null);
+        Check("and all back", document.Mix.Clips.All(MixDocument.HasOwnTempo) && Off() < 1e-4);
+        Named<ComboBox>("MixTempoBox", hidden: true).SelectedIndex = 0;
+        string saved = Path.Combine(_folder, "setlist.sidmix");
+        Check("the setlist is saved with the mix", document.Save(saved) && document.Open(saved) && document.Mix.Setlist.Count == 2 && document.Mix.Setlist.All(c => File.Exists(c.File)));
     }
 
     /// <summary>What can be done without a mouse.</summary>
@@ -632,7 +737,10 @@ internal static class GuiChecks
         Key(PhysicalKey.Delete);
         Check("Del there leaves the mix alone", document.Mix.Clips.Count == 2);
         Key(PhysicalKey.Enter, RawInputModifiers.Control);
-        Check("Ctrl+Enter adds the marked tune", document.Mix.Clips.Count == 3);
+        Check("Ctrl+Enter puts the marked tune into the setlist, not into the mix", document.Mix.Clips.Count == 2 && document.Mix.Setlist.Count == 1);
+        document.Undo();
+        Key(PhysicalKey.Enter, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Check("with Shift straight into the mix", document.Mix.Clips.Count == 3 && document.Mix.Setlist.Count == 0);
         document.Undo();
         Key(PhysicalKey.Escape);
 

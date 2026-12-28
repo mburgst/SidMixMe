@@ -61,6 +61,7 @@ internal sealed partial class MainWindow : Window
 
         WireTools();
         WireBrowser();
+        WireSetlist();
         WireInspector();
         WireDrops();
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
@@ -240,13 +241,14 @@ internal sealed partial class MainWindow : Window
             Key.N when control && !alt => () => _ = New(),
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
             Key.F1 => () => _ = new HelpWindow().ShowDialog(this),
-            Key.Enter when control && browsing => AddMarked,
+            Key.Enter when control && browsing => () => AddMarked(straight: shift),
+            Key.M when control && !alt => () => _ = MakeMix(),
             Key.Escape when Timeline.CancelDrag() => () => Say("Put back."),
             Key.Escape when !Timeline.IsFocused => () => Timeline.Focus(),
             _ => null
         };
         // The rest are plain keys, which a text field needs for itself.
-        Action? act = always ?? (FocusManager?.GetFocusedElement() is TextBox ? null : ActionOf(e.Key, control, shift, alt));
+        Action? act = always ?? (SetlistBox.IsKeyboardFocusWithin ? SetlistAction(e.Key, control, alt) : null) ?? (FocusManager?.GetFocusedElement() is TextBox ? null : ActionOf(e.Key, control, shift, alt));
         if (act is null)
             return;
         e.Handled = true;
@@ -290,12 +292,13 @@ internal sealed partial class MainWindow : Window
             Key.Home => () => Seek(0),
             Key.End => () => Seek(_document.Mix.Clips.Select(MixPlan.EndOf).DefaultIfEmpty(0).Max()),
             // In the list of tunes it would look as if it took a tune out of there.
-            Key.Delete or Key.Back when clip is not null && !TuneList.IsKeyboardFocusWithin => () => _document.Remove(clip),
+            Key.Delete or Key.Back when clip is not null && !TuneList.IsKeyboardFocusWithin && !SetlistBox.IsKeyboardFocusWithin => () => _document.Remove(clip),
             Key.F => Timeline.ZoomToFit,
             Key.G => () => SnapBox.IsChecked = SnapBox.IsChecked != true,
             Key.X when clip is not null => () => _document.BlendIn(clip),
             Key.P when clip is not null => () => Hear(clip),
             Key.H when clip is not null => () => _document.MatchLeader(clip),
+            Key.R when clip is not null => () => _document.ResetTempo(clip),
             Key.K when clip is not null => () => _document.MatchKey(clip),
             Key.C when clip is not null => () => _document.ToggleCue(clip, _cursor, snap),
             Key.B when clip is not null => () => _document.SetBar(clip, _cursor, !shift),
@@ -394,6 +397,7 @@ internal sealed partial class MainWindow : Window
             Item("Blend in from the tune before", () => _document.BlendIn(clip), "X", before is not null);
             Item("Hear the way in", () => Hear(clip), "P");
             Item("Match the beat", () => _document.MatchLeader(clip), "H", clip.Bpm is not null && _document.Leader(clip) is not null);
+            Item("Original tempo", () => _document.ResetTempo(clip), "R", !MixDocument.HasOwnTempo(clip));
             Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null);
             menu.Items.Add(new Separator());
             Item("Chip sound…", () => ShowSound(clip), "E");
@@ -413,6 +417,8 @@ internal sealed partial class MainWindow : Window
         {
             Item("Whole mix", Timeline.ZoomToFit, "F");
             Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
+            Item("Original tempo for all", () => _document.ResetTempo(null), null, !_document.Mix.Clips.All(MixDocument.HasOwnTempo));
+            Item("Make the mix from the setlist", () => _ = MakeMix(), "Ctrl+M", _document.Mix.Setlist.Count > 0);
             if (MixDocument.Examples is { Length: > 0 } examples)
             {
                 var list = new MenuItem { Header = "Examples" };
@@ -447,7 +453,7 @@ internal sealed partial class MainWindow : Window
             FocusMarked();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
-        TuneList.DoubleTapped += (_, _) => AddMarked();
+        TuneList.DoubleTapped += (_, _) => AddMarked(straight: false);
         TuneList.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -458,7 +464,7 @@ internal sealed partial class MainWindow : Window
         FittingBox.IsCheckedChanged += (_, _) => { _settings.FittingFirst = FittingBox.IsChecked == true; Search(); };
         _document.Facts.Found += _ => _factsGrown = true;
         ListenButton.Click += (_, _) => Listen();
-        AddButton.Click += (_, _) => AddMarked();
+        AddButton.Click += (_, _) => AddMarked(straight: false);
         HvscButton.Click += async (_, _) =>
         {
             if (await PickFolder("Folder of the High Voltage SID Collection") is not { } folder) return;
@@ -493,6 +499,7 @@ internal sealed partial class MainWindow : Window
 
     private void ShowFolders()
     {
+        HvscText.Text = _settings.HvscFolder ?? "not chosen yet";
         FolderList.Children.Clear();
         foreach (string folder in _settings.Folders)
         {
@@ -585,10 +592,15 @@ internal sealed partial class MainWindow : Window
             Search();
     }
 
-    private void AddMarked()
+    /// <param name="straight">To the end of the mix instead of into the setlist.</param>
+    private void AddMarked(bool straight)
     {
-        if (TuneList.SelectedItem is TuneItem tune)
+        if (TuneList.SelectedItem is not TuneItem tune)
+            Say("Mark a tune in the list first.");
+        else if (straight)
             AddTune(tune.File, null, null);
+        else
+            AddToSetlist(tune.File, null);
     }
 
     private void AddTune(string file, double? start, int? lane)
@@ -607,29 +619,40 @@ internal sealed partial class MainWindow : Window
 
     // ---- dragging in ------------------------------------------------------------------
 
-    private void WireDrops()
+    private void WireDrag(ListBox list)
     {
-        TuneList.AddHandler(PointerPressedEvent, (_, e) => (_dragStart, _dragFrom) = (e, e.GetPosition(this)), RoutingStrategies.Tunnel);
-        TuneList.AddHandler(PointerReleasedEvent, (_, _) => _dragStart = null, RoutingStrategies.Tunnel);
-        TuneList.AddHandler(PointerMovedEvent, async (_, e) =>
+        list.AddHandler(PointerPressedEvent, (_, e) => (_dragStart, _dragFrom) = (e, e.GetPosition(this)), RoutingStrategies.Tunnel);
+        list.AddHandler(PointerReleasedEvent, (_, _) => _dragStart = null, RoutingStrategies.Tunnel);
+        list.AddHandler(PointerMovedEvent, async (_, e) =>
         {
             if (_dragStart is not { } start || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
                 return;
             Point moved = e.GetPosition(this) - _dragFrom;
-            if (Math.Abs(moved.X) + Math.Abs(moved.Y) < 8 || (start.Source as Control)?.DataContext is not TuneItem tune)
+            if (Math.Abs(moved.X) + Math.Abs(moved.Y) < 8)
                 return;
-            _dragStart = null;
             var data = new DataTransfer();
-            data.Add(DataTransferItem.Create(TuneFormat, tune.File));
+            switch ((start.Source as Control)?.DataContext)
+            {
+                case TuneItem tune: data.Add(DataTransferItem.Create(TuneFormat, tune.File)); break;
+                case SetlistRow row: data.Add(DataTransferItem.Create(SetlistFormat, row.Id)); break;
+                default: return;
+            }
+            _dragStart = null;
             await StartDrag(start, data);
             Timeline.ShowDrop(null);
         }, RoutingStrategies.Tunnel);
+    }
+
+    private void WireDrops()
+    {
+        foreach (ListBox list in new[] { TuneList, SetlistBox })
+            WireDrag(list);
 
         AddHandler(DragDrop.DragOverEvent, (_, e) =>
         {
             Point at = e.GetPosition(Timeline);
             bool over = new Rect(Timeline.Bounds.Size).Contains(at);
-            bool takes = e.DataTransfer.Contains(DataFormat.File) || over && e.DataTransfer.Contains(TuneFormat);
+            bool takes = e.DataTransfer.Contains(DataFormat.File) || (over || OverSetlist(e)) && (e.DataTransfer.Contains(TuneFormat) || e.DataTransfer.Contains(SetlistFormat));
             e.DragEffects = takes ? DragDropEffects.Copy : DragDropEffects.None;
             Timeline.ShowDrop(takes && over ? at : null);
         });
@@ -643,8 +666,16 @@ internal sealed partial class MainWindow : Window
             if (e.DataTransfer.TryGetValue(TuneFormat) is { } tune)
             {
                 if (over) AddTune(tune, start, lane);
+                else if (OverSetlist(e)) AddToSetlist(tune, SetlistPlace(e));
                 return;
             }
+            if (e.DataTransfer.TryGetValue(SetlistFormat) is { } id)
+            {
+                if (over) PutFromSetlist(id, start, lane);
+                else if (OverSetlist(e)) _document.MoveInSetlist(id, SetlistPlace(e, id));
+                return;
+            }
+            int place = SetlistPlace(e);
             string[] files = [.. (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>()];
             if (files.FirstOrDefault(f => f.EndsWith(".sidmix", StringComparison.OrdinalIgnoreCase) || ProjectPackage.IsPackage(f)) is { } mix)
             {
@@ -660,8 +691,10 @@ internal sealed partial class MainWindow : Window
                 }
                 else
                 {
-                    AddTune(file, over ? start : null, over ? lane : null);
-                    over = false;   // the first goes where it was dropped, the others behind it
+                    if (over) AddTune(file, start, lane);
+                    else AddToSetlist(file, place++);
+                    // The first goes where it was dropped, the others behind it.
+                    if (over) start = MixPlan.EndOf(_document.Mix.Clips[^1]);
                 }
             }
         });
@@ -670,8 +703,13 @@ internal sealed partial class MainWindow : Window
     // ---- the selected tune -----------------------------------------------------------------
 
     /// <summary>One drag of a slider is one step to undo; a double-click goes back to normal.</summary>
-    private void WireSlider(Slider slider, double normal, Action<double> set)
+    private void WireSlider(Slider slider, double normal, Action<double> set, Action? finish = null)
     {
+        void End()
+        {
+            finish?.Invoke();
+            _document.End();
+        }
         slider.AddHandler(PointerPressedEvent, (_, e) =>
         {
             _document.Begin();
@@ -679,20 +717,20 @@ internal sealed partial class MainWindow : Window
             slider.Value = normal;
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
-        slider.AddHandler(PointerReleasedEvent, (_, _) => _document.End(), RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
-        slider.AddHandler(PointerCaptureLostEvent, (_, _) => _document.End(), RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
+        slider.AddHandler(PointerReleasedEvent, (_, _) => End(), RoutingStrategies.Tunnel | RoutingStrategies.Bubble, handledEventsToo: true);
+        slider.AddHandler(PointerCaptureLostEvent, (_, _) => End(), RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
         // By key as well: from the first press to the release it is one step.
         slider.KeyDown += (_, e) =>
         {
             if (e.Key != Key.D0) return;
             _document.Begin();
             slider.Value = normal;
-            _document.End();
+            End();
             e.Handled = true;
         };
         slider.AddHandler(KeyDownEvent, (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown) _document.Begin(); }, RoutingStrategies.Tunnel);
-        slider.AddHandler(KeyUpEvent, (_, _) => _document.End(), RoutingStrategies.Bubble, handledEventsToo: true);
-        slider.LostFocus += (_, _) => _document.End();
+        slider.AddHandler(KeyUpEvent, (_, _) => End(), RoutingStrategies.Bubble, handledEventsToo: true);
+        slider.LostFocus += (_, _) => End();
         slider.ValueChanged += (_, e) =>
         {
             if (_showing) return;
@@ -705,20 +743,30 @@ internal sealed partial class MainWindow : Window
     {
         void OnClip(Action<Clip> change) { if (!_showing && _document.Selected is { } clip) change(clip); }
         WireSlider(GainSlider, 1, value => OnClip(c => c.Gain = value));
-        WireSlider(SpeedSlider, 1, value => OnClip(c => c.Speed = Math.Abs(value - 1) < 0.002 ? 1 : value));
+        // Tunes that are blended with this one keep step with it, once the slider is let go.
+        bool retimed = false;
+        void KeepInStep()
+        {
+            if (retimed && _document.Selected is { } clip) _document.KeepInStep(clip);
+            retimed = false;
+        }
+        WireSlider(SpeedSlider, 1, value => OnClip(c =>
+        {
+            c.Speed = Math.Abs(value - 1) < 0.002 ? 1 : value;
+            (c.SpeedByHand, retimed) = (c.Speed != 1, true);
+        }), KeepInStep);
+        WireSlider(DriftSlider, 1, value => OnClip(c =>
+        {
+            Blend.SetDrift(c, Math.Abs(value - 1) < 0.002 ? 1 : value);
+            retimed = true;
+        }), KeepInStep);
+        OriginalTempoButton.Click += (_, _) => OnClip(_document.ResetTempo);
         WireSlider(PitchSlider, 0, value => OnClip(c => c.Semitones = Math.Round(value)));
         WireSlider(BassSlider, 1, value => OnClip(c => c.Bass.Gain = Centred(value, 1)));
         WireSlider(MidSlider, 1, value => OnClip(c => c.Mid.Gain = Centred(value, 1)));
         WireSlider(TrebleSlider, 1, value => OnClip(c => c.Treble.Gain = Centred(value, 1)));
         WireSlider(FilterSlider, 0, value => OnClip(c => c.Filter = Centred(value, 0)));
         KeepPitchBox.IsCheckedChanged += (_, _) => OnClip(c => _document.Edit(() => c.KeepPitch = KeepPitchBox.IsChecked == true));
-        BarsBox.ItemsSource = BarChoices.Select(n => $"{n} bars").ToArray();
-        BarsBox.SelectedIndex = Math.Max(0, Array.IndexOf(BarChoices, _settings.BlendBars));
-        BarsBox.SelectionChanged += (_, _) => { if (BarsBox.SelectedIndex >= 0) _settings.BlendBars = BarChoices[BarsBox.SelectedIndex]; };
-        SwapBassBox.IsChecked = _settings.SwapBass;
-        SwapBassBox.IsCheckedChanged += (_, _) => _settings.SwapBass = SwapBassBox.IsChecked == true;
-        OwnTempoBox.IsChecked = _settings.OwnTempoAfter;
-        OwnTempoBox.IsCheckedChanged += (_, _) => _settings.OwnTempoAfter = OwnTempoBox.IsChecked == true;
         BlendButton.Click += (_, _) => OnClip(_document.BlendIn);
         HearButton.Click += (_, _) => OnClip(Hear);
         MatchKeyButton.Click += (_, _) => OnClip(_document.MatchKey);
@@ -800,6 +848,12 @@ internal sealed partial class MainWindow : Window
     /// <summary>The middle of a knob is easy to hit.</summary>
     private static double Centred(double value, double middle) => Math.Abs(value - middle) < 0.02 ? middle : value;
 
+    private static string Tempo(Clip clip, double speed)
+    {
+        string change = Math.Abs(speed - 1) < 0.005 ? "original" : $"{speed - 1:+0 %;-0 %}";
+        return clip.Bpm is double bpm ? $"{bpm * speed:F1} BPM {(change == "original" ? "" : change)}" : change;
+    }
+
     private static string Decibels(double gain) => gain == 1 ? "original" : gain < 0.003 ? "out" : $"{20 * Math.Log10(gain):+0.0;-0.0} dB";
 
     private bool _laidOut;
@@ -820,6 +874,7 @@ internal sealed partial class MainWindow : Window
             NothingSelected.IsVisible = clip is null;
             if (clip is not null)
                 ShowClip(clip);
+            ShowSetlist();
         }
         finally
         {
@@ -841,7 +896,11 @@ internal sealed partial class MainWindow : Window
         GainSlider.Value = clip.Gain;
         GainText.Text = $"{clip.Gain:P0}";
         SpeedSlider.Value = clip.Speed;
-        SpeedText.Text = clip.Bpm is double bpm ? $"{bpm * clip.Speed:F1} BPM" : $"{clip.Speed:P1}";
+        double drift = Blend.Drift(clip);
+        SpeedText.Text = Tempo(clip, clip.Speed);
+        DriftSlider.Value = drift;
+        DriftText.Text = drift == 1 ? "the same" : Tempo(clip, clip.Speed * drift);
+        OriginalTempoButton.IsVisible = !MixDocument.HasOwnTempo(clip);
         PitchSlider.Value = clip.Semitones;
         PitchText.Text = clip.Semitones == 0 ? "original" : $"{clip.Semitones:+0.##;-0.##} st";
         (BassSlider.Value, MidSlider.Value, TrebleSlider.Value, FilterSlider.Value) = (clip.Bass.Gain, clip.Mid.Gain, clip.Treble.Gain, clip.Filter);
@@ -898,7 +957,7 @@ internal sealed partial class MainWindow : Window
         string key = track < 8 ? $" (Alt+{(track + 1)})" : "", soloKey = track < 8 ? $" (Alt+Shift+{(track + 1)})" : "";
         return new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("88,*,92"), ColumnSpacing = 8,
+            ColumnDefinitions = new ColumnDefinitions("88,*,176"), ColumnSpacing = 8,
             Children = { new TextBlock { Text = severalChips ? $"{track / 4 + 1}: {name}" : name, VerticalAlignment = VerticalAlignment.Center }, slider,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, [Grid.ColumnProperty] = 2, Children = { Switch("M", $"Mute {name}{key}", false), Switch("S", $"Solo {name}{soloKey}", true) } } }
         };
@@ -961,7 +1020,7 @@ internal sealed partial class MainWindow : Window
     {
         if (_export is not null || _document.Mix.Clips.Count == 0)
         {
-            Say(_export is null ? "The mix is empty." : "An export is running.");
+            Say(_export is null ? "The mix is empty." : "Something else is still running.");
             return;
         }
         SaveFilePickerResult picked = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions

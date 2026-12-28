@@ -19,11 +19,12 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-- **Timeline.** Drag tunes in from the browser, overlap them, trim them. Everything snaps to the beat.
-- **Transitions.** *Blend in* lets the tune before pass into the chosen one: same tempo, bar on bar, faded, with the basses changing over in the middle. *Blend all* does it for the whole mix. The result is ordinary curves, which you can go on changing.
+- **Setlist.** Collect tunes first, put them in order by hand or by tempo and key, and turn them into a finished mix with one click.
+- **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
+- **Transitions.** *Blend in* lets the tune before pass into the chosen one: bar on bar, faded, with the basses changing over in the middle. Every tune keeps its own tempo, which glides from one to the other where they meet; or all run at the median. *Blend all* does it for the whole mix. The result is ordinary curves, which you can go on changing.
 - **Cues.** Mark the places where a tune should come in or go out. Transitions and snapping use them.
 - **Voices.** Mute, solo and a volume curve for every tune and for each of its SID voices. Tunes for several SID chips work too.
-- **Tempo.** Curves for speeding up and slowing down, with the pitch kept or following like on a turntable, and semitones on top. *Match tempo* takes over the tempo of the tune before and puts beat on beat.
+- **Tempo.** A tune can get steadily faster or slower, or follow a curve you draw, with the pitch kept or following like on a turntable, and semitones on top. *Match tempo* takes over the tempo of the tune before and puts beat on beat, and *Reset* gives a tune its original tempo back.
 - **Loops.** For the whole tune or for one voice alone, while the others go on.
 - **Effects.** An equaliser with bass, mid and treble, and a DJ filter, as sliders and as curves.
 - **Chip sound.** 6581 or 8580, filter, combined waveforms and everything else [libresidfp](https://github.com/libsidplayfp/libresidfp) lets one set, for each tune. SIDLite, the small emulation in libsidplayfp, is there as a second engine.
@@ -65,11 +66,11 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 ## Your first mix
 
-1. Press **HVSC…** and choose the folder of the High Voltage SID Collection, or add folders of your own under **Folders**.
-2. Search, press **Listen**, and drag two tunes onto the timeline so that they overlap.
-3. Select the second, press **Blend in**, then **Hear it**.
-4. If the bars do not meet, put the playhead on the first beat of a bar, press **Bar starts here** and blend again.
-5. Choose **Volume**, **Tempo** or **Effect** to change the curves by hand.
+1. Under **Folders…** choose the folder of the High Voltage SID Collection, or add folders of your own.
+2. Search, press **Listen**, and double-click the tunes you like. They go into the **setlist**.
+3. Drag the setlist into order, or let **Best order** do it. A right-click on a tune chooses another of its songs.
+4. Press **Make the mix**. Every tune is blended into the next; **Options…** says how long each plays, how the tempo goes and how long the transitions are.
+5. Change what you like: click a tune, move it, bend its curves with **Volume**, **Tempo** or **Effect**. **Hear it** plays the way into a tune. If the bars do not meet, put the playhead on the first beat of a bar, press **Bar starts here** and then **Blend in**.
 6. **Export…** the mix, or save it as a `.sidmix` file and go on later.
 
 A right-click on the empty timeline offers five example mixes. They hold only what is done
@@ -97,6 +98,7 @@ be done with it. The ones to begin with:
 | L | loop four bars; after 4, Shift+Left and Right change its length, Alt+Up and Down the repeats |
 | M, S; Alt+1 to 8 | mute and solo the tune; a voice, with Shift solo |
 | X, P | blend in, hear the transition |
+| Ctrl+M, R | make the mix from the setlist, original tempo |
 | H, K, E | match the beat, match the key, chip sound |
 | 1 to 8 | move, volume, tempo, loop, bass, mid, treble, filter |
 | Alt+Up, Down | bend the curve at the playhead |

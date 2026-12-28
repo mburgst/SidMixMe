@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.5.0 (2026-12-28)
+
+- A setlist beside the search. Tunes are collected and put in order there first; *Best order* sorts them by tempo and key. Single tunes can still be dragged straight into the timeline
+- *Make the mix* turns the setlist into a finished mix with one click, or Ctrl+M. *Options…* sets how long each tune plays, the tempo and the transitions
+- The first tune no longer sets the tempo of all others. Every tune keeps its own, and it glides from one to the next where they meet, in step all the while. On request all run at the median of their tempos. *Own tempo after* is gone, as this is now the rule
+- *Reset* beside the tempo, or R, gives a tune its original tempo back; for all of them right-click the empty timeline. Transitions stay in step
+- *… at the end* lets a tune get steadily faster or slower
+- An empty timeline explains the way to a first mix. The folder of the HVSC is chosen under *Folders…* now
+- Mixes saved by this version cannot be opened by older ones; the other way round they can
+
 ## 0.4.0 (2026-12-28)
 
 - Mixes keep tunes of the HVSC by their path within the collection, so they open wherever it lies, on any computer. A tune that a newer HVSC has moved is found by its MD5. Tunes from folders of your own are kept with their full path as before, and older mixes still open

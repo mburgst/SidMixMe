@@ -1,9 +1,9 @@
 {
-  "Version": 1,
+  "Version": 2,
   "Gain": 1,
   "Clips": [
     {
-      "Id": "a2afaf7af5db4a1c9c6cbccf02983853",
+      "Id": "7e6bb9a49a9c486ea0ef7a1c936f6014",
       "File": "hvsc:/MUSICIANS/H/Hubbard_Rob/Commando.sid",
       "Md5": "6d019ecba831a9f853675aac29a61c10",
       "Title": "Commando",
@@ -30,8 +30,18 @@
         ]
       },
       "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
-        "Points": []
+        "Points": [
+          {
+            "At": 53.63506898564567,
+            "Value": 1
+          },
+          {
+            "At": 74.70250400513436,
+            "Value": 0.8035808695894563
+          }
+        ]
       },
       "KeepPitch": true,
       "Semitones": 0,
@@ -108,18 +118,23 @@
       "FadeOut": {
         "From": 59.380733081869856,
         "To": 74.70250400513436,
-        "WasOut": 75
+        "WasOut": 75,
+        "Tempo": {
+          "From": 53.63506898564567,
+          "To": 75,
+          "Was": []
+        }
       }
     },
     {
-      "Id": "416fa65f330f48ba88d4e027f235d406",
+      "Id": "cd0180b611544761b81c7dd6b406815e",
       "File": "hvsc:/MUSICIANS/H/Hubbard_Rob/Monty_on_the_Run.sid",
       "Md5": "793f0300acaca2f4c6ba23910f65c2e6",
       "Title": "Monty on the Run",
       "Author": "Rob Hubbard",
       "Song": 1,
       "Length": 350,
-      "Start": 59.368918801825494,
+      "Start": 59.52787109917001,
       "Lane": 1,
       "In": 0,
       "Out": 75,
@@ -133,21 +148,22 @@
             "Value": 0
           },
           {
-            "At": 10.23010242452157,
+            "At": 10.23010242452158,
             "Value": 1
           }
         ]
       },
-      "Speed": 1.3333119721802276,
+      "Speed": 1,
+      "SpeedByHand": false,
       "Tempo": {
         "Points": [
           {
-            "At": 20.4444527280173,
-            "Value": 1
+            "At": 0.015752121025839335,
+            "Value": 1.2618879781416072
           },
           {
-            "At": 40.87315333500878,
-            "Value": 0.7500120158411262
+            "At": 28.105215455639122,
+            "Value": 1
           }
         ]
       },
@@ -192,11 +208,11 @@
         "Curve": {
           "Points": [
             {
-              "At": 9.910903977537329,
+              "At": 9.910903977537338,
               "Value": 0
             },
             {
-              "At": 10.549300871505812,
+              "At": 10.549300871505821,
               "Value": 1
             }
           ]
@@ -225,8 +241,14 @@
       "Cues": [],
       "FadeIn": {
         "From": 0.015752121025839335,
-        "To": 20.4444527280173
+        "To": 20.444452728017318,
+        "Tempo": {
+          "From": 0,
+          "To": 28.105215455639122,
+          "Was": []
+        }
       }
     }
-  ]
+  ],
+  "Setlist": []
 }

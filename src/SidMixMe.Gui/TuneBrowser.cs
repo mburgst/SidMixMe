@@ -108,7 +108,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             note = hvsc.Note;
         }
         else
-            note = "no HVSC folder set";
+            note = "no HVSC yet: choose it under Folders…";
         string count2 = total > items.Count || items.Count > MaxShown ? $"{total:N0} tunes, the first {Math.Min(items.Count, MaxShown)} shown" : $"{total:N0} tunes";
         return ([.. items.Take(MaxShown)], note.Length > 0 ? $"{count2} ({note})" : count2);
     }
