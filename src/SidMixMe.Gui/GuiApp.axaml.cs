@@ -11,7 +11,12 @@ internal sealed partial class GuiApp : Application
     public override void OnFrameworkInitializationCompleted()
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
-            desktop.MainWindow = new MainWindow(desktop.Args?.FirstOrDefault(File.Exists));
+        {
+            var window = new MainWindow(desktop.Args?.FirstOrDefault(File.Exists));
+            if (window.Screens.Primary is { } screen)
+                window.FitToScreen(screen.WorkingArea.Size.ToSize(screen.Scaling));
+            desktop.MainWindow = window;
+        }
         base.OnFrameworkInitializationCompleted();
     }
 }

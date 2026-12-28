@@ -65,6 +65,7 @@ internal sealed partial class MainWindow : Window
         WireSetlist();
         WireInspector();
         WireDrops();
+        SizeChanged += (_, e) => ArrangeWorkspace(e.NewSize);
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
         // After a click on a button the keys go on working on the timeline. Whoever goes from button to button with Tab stays there.
         AddHandler(PointerPressedEvent, (_, _) => _byMouse = true, RoutingStrategies.Tunnel);
@@ -132,7 +133,7 @@ internal sealed partial class MainWindow : Window
         BlendAllButton.Click += (_, _) => _document.BlendAll();
         FitButton.Click += (_, _) => Timeline.ZoomToFit();
         NewButton.Click += async (_, _) => await New();
-        HelpButton.Click += (_, _) => _ = new HelpWindow().ShowDialog(this);
+        HelpButton.Click += (_, _) => _ = new HelpWindow(ClientSize).ShowDialog(this);
         OpenButton.Click += async (_, _) => await Open();
         SaveButton.Click += async (_, _) => await Save(false);
         ExportButton.Click += async (_, _) => await Export();
@@ -151,6 +152,7 @@ internal sealed partial class MainWindow : Window
     /// <summary>Changes the mode and keeps both groups of buttons in step with it.</summary>
     private void ShowEffect(EditMode mode)
     {
+        if (_compact) ShowSection(mode >= EditMode.Bass ? 1 : 0);
         if (Timeline.Mode == mode)
             return;
         Timeline.SetMode(mode);
@@ -246,7 +248,9 @@ internal sealed partial class MainWindow : Window
         HorizontalBar.ViewportSize = width;
         HorizontalBar.LargeChange = width * 0.8;
         HorizontalBar.Value = Timeline.OffsetX;
-        VerticalBar.Maximum = Math.Max(Timeline.OffsetY, Timeline.ContentHeight - Timeline.Bounds.Height);
+        VerticalBar.Maximum = Math.Max(0, Timeline.ContentHeight - Timeline.Bounds.Height);
+        if (Timeline.OffsetY > VerticalBar.Maximum)
+            Timeline.OffsetY = VerticalBar.Maximum;
         VerticalBar.ViewportSize = Timeline.Bounds.Height;
         VerticalBar.LargeChange = Timeline.Bounds.Height * 0.8;
         VerticalBar.Value = Timeline.OffsetY;
@@ -267,7 +271,7 @@ internal sealed partial class MainWindow : Window
             Key.E when control && !alt => () => _ = Export(),
             Key.N when control && !alt => () => _ = New(),
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
-            Key.F1 => () => _ = new HelpWindow().ShowDialog(this),
+            Key.F1 => () => _ = new HelpWindow(ClientSize).ShowDialog(this),
             Key.Enter when control && browsing => () => AddMarked(straight: shift),
             Key.M when control && !alt => () => _ = MakeMix(),
             Key.Escape when Timeline.CancelDrag() => () => Say("Put back."),
@@ -817,7 +821,7 @@ internal sealed partial class MainWindow : Window
         });
     }
 
-    private void ShowSound(Clip clip) => _ = new SoundWindow(_document, _settings, clip).ShowDialog(this);
+    private void ShowSound(Clip clip) => _ = new SoundWindow(_document, _settings, clip, ClientSize).ShowDialog(this);
 
     private static readonly int[] BarChoices = [2, 4, 8, 16, 32];
 
@@ -903,6 +907,7 @@ internal sealed partial class MainWindow : Window
             Inspector.IsVisible = clip is not null || !_laidOut;
             (Inspector.IsEnabled, Inspector.Opacity) = (clip is not null, clip is not null ? 1 : 0);
             NothingSelected.IsVisible = clip is null;
+            Sections.IsVisible = _compact && clip is not null;
             if (clip is not null)
                 ShowClip(clip);
             ShowSetlist();
@@ -930,10 +935,9 @@ internal sealed partial class MainWindow : Window
         GainText.Text = $"{clip.Gain:P0}";
         SpeedSlider.Value = clip.Speed;
         double drift = Blend.Drift(clip);
-        SpeedText.Text = Tempo(clip, clip.Speed);
+        ShowSpeed(clip);
         DriftSlider.Value = drift;
         DriftText.Text = drift == 1 ? Blend.OwnTempo(clip).Points.Exists(p => p.Value != 1) ? "Custom curve" : "Steady" : Tempo(clip, clip.Speed * drift);
-        ToolTip.SetTip(SpeedText, SpeedText.Text);
         ToolTip.SetTip(DriftText, DriftText.Text);
         OriginalTempoButton.IsEnabled = !MixDocument.HasOwnTempo(clip);
         PitchSlider.Value = clip.Semitones;

@@ -19,7 +19,7 @@ internal enum EditMode { Move, Volume, Tempo, Loop, Bass, Mid, Treble, Filter }
 internal sealed class TimelineView : Control
 {
     public const double RulerHeight = 26;
-    private const double HeaderHeight = 52, TitleHeight = 18, StripHeight = 28, LaneGap = 8, EmptyLane = 60;
+    private const double TitleHeight = 18, EmptyLane = 60;
     private const double Grip = 6, PointRadius = 4.5, ButtonSize = 16;
     private const double MaxVolume = 1.25, MaxBand = 2, MinTempo = 0.5, MaxTempo = 2;
 
@@ -82,7 +82,9 @@ internal sealed class TimelineView : Control
         int[] all = [-1, .. Enumerable.Range(0, clip.Tracks.Count).Where(i => IsShown(clip, i))];
         int next = all[(Array.IndexOf(all, Voice) + direction + all.Length) % all.Length];
         (_voiceOf, _voice) = (clip.Id, next);
-        InvalidateVisual();
+        // A multi-SID tune can be taller than the viewport. Follow the selected
+        // strip while keeping the part of the tune being edited in view.
+        Reveal(Strips(clip, Area(clip)).First(s => s.Track == next).Strip, showStart: false);
         return next < 0 ? $"{clip.Title}, the whole tune." : $"{clip.Title}, {VoiceName(clip, next)}.";
     }
 
@@ -148,13 +150,21 @@ internal sealed class TimelineView : Control
     }
 
     /// <summary>Scrolls as little as needed to have a clip in view.</summary>
-    public void Reveal(Clip clip)
+    public void Reveal(Clip clip) => Reveal(Area(clip), showStart: true);
+
+    private void Reveal(Rect area, bool showStart)
     {
-        Rect area = Area(clip);
-        if (area.X < 0 || area.X > Bounds.Width - 60)
-            _offsetX = Math.Max(0, clip.Start - 40 / _scale);
+        if ((showStart ? area.X < 0 : area.Right <= 0) || area.X > Bounds.Width - 60)
+            _offsetX = Math.Max(0, ToSeconds(area.X - 40));
         if (area.Y < RulerHeight || area.Bottom > Bounds.Height)
-            _offsetY = Math.Clamp(area.Y + _offsetY - RulerHeight - 4, 0, Math.Max(0, ContentHeight - Bounds.Height));
+        {
+            double margin = Math.Clamp((Bounds.Height - RulerHeight - area.Height) / 2, 0, 4);
+            double top = area.Y - RulerHeight - margin;
+            double bottom = area.Bottom - Bounds.Height + margin;
+            // If both edges cannot fit, keep the header just below the ruler.
+            double by = area.Y < RulerHeight ? top : Math.Min(top, bottom);
+            _offsetY = Math.Clamp(_offsetY + by, 0, Math.Max(0, ContentHeight - Bounds.Height));
+        }
         Moved();
     }
 
@@ -171,7 +181,14 @@ internal sealed class TimelineView : Control
 
     // ---- layout ----------------------------------------------------------------
 
-    private static double HeightOf(Clip clip) => HeaderHeight + clip.Tracks.Count(IsShown(clip)) * StripHeight;
+    // Fit two three-voice decks where possible. Leave at least 14 px for editing
+    // each curve and the full 16 px hit targets for mute and solo.
+    private double LaneBudget => Math.Floor((Bounds.Height - RulerHeight - 4) / 2);
+    internal double LaneGap => LaneBudget >= 144 ? 8 : 4;
+    internal double StripHeight => Math.Clamp(Math.Floor((LaneBudget - LaneGap) / 5), 18, 28);
+    internal double HeaderHeight => Math.Clamp(LaneBudget - LaneGap - 3 * StripHeight, 36, 52);
+
+    private double HeightOf(Clip clip) => HeaderHeight + clip.Tracks.Count(IsShown(clip)) * StripHeight;
 
     /// <summary>The rest of a chip gets a strip only when the tune plays samples.</summary>
     private static Func<Track, bool> IsShown(Clip clip) => track => IsShown(clip, clip.Tracks.IndexOf(track));
@@ -205,7 +222,7 @@ internal sealed class TimelineView : Control
         return new Rect(left, LaneTop(clip.Lane), Math.Max(4, ToX(MixPlan.EndOf(clip)) - left), HeightOf(clip));
     }
 
-    private static IEnumerable<(int Track, Rect Strip)> Strips(Clip clip, Rect area)
+    private IEnumerable<(int Track, Rect Strip)> Strips(Clip clip, Rect area)
     {
         yield return (-1, new Rect(area.X, area.Y, area.Width, HeaderHeight));
         double y = area.Y + HeaderHeight;
@@ -224,7 +241,7 @@ internal sealed class TimelineView : Control
         : new Rect(strip.X, strip.Y + 2, strip.Width, strip.Height - 4);
 
     /// <summary>Mute and solo stay in view when the clip begins left of the window.</summary>
-    private static (Rect Mute, Rect Solo) Buttons(Rect strip)
+    private (Rect Mute, Rect Solo) Buttons(Rect strip)
     {
         double x = Math.Max(strip.X, 0) + 5, y = strip.Y + (strip.Height > HeaderHeight - 1 ? 2 : (strip.Height - ButtonSize) / 2);
         return (new Rect(x, y, ButtonSize, ButtonSize), new Rect(x + ButtonSize + 3, y, ButtonSize, ButtonSize));
@@ -465,8 +482,8 @@ internal sealed class TimelineView : Control
     {
         double share = Math.Clamp((plot.Bottom - y) / plot.Height, 0, 1);
         double value = Mode == EditMode.Tempo ? MinTempo * Math.Pow(MaxTempo / MinTempo, share) : Mode == EditMode.Filter ? share * 2 - 1 : share * Highest;
-        // The original is easy to hit.
-        return Math.Abs(ToY(Neutral, plot) - y) < 3 ? Neutral : value;
+        // Keep values above unity reachable even on a compact 14 px voice curve.
+        return Math.Abs(ToY(Neutral, plot) - y) < Math.Min(3, plot.Height * 0.1) ? Neutral : value;
     }
 
     private void DrawCurve(DrawingContext context, Clip clip, TimeMap time, double heardIn, int track, Rect plot)
@@ -501,7 +518,8 @@ internal sealed class TimelineView : Control
             string value = Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{_point.Value * clip.Speed * bpm:F1} BPM"
                 : Mode == EditMode.Filter ? FilterText(clip.Filter + _point.Value) : $"{_point.Value:P0}";
             double x = ToX(clip.Start + time.ToHeard(_point.At) - heardIn);
-            context.DrawText(Format(value, 11, Text), new Point(x + 8, Math.Clamp(ToY(_point.Value, plot) - 7, plot.Y, plot.Bottom - 14)));
+            double y = Math.Clamp(ToY(_point.Value, plot) - 7, plot.Y, Math.Max(plot.Y, plot.Bottom - 14));
+            context.DrawText(Format(value, 11, Text), new Point(x + 8, y));
         }
     }
 
@@ -514,7 +532,7 @@ internal sealed class TimelineView : Control
         return (position < 0 ? "below " : "above ") + (hz < 1000 ? $"{hz:F0} Hz" : $"{hz / 1000:F1} kHz");
     }
 
-    private static void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound, Colours.Tune colours)
+    private void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound, Colours.Tune colours)
     {
         (Rect mute, Rect solo) = Buttons(strip);
         Track? voice = track < 0 ? null : clip.Tracks[track];
@@ -529,7 +547,7 @@ internal sealed class TimelineView : Control
             context.FillRectangle(colours.Back, new Rect(mute.X - 2, strip.Y + 1, x + name.Width + 5 - mute.X, strip.Height - 3));
             DrawButton(context, mute, "M", voice!.Mute, MuteOn);
             DrawButton(context, solo, "S", voice.Solo, SoloOn);
-            context.DrawText(name, new Point(x, strip.Y + 7));
+            context.DrawText(name, new Point(x, strip.Y + (strip.Height - name.Height) / 2));
             return;
         }
 

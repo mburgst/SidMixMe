@@ -1,7 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
-using Avalonia.Layout;
 using Avalonia.Media;
 
 namespace SidMixMe.Gui;
@@ -18,14 +18,14 @@ internal sealed class HelpWindow : Window
             ("Up, Down", "Choose the tune before or after"), ("Left, Right", "Move it by a beat, with Alt by 5 ms"), ("Ctrl+Up, Down", "Move it to another lane"),
             ("I, O", "Cut off its start or end at the playhead"), ("D", "Divide it at the playhead"), ("L", "Loop 4 bars from the playhead, again to remove"),
             ("M, S", "Mute, solo"), ("Alt+1 to 8", "Mute a voice, with Shift solo"), ("X", "Blend it in from the tune before"), ("H, K", "Match its beat, match its key"), ("R, Shift+R", "Reset tempo for this tune or for all tunes"),
-            ("C, B, T", "Cue, first beat of a bar, tap the tempo"), ("E", "Its chip sound: engine, chip, filter"), ("Ctrl+D, Del", "Duplicate, remove")])
+            ("C, B, T", "Cue, first beat of a bar, tap the tempo"), ("E", "Its chip sound: engine, chip, filter"), ("Ctrl+D, Del", "Duplicate, remove")]),
+        ("Curves", [
+            ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
+            ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")])
     ];
 
     private static readonly (string Title, (string Keys, string What)[] Rows)[] Right =
     [
-        ("Curves", [
-            ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
-            ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")]),
         ("Loops, after 4", [
             ("L", "Loop 4 bars of the tune or the chosen voice"), ("Shift+Left, Right", "A beat shorter or longer"), ("Alt+Up, Down", "Once more or less"), ("Alt+Del", "Remove the loop")]),
         ("Setlist", [
@@ -39,25 +39,43 @@ internal sealed class HelpWindow : Window
             ("Shift while dragging", "No snapping"), ("Double-click a slider", "Back to normal")])
     ];
 
-    public HelpWindow()
+    public HelpWindow(Size available)
     {
-        (Title, SizeToContent, CanResize) = ("Keys and mouse - SidMixMe", SizeToContent.WidthAndHeight, false);
+        (Title, SizeToContent, CanResize) = ("Keys and mouse - SidMixMe", SizeToContent.Height, false);
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
-        Content = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(24, 16, 24, 24), Spacing = 36, Children = { Column(Left), Column(Right) } };
+        Width = Math.Min(1120, available.Width - 32);
+        var right = Column(Right);
+        Grid.SetColumn(right, 1);
+        var scroll = new ScrollViewer
+        {
+            Focusable = true, MaxHeight = available.Height - 32,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = new Grid
+            {
+                ColumnDefinitions = new ColumnDefinitions("*,*"), ColumnSpacing = 24,
+                Margin = new Thickness(18, 6, 24, 16), Children = { Column(Left), right }
+            }
+        };
+        Content = scroll;
+        Opened += (_, _) => scroll.Focus();
         KeyDown += (_, e) => { if (e.Key is Key.Escape or Key.F1 or Key.Enter) Close(); };
     }
 
     private static StackPanel Column((string Title, (string Keys, string What)[] Rows)[] groups)
     {
-        var column = new StackPanel { Spacing = 5 };
+        var column = new StackPanel { Spacing = 3 };
         foreach ((string title, (string Keys, string What)[] rows) in groups)
         {
             column.Children.Add(new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, Foreground = Brush.Parse(Colours.Accent), Margin = new Thickness(0, 10, 0, 2) });
             foreach ((string keys, string what) in rows)
                 column.Children.Add(new Grid
                 {
-                    ColumnDefinitions = new ColumnDefinitions("150,Auto"),
-                    Children = { new TextBlock { Text = keys, Foreground = Brush.Parse(Colours.Warning) }, new TextBlock { Text = what, [Grid.ColumnProperty] = 1 } }
+                    ColumnDefinitions = new ColumnDefinitions("142,*"), ColumnSpacing = 6,
+                    Children =
+                    {
+                        new TextBlock { Text = keys, Foreground = Brush.Parse(Colours.Warning), TextWrapping = TextWrapping.Wrap },
+                        new TextBlock { Text = what, [Grid.ColumnProperty] = 1, TextWrapping = TextWrapping.Wrap }
+                    }
                 });
         }
         return column;

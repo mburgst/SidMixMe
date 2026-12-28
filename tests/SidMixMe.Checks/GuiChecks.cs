@@ -51,6 +51,7 @@ internal static class GuiChecks
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
         // Use the fixture as configured. Loading it again could auto-detect a real HVSC.
         _window = new MainWindow(null, settings) { Width = 1360, Height = 860 };
+        if (_setlist) _window.FitToScreen(new Size(1024, 728));
         _window.Show();
         try { if (_set) Set(args[1..]); else if (_shots) Shots(args[1..]); else if (_setlist) Setlist(Named<TimelineView>("Timeline"), Named<TimelineView>("Timeline").Document!, args[1], args[2]); else Steps(args[1], args[2]); }
         finally { typeof(MainWindow).GetField("_closing", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(_window, true); _window.Close(); }
@@ -547,6 +548,12 @@ internal static class GuiChecks
     private static void Setlist(TimelineView timeline, MixDocument document, string first, string second)
     {
         document.New();
+        // A 1024 × 768 desktop with a taskbar, title bar and window borders.
+        if (!_setlist) _window.FitToScreen(new Size(1024, 728));
+        Wait(0.25);
+        Check("the first window leaves room for desktop and frame",
+            _window.ClientSize is { Width: >= 960 and <= 1000, Height: >= 600 and <= 672 }
+            && Inside(Named<StackPanel>("Welcome"), timeline));
         Check("the first step offers local files, folders and the five examples",
             Named<StackPanel>("Welcome").IsVisible && Named<Button>("PickButton").IsEnabled && Named<Button>("StartFoldersButton").IsEnabled
             && Named<Button>("ExamplesButton").IsVisible && MixDocument.Examples.Length == 5);
@@ -701,18 +708,10 @@ internal static class GuiChecks
         Check("resetting the mix is one reversible edit", document.Mix.Clips.All(c => c.Bpm * c.Speed is > 119 and < 121) && document.Options.MedianTempo);
         Press("AllTemposButton");
         Check("the visible button resets every tune", document.Mix.Clips.All(MixDocument.HasOwnTempo));
-        _window.MouseMove(new Point(120, 10));
+        _window.MouseMove(new Point(560, 10));
         Wait(0.2);
         Picture("20-glide");
-        _window.Width = 1080;
-        _window.Height = 600;
-        document.Select(document.Mix.Clips[1]);
-        Wait(0.3);
-        Picture("21-laptop");
-        Check("the tempo buttons fit on a small laptop screen", new[] { "OriginalTempoButton", "AllTemposButton", "MakeMixButton" }
-            .Select(Named<Button>).All(b => b.TranslatePoint(new Point(b.Bounds.Width, b.Bounds.Height), _window) is { } p && p.X <= _window.Bounds.Width && p.Y <= _window.Bounds.Height));
-        _window.Width = 1360;
-        _window.Height = 860;
+        SmallScreen(timeline, document);
         string before = document.Mix.ToJson();
         using var cancel = new CancellationTokenSource();
         Task stopped = document.MakeMix((_, _) => cancel.Cancel(), cancel.Token);
@@ -726,6 +725,123 @@ internal static class GuiChecks
             File.WriteAllText(invalid, json);
             Check("invalid project data leaves the editor intact", !document.Open(invalid) && !document.Mix.Tunes.Any());
         }
+    }
+
+    private static bool Inside(Control child, Control parent) =>
+        child.IsEffectivelyVisible && child.Bounds is { Width: > 0, Height: > 0 }
+        && child.TranslatePoint(default, parent) is { X: >= -1, Y: >= -1 }
+        && child.TranslatePoint(new Point(child.Bounds.Width, child.Bounds.Height), parent) is { } end
+        && end.X <= parent.Bounds.Width + 1 && end.Y <= parent.Bounds.Height + 1;
+
+    private static void SmallScreen(TimelineView timeline, MixDocument document)
+    {
+        Clip clip = document.Mix.Clips[1];
+        _window.MouseMove(new Point(560, 10));
+        document.Select(clip);
+        Named<ComboBox>("BarsBox").SelectedIndex = 4;
+        var editor = Named<ScrollViewer>("Inspector");
+        var controls = new[] { "PlayButton", "ToStartButton", "MoveMode", "SnapBox", "UndoButton", "FitButton",
+            "HelpButton", "ExportButton", "TempoChoice", "AllTemposButton", "FilesButton", "FoldersButton",
+            "SearchBox", "AddButton", "MakeMixButton", "SortButton", "DropButton", "SetlistBox", "StatusText" };
+        foreach (var (w, h) in new[] { (1024, 768), (1000, 660), (960, 600) })
+        {
+            _window.Width = w;
+            _window.Height = h;
+            editor.Offset = default;
+            Wait(0.2);
+            timeline.ZoomToFit();
+            timeline.Reveal(clip);
+            Picture($"21-editor-{w}x{h}");
+            Check($"the workspace fits {w} x {h}, timeline height {timeline.Bounds.Height}",
+                _window.ClientSize == new Size(w, h) && controls.Select(Named<Control>).All(c => Inside(c, _window))
+                && timeline.Bounds.Height >= 194 && Inside(Named<Button>("DropButton"), Named<Border>("SetlistPanel"))
+                && Named<TextBox>("SearchBox").Bounds.Width >= 90);
+            Check($"two three-voice decks fit together at {w} x {h}",
+                timeline.OffsetY == 0 && Top(timeline, clip) + timeline.HeaderHeight + 3 * timeline.StripHeight <= timeline.Bounds.Height);
+            Check($"tempo, drift, pitch and reset are within reach at {w} x {h}",
+                Inside(Named<Button>("OriginalTempoButton"), editor) && Inside(Named<Slider>("DriftSlider"), editor)
+                && Inside(Named<Slider>("PitchSlider"), editor)
+                && Named<Slider>("SpeedSlider").Bounds.Width >= 70 && editor.Extent.Width <= editor.Viewport.Width + 1);
+        }
+
+        Clip first = document.Mix.Clips[0];
+        document.Select(first);
+        timeline.Focus();
+        timeline.OffsetY = timeline.ContentHeight - timeline.Bounds.Height;
+        Key(PhysicalKey.Digit2);
+        double before = timeline.OffsetY;
+        Key(PhysicalKey.V);
+        double voice = Top(timeline, first) + timeline.HeaderHeight;
+        Check("the chosen voice scrolls into view below the ruler",
+            timeline.OffsetY < before && timeline.Voice == 0 && voice >= TimelineView.RulerHeight);
+        var mute = new Point(timeline.ToX(first.Start) + 13, voice + timeline.StripHeight / 2);
+        Click(timeline, mute);
+        Check("the compact mute button affects the indicated voice", first.Tracks[0].Mute && !first.Tracks[1].Mute);
+        Click(timeline, mute);
+        timeline.OffsetY = 4.15;
+        Point high = timeline.TranslatePoint(At(timeline, first, 0.5, timeline.HeaderHeight + 2.5), _window)!.Value;
+        _window.MouseMove(high);
+        _window.MouseDown(high, MouseButton.Left);
+        Picture("21-curve");
+        _window.MouseUp(high, MouseButton.Left);
+        Check("a compact voice curve can be raised above 100 percent", first.Tracks[0].Volume.Points.Any(p => p.Value > 1));
+        timeline.OffsetY = 0;
+        document.Select(clip);
+        Key(PhysicalKey.Digit5);
+        Wait(0.1);
+        Check("selecting a curve opens its effect controls", Inside(Named<Slider>("BassSlider"), editor));
+        Picture("22-effects");
+        Key(PhysicalKey.Digit1);
+        void OpenSection(int column)
+        {
+            var tab = Named<Grid>("Sections").Children[column];
+            var center = tab.TranslatePoint(new Point(tab.Bounds.Width / 2, tab.Bounds.Height / 2), _window)!.Value;
+            _window.MouseMove(center);
+            _window.MouseDown(center, MouseButton.Left);
+            _window.MouseUp(center, MouseButton.Left);
+            Wait(0.1);
+        }
+        OpenSection(2);
+        Check("the beat and key section opens by mouse", Inside(Named<Button>("TapButton"), editor));
+        Picture("22-beat");
+        OpenSection(3);
+        editor.ScrollToEnd();
+        Wait(0.2);
+        Picture("22-voices");
+        Check("the sound button and the last voice are reachable",
+            Inside(Named<Button>("SoundButton"), editor) && Inside(Named<StackPanel>("VoiceRows").Children[^1], editor));
+        timeline.Focus();
+        Key(PhysicalKey.E);
+        Wait(0.15);
+        var sound = _window.OwnedWindows.OfType<SoundWindow>().Single();
+        Picture("23-chip", sound);
+        Check("the chip dialog fits with its action buttons visible",
+            sound.Bounds.Height <= _window.ClientSize.Height && sound.Bounds.Width <= _window.ClientSize.Width
+            && sound.GetVisualDescendants().OfType<Button>().Where(b => b.Content is "OK" or "Listen" or "Cancel").All(b => Inside(b, sound)));
+        sound.Close();
+        timeline.Focus();
+        Key(PhysicalKey.F1);
+        Wait(0.15);
+        var help = _window.OwnedWindows.OfType<HelpWindow>().Single();
+        Picture("24-keys", help);
+        Check("help stays on screen", help.Bounds.Width <= _window.ClientSize.Width && help.Bounds.Height <= _window.ClientSize.Height);
+        help.Close();
+        editor.Offset = default;
+        OpenSection(0);
+        _window.FitToScreen(new Size(819, 582)); // 1024 × 768 at 125%, excluding taskbar.
+        Wait(0.25);
+        Picture("24-scaled");
+        Check("display scaling preserves access to the entire workspace",
+            _window.ClientSize.Width <= 795 && _window.ClientSize.Height <= 526
+            && controls.Select(Named<Control>).All(c => Inside(c, _window))
+            && Inside(Named<Grid>("Sections"), _window) && Inside(Named<Slider>("PitchSlider"), editor));
+        _window.Width = 1360;
+        _window.Height = 860;
+        Wait(0.2);
+        Picture("25-desktop");
+        Check("enlarging the window restores the toolbar and clears excess vertical scroll",
+            Named<Button>("PlayButton").TranslatePoint(default, _window)!.Value.Y == Named<Button>("UndoButton").TranslatePoint(default, _window)!.Value.Y
+            && timeline.OffsetY <= Math.Max(0, timeline.ContentHeight - timeline.Bounds.Height));
     }
 
     /// <summary>What can be done without a mouse.</summary>
@@ -950,7 +1066,7 @@ internal static class GuiChecks
         new(timeline.ToX(clip.Start + seconds), Top(timeline, clip) + down);
 
     private static double Top(TimelineView timeline, Clip clip) =>
-        TimelineView.RulerHeight + 4 - timeline.OffsetY + (clip.Lane == 0 ? 0 : 52 + 28 * timeline.Document!.Mix.Clips.Where(c => c.Lane == 0).Max(c => Shown(timeline, c)) + 8);
+        TimelineView.RulerHeight + 4 - timeline.OffsetY + (clip.Lane == 0 ? 0 : timeline.HeaderHeight + timeline.StripHeight * timeline.Document!.Mix.Clips.Where(c => c.Lane == 0).Max(c => Shown(timeline, c)) + timeline.LaneGap);
 
     private static int Shown(TimelineView timeline, Clip clip) =>
         3 + (timeline.Document!.Stems.Peek(clip).Sound?.HasSamples[0] == true ? 1 : 0);

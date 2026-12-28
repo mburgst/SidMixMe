@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.2 (unreleased)
+
+- SidMixMe now opens within the desktop work area on a 1024 × 768 display. The toolbar uses two rows in narrow windows. The browser, setlist and tune editor stay side by side.
+- Select a tune to switch between **Mix**, **Effects**, **Beat & key** and **Voices** in the compact editor. Wider windows show all four sections together.
+- The timeline adjusts the height of its lanes to show two three-voice tunes together. V and Shift+V scroll the selected voice into view.
+- Help, folder selection and chip settings scroll when space is limited. The sound dialog keeps playback and confirmation buttons in view.
+
 ## 0.5.1 (2026-12-28)
 
 This is the first public release with the setlist and automatic mixing. Double-click tunes to collect them, choose **Best order** if you like, then press **Make the mix** (Ctrl+M).

@@ -152,7 +152,7 @@ internal sealed partial class MainWindow
         AllTemposButton.IsEnabled = mix.Clips.Any(c => !MixDocument.HasOwnTempo(c));
         string mode = options.MedianTempo
             ? Blend.MedianTempo(empty ? mix.Setlist : mix.Clips) is double bpm ? $"Median {bpm:F1} BPM" : "Median of detected tempos"
-            : "Smooth tempo changes between tunes";
+            : "Smooth tempo changes";
         TempoHint.Text = $"{mode}  ·  {options.Bars} bars{(options.SwapBass ? "  ·  Bass swap" : "")}";
         ToolTip.SetTip(TempoHint, TempoHint.Text);
 

@@ -50,7 +50,7 @@ jobs:
         run: |
           mkdir -p artifacts/pictures
           if [ "$RUNNER_OS" = Linux ]; then
-            xvfb-run -a -s '-screen 0 1400x900x24' bash scripts/try-package.sh "$PWD/artifacts/pictures/linux.png"
+            xvfb-run -a -s '-screen 0 1024x768x24' bash scripts/try-package.sh "$PWD/artifacts/pictures/linux.png"
           else
             bash scripts/try-package.sh "$PWD/artifacts/pictures/$RUNNER_OS-$RUNNER_ARCH.png"
           fi

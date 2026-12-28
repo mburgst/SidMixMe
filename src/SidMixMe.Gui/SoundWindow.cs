@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
@@ -20,6 +21,7 @@ internal sealed class SoundWindow : Window
     private readonly Clip _clip;
     private readonly DispatcherTimer _changed = new() { Interval = TimeSpan.FromMilliseconds(250) };
     private readonly StackPanel _details = new() { Spacing = 5 };
+    private readonly List<ComboBox> _choices = [];
     private readonly List<Action> _show = [];
     private readonly Button _listen = new() { Content = "Listen" };
     private bool _showing;
@@ -27,10 +29,11 @@ internal sealed class SoundWindow : Window
     /// <summary>What the window shows now.</summary>
     internal ChipSound Sound { get; private set; }
 
-    public SoundWindow(MixDocument document, Settings settings, Clip clip)
+    public SoundWindow(MixDocument document, Settings settings, Clip clip, Size available)
     {
         (_document, _settings, _clip, Sound) = (document, settings, clip, clip.Sound ?? ChipSound.Default);
-        (Title, SizeToContent, CanResize) = ($"Sound of {clip.Title} - SidMixMe", SizeToContent.WidthAndHeight, false);
+        (Title, SizeToContent, CanResize) = ($"Sound of {clip.Title} - SidMixMe", SizeToContent.Height, false);
+        Width = 604;
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var top = new StackPanel { Spacing = 5 };
@@ -70,13 +73,24 @@ internal sealed class SoundWindow : Window
             }
         };
         ((Button)bottom.Children[^2]).Classes.Add("accent");
-        Content = new StackPanel { Margin = new Thickness(22, 16, 22, 20), Children = { top, _details, bottom } };
+        // Keep the engine, chip and audition controls in reach while scrolling the settings.
+        var scroll = new ScrollViewer
+        {
+            Content = _details, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled
+        };
+        Grid.SetRow(scroll, 1);
+        Grid.SetRow(bottom, 2);
+        Content = new Grid
+        {
+            RowDefinitions = new RowDefinitions("Auto,*,Auto"), MaxHeight = available.Height - 64,
+            Margin = new Thickness(22, 14, 22, 18), Children = { top, scroll, bottom }
+        };
 
         _changed.Tick += (_, _) => { _changed.Stop(); if (_document.Player.IsAuditioning) Listen(); };
         _document.Player.Stopped += OnStopped;
         AddHandler(KeyDownEvent, (_, e) =>
         {
-            bool open = GetControls<ComboBox>().Any(b => b.IsDropDownOpen);
+            bool open = _choices.Any(b => b.IsDropDownOpen);
             if (open || e.Key is not (Key.Escape or Key.Enter) || e.Key == Key.Enter && FocusManager?.GetFocusedElement() is Button or ComboBox)
                 return;
             e.Handled = true;
@@ -91,8 +105,6 @@ internal sealed class SoundWindow : Window
         };
         Show(Sound);
     }
-
-    private IEnumerable<T> GetControls<T>() => ((StackPanel)Content!).Children.OfType<Panel>().SelectMany(p => p.Children.OfType<Panel>()).SelectMany(p => p.Children.OfType<T>());
 
     private void OnStopped(string? error) => Dispatcher.UIThread.Post(() => _listen.Content = _document.Player.IsAuditioning ? "Stop" : "Listen");
 
@@ -156,6 +168,7 @@ internal sealed class SoundWindow : Window
     private void Choice(Panel to, string name, string[] names, Func<ChipSound, int> get, Func<ChipSound, int, ChipSound> set, string tip)
     {
         var box = new ComboBox { ItemsSource = names, HorizontalAlignment = HorizontalAlignment.Stretch };
+        _choices.Add(box);
         box.SelectionChanged += (_, _) => { if (!_showing && box.SelectedIndex >= 0) Change(set(Sound, box.SelectedIndex)); };
         _show.Add(() => box.SelectedIndex = get(Sound));
         Row(to, name, box, tip);

@@ -75,6 +75,17 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 **Example mixes…** offers five arrangements to try with your HVSC. They contain no music.
 
+### Small screens
+
+On a 1024 × 768 desktop the window leaves room for the taskbar or dock. Drag the divider
+below the tempo controls to give the timeline or the lists more room.
+
+Select a tune to open the compact editor on the right. **Mix** holds the transition,
+volume, tempo and pitch. Choose **Effects** for EQ and filter, **Beat & key** to match
+tunes or set cues, and **Voices** for the song, chip sound and individual voice controls.
+For tunes with extra voices, scroll vertically with Alt + mouse wheel or use V and Shift+V
+in Volume or Loop mode. Enlarging the window brings the sections back together.
+
 ### Tempo and transitions
 
 With **Glide**, a set of 94, 120 and 120 BPM plays at those three base tempos. The first
