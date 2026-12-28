@@ -557,7 +557,8 @@ internal sealed partial class MainWindow : Window
             (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query));
             if (turn != _search || _closing)
                 return;
-            SearchStatus.Text = status;
+            EmptyLibrary.IsVisible = _settings.HvscFolder is null && _settings.Folders.Count == 0;
+            SearchStatus.Text = EmptyLibrary.IsVisible ? "0 tunes" : status;
             ToolTip.SetTip(SearchStatus, status);
             // Not for the list nobody has asked for, which is the whole collection.
             _analysed = query.Trim().Length > 0 ? [.. items.Take(MaxAnalysed).Select(i => i.File)] : [];
@@ -582,6 +583,7 @@ internal sealed partial class MainWindow : Window
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            EmptyLibrary.IsVisible = false;
             SearchStatus.Text = e.Message;
         }
     }

@@ -194,6 +194,9 @@
             <Button x:Name="ListenButton" Grid.Column="2" Classes="tool" Content="Listen" ToolTip.Tip="Play the marked tune (Enter), again to stop" />
             <Button x:Name="AddButton" Grid.Column="3" Classes="tool accent" Content="To setlist" ToolTip.Tip="Double-click or Ctrl+Enter adds to the setlist. Ctrl+Shift+Enter adds directly to the mix." />
           </Grid>
+          <TextBlock x:Name="EmptyLibrary" Grid.Row="2" Classes="soft" IsVisible="False"
+                     Margin="4" TextWrapping="Wrap" IsHitTestVisible="False"
+                     Text="Choose Folders… to search your HVSC or local SID folders. Add SIDs… sends files straight to the setlist." />
           <ListBox x:Name="TuneList" Grid.Row="2" Background="Transparent">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="gui:TuneItem">

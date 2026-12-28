@@ -296,7 +296,9 @@ internal sealed class TimelineView : Control
         {
             double x = Math.Round(ToX(at)) + 0.5;
             context.DrawLine(Line, new Point(x, 12), new Point(x, RulerHeight));
-            context.DrawText(Format(Clock(at, step < 1), 11, Soft), new Point(x + 4, 5));
+            FormattedText label = Format(Clock(at, step < 1), 11, Soft);
+            if (x + 4 >= 0 && x + 4 + label.Width <= Bounds.Width)
+                context.DrawText(label, new Point(x + 4, 5));
         }
         context.DrawLine(Line, new Point(0, RulerHeight), new Point(Bounds.Width, RulerHeight));
     }
