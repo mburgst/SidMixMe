@@ -5,8 +5,11 @@ Windows may warn of an unknown publisher, because the program is not signed:
 "More info", then "Run anyway".
 
 Getting started
-  Choose the folder of the High Voltage SID Collection with "HVSC...", or a folder of
-  your own with "Folders", and drag tunes onto the timeline.
+  Use "Add SID files..." to build a setlist, or choose "Folders..." to browse
+  your HVSC and personal folders. Double-click a tune to add it to the setlist.
+  Drag to reorder, choose Glide or Median, then press "Make the mix".
+  Space plays the mix. R resets one tune's tempo. Shift+R resets all.
+  Save a .sidmix or choose "Export..." to pack the project and tunes as 7z.
 
 C64 ROMs
   A few tunes need the ROMs of the C64. They are not included and must not be passed

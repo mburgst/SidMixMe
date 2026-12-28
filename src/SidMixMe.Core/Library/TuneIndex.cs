@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
@@ -8,7 +9,7 @@ namespace SidMixMe.Library;
 public sealed record FoundTune(string Path, string Title, string Author, string Released)
 {
     /// <summary>"Rob Hubbard, 1985 Elite", empty when the header is not known.</summary>
-    public string Credits => string.Join(", ", new[] { Author, Released }.Where(text => text.Length > 0));
+    public string Credits => Author.Length == 0 ? Released : Released.Length == 0 ? Author : $"{Author}, {Released}";
 }
 
 /// <summary>
@@ -70,6 +71,15 @@ public sealed class TuneIndex
     /// </summary>
     public (List<FoundTune> Shown, int Total) Find(string query, int max)
     {
+        var matches = new Matches(query, max);
+        matches.Search(this);
+        if (matches.Total == 0)
+            matches.Search(this, guess: true);
+        return ([.. matches.Shown.Select(hit => hit.Tune)], matches.Total);
+    }
+
+    private static (List<Term> Terms, int From, int To) Parse(string query)
+    {
         List<Term> terms = [];
         int from = 0, to = int.MaxValue;
         foreach (string word in query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries))
@@ -88,40 +98,92 @@ public sealed class TuneIndex
                 terms.Add(new Term(field, Spellings(part), []));
         }
 
-        (List<FoundTune> shown, int total) = Match(terms, from, to, max);
-        if (total == 0 && terms.Count > 0)
-            (shown, total) = Match([.. terms.Select(term => term with { Guesses = [.. Similar(term.Texts[0])] })], from, to, max);
-        return (shown, total);
+        return (terms, from, to);
     }
 
-    private (List<FoundTune> Shown, int Total) Match(List<Term> terms, int from, int to, int max)
+    /// <summary>One ranking across the collection and all personal folders.
+    /// Only try spelling suggestions if the query itself found nothing anywhere.</summary>
+    internal sealed class Matches(string query, int max)
     {
-        // Every letter typed looks through all of the collection, and the guesses at a
-        // misspelt word make that a few hundred texts for each tune, so all the
-        // processors share it.
-        var found = new byte[_tunes.Length];
-        Parallel.ForEach(Partitioner.Create(0, Math.Max(_tunes.Length, 1)), part =>
-        {
-            for (int i = part.Item1; i < Math.Min(part.Item2, _tunes.Length); i++)
-                found[i] = (byte)RankOf(i, terms, from, to);
-        });
+        private readonly (List<Term> Terms, int From, int To) _query = Parse(query);
 
-        List<FoundTune>[] ranks = [[], [], [], []];
-        int total = 0;
-        for (int i = 0; i < found.Length; i++)
-        {
-            int rank = found[i];
-            if (rank == Fields)
-                continue;
+        // A SID title has at most 32 characters. Shorter matches first, then
+        // author, path and STIL. Keep ties in the order of the library, without
+        // collecting and sorting tens of thousands of hits for a single letter.
+        private const int Longest = 32;
+        internal readonly record struct Hit(FoundTune Tune, string? Root);
+        private readonly List<Hit>?[] _ranks = new List<Hit>?[Longest + Fields];
+        public int Total { get; private set; }
+        public IEnumerable<Hit> Shown => _ranks.OfType<List<Hit>>().SelectMany(r => r).Take(max);
 
-            total++;
-            if (rank == Name || ranks[rank].Count < max)
-                ranks[rank].Add(_tunes[i]);
+        public void AddPaths(HvscPathList paths, string root)
+        {
+            (List<string> shown, int total) = paths.Find(query, max);
+            Total += total;
+            foreach (string path in shown)
+                Add(new FoundTune(path, "", "", ""), root, Longest + Rest);
         }
-        // "Commando" itself before the longer titles that hold the word.
-        if (terms.Count > 0)
-            ranks[Name] = [.. ranks[Name].OrderBy(tune => tune.Title.Length)];
-        return ([.. ranks.SelectMany(rank => rank).Take(max)], total);
+
+        private void Add(FoundTune tune, string? root, int rank)
+        {
+            var group = _ranks[rank] ??= [];
+            if (group.Count < max)
+                group.Add(new Hit(tune, root));
+        }
+
+        private static int TitleRank(FoundTune tune)
+        {
+            int length = tune.Title.Length;
+            if (length == 0)
+                length = Path.GetFileNameWithoutExtension(tune.Path.AsSpan()).Length;
+            return Math.Min(length, Longest);
+        }
+
+        public void Search(TuneIndex index, string? root = null, bool guess = false)
+        {
+            (List<Term> terms, int from, int to) = _query;
+            if (guess)
+            {
+                terms = [.. terms.Select(term => term.Field > Author ? term : term with { Guesses = [.. index.Similar(term.Texts[0])] })];
+                if (!terms.Any(t => t.Guesses.Length != 0))
+                    return;
+            }
+            if (terms.Count == 0 && from == 0 && to == int.MaxValue)
+            {
+                Total += index.Count;
+                for (int i = 0; i < Math.Min(index.Count, max); i++)
+                    Add(index._tunes[i], root, 0);
+                return;
+            }
+
+            byte[] found = ArrayPool<byte>.Shared.Rent(index.Count);
+            try
+            {
+                // Guesses at a misspelt word can mean hundreds of comparisons per tune.
+                if (index.Count < 1024)
+                    Scan(0, index.Count);
+                else
+                    Parallel.ForEach(Partitioner.Create(0, index.Count), part => Scan(part.Item1, part.Item2));
+
+                void Scan(int start, int end)
+                {
+                    for (int i = start; i < end; i++)
+                        found[i] = (byte)index.RankOf(i, terms, from, to);
+                }
+
+                for (int i = 0; i < index.Count; i++)
+                {
+                    int rank = found[i];
+                    if (rank == Fields)
+                        continue;
+                    Total++;
+                    FoundTune tune = index._tunes[i];
+                    int group = rank == Name ? TitleRank(tune) : Longest + rank;
+                    Add(tune, root, terms.Count == 0 ? 0 : group);
+                }
+            }
+            finally { ArrayPool<byte>.Shared.Return(found); }
+        }
     }
 
     /// <summary>The field that holds the tune's worst word, <see cref="Fields"/> when one is missing.</summary>
@@ -224,6 +286,7 @@ public sealed class TuneIndex
     /// </summary>
     public static TuneIndex Load(string root, string songLengthsPath, string? stilPath, Action<double>? progress, CancellationToken cancel, string? cacheFile = null)
     {
+        cancel.ThrowIfCancellationRequested();
         cacheFile ??= Path.Combine(AppFolders.Data, "hvsc-index.bin");
         var info = new FileInfo(songLengthsPath);
         string stamp = $"{FormatVersion}|{Path.GetFullPath(root)}|{info.Length}|{info.LastWriteTimeUtc.Ticks}";
@@ -238,7 +301,9 @@ public sealed class TuneIndex
             tunes = [.. tunes, .. ReadHeaders(root, paths, tunes.Length, Math.Min(BlockSize, paths.Count - tunes.Length), progress, cancel)];
             WriteCache(cacheFile, stamp, tunes);
         }
+        cancel.ThrowIfCancellationRequested();
         var index = new TuneIndex(tunes, stilPath is null ? [] : ReadStil(stilPath));
+        cancel.ThrowIfCancellationRequested();
         _ = index._words.Value;   // here, in the background: the first misspelt word waited a second for them
         return index;
     }
@@ -246,11 +311,20 @@ public sealed class TuneIndex
     /// <summary>The index of an ordinary folder. Its tunes carry their full file names.</summary>
     public static TuneIndex FromFolder(string folder, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         var options = new EnumerationOptions { RecurseSubdirectories = true, IgnoreInaccessible = true, MatchCasing = MatchCasing.CaseInsensitive };
-        string[] files = [.. Directory.EnumerateFiles(folder, "*.sid", options).Select(file => file.Replace('\\', '/'))];
+        string[] files = [.. Directory.EnumerateFiles(folder, "*.sid", options).Select(file =>
+        {
+            cancel.ThrowIfCancellationRequested();
+            return file.Replace('\\', '/');
+        })];
         var tunes = new FoundTune[files.Length];
         Parallel.For(0, files.Length, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = cancel },
-            i => tunes[i] = ReadHeader(string.Empty, files[i], new byte[HeaderLength]));
+            () => new byte[HeaderLength], (i, _, header) =>
+            {
+                tunes[i] = ReadHeader(string.Empty, files[i], header);
+                return header;
+            }, _ => { });
         return new TuneIndex(tunes, []);
     }
 

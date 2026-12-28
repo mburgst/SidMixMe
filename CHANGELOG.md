@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1 (2026-12-28)
+
+This is the first public release with the setlist and automatic mixing. Double-click tunes to collect them, choose **Best order** if you like, then press **Make the mix** (Ctrl+M).
+
+**Upgrading from 0.4.x or earlier?** Keep a copy of your older projects. SidMixMe 0.5.1 opens them, but earlier 0.4.x versions cannot read the new project format.
+
+- The start screen opens SID files, folders and the five examples. Ctrl+I adds several SID files to the setlist as one undoable edit.
+- The timeline shows the current BPM and total length. Choose Glide or Median beside Blend all. R resets one tune, Shift+R resets all and returns the project to Glide.
+- The overview lets you jump to any tune and preview its transition. The editor fits windows down to 1080 × 600.
+- Both project formats remember the mix settings. A setlist can travel in a 7z package before a mix exists.
+- Making a mix keeps the natural end of the last tune and respects the selected cut. Cancelling or changing projects while it runs leaves the current timeline intact.
+- Faster setlist ordering, searches across folders and HVSC, playback planning and audio previews. Offset clips keep a steady preview level. Export waits for the exact rendering and damaged cache entries can be replaced.
+- The editor accepts beat grids from 20 to 600 BPM. Projects with values outside this range report the affected tune.
+
 ## 0.5.0 (2026-12-28)
 
 - A setlist beside the search. Tunes are collected and put in order there first; *Best order* sorts them by tempo and key. Single tunes can still be dragged straight into the timeline

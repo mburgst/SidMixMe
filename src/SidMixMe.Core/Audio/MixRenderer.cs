@@ -24,6 +24,7 @@ public sealed class MixRenderer(int sampleRate)
 
     private readonly Dictionary<string, ClipState> _states = [];
     private readonly float[] _track = new float[Block], _other = new float[Block], _grain = new float[Block], _clip = new float[Block * 2];
+    private readonly float[] _window = new float[Block];
     private readonly float[] _reference = new float[SearchLength], _candidates = new float[SearchLength + 2 * SearchRange], _sum = new float[SearchLength + 2 * SearchRange];
 
     private readonly Limiter _limiter = new();
@@ -58,29 +59,33 @@ public sealed class MixRenderer(int sampleRate)
             while (from < to)
             {
                 int count = (int)Math.Min(to - from, Block);
-                RenderClip(clip, from, target.Slice((int)(from - frame) * 2, count * 2));
-                from += count;
+                from += RenderClip(clip, from, target.Slice((int)(from - frame) * 2, count * 2));
             }
         }
         for (int i = 0; i < target.Length; i++)
             target[i] = (float)(target[i] * plan.Gain);
     }
 
-    private void RenderClip(ClipPlan clip, long frame, Span<float> target)
+    private int RenderClip(ClipPlan clip, long frame, Span<float> target)
     {
         int count = target.Length / 2;
         if (!_states.TryGetValue(clip.Clip.Id, out ClipState? state))
             _states[clip.Clip.Id] = state = new ClipState();
         bool goesOn = state.NextFrame == frame && state.Gains.Length == clip.Tracks.Length;
-        if (!goesOn)
+        if (state.Gains.Length != clip.Tracks.Length)
             state.Gains = new float[clip.Tracks.Length];
-        state.NextFrame = frame + count;
 
         double heard = clip.HeardIn + (double)frame / sampleRate - clip.Clip.Start;
+        double current = 0, previous = 0;
+        if (clip.Stretch)
+        {
+            if (!goesOn)
+                state.Grain = -2;
+            (count, current, previous) = PrepareStretch(clip, state, heard, count);
+        }
+        state.NextFrame = frame + count;
         double heardEnd = heard + (double)count / sampleRate;
         double arranged = clip.Time.ToArranged(heard), arrangedEnd = clip.Time.ToArranged(heardEnd);
-        if (clip.Stretch)
-            PrepareGrains(clip, state, heard);
 
         Span<float> mixed = _clip.AsSpan(0, count * 2);
         mixed.Clear();
@@ -96,7 +101,7 @@ public sealed class MixRenderer(int sampleRate)
             if (clip.IsExact)
                 Read(clip, track, heard, 1.0 / sampleRate, sound);
             else if (clip.Stretch)
-                ReadStretched(clip, track, state, heard, sound);
+                ReadStretched(clip, track, current, previous, sound);
             else
                 Read(clip, track, arranged, (arrangedEnd - arranged) / count, sound);
 
@@ -130,6 +135,7 @@ public sealed class MixRenderer(int sampleRate)
             target[i * 2] += mixed[i * 2] * edge;
             target[i * 2 + 1] += mixed[i * 2 + 1] * edge;
         }
+        return count;
     }
 
     /// <summary>Reads a track along its pieces, step seconds from sample to sample.</summary>
@@ -188,9 +194,27 @@ public sealed class MixRenderer(int sampleRate)
 
     private double GrainStart(ClipPlan clip, long grain) => clip.Time.ToArranged((double)grain * Hop / sampleRate);
 
-    private void PrepareGrains(ClipPlan clip, ClipState state, double heard)
+    private (int Count, double Current, double Previous) PrepareStretch(ClipPlan clip, ClipState state, double heard, int count)
     {
-        long grain = (long)Math.Floor(heard * sampleRate / Hop + 1e-6);
+        double position = heard * sampleRate;
+        long grain = (long)Math.Floor(position / Hop + 1e-6);
+        PrepareGrains(clip, state, grain);
+        // A trim or an offset can put a grain boundary inside this block. Start a
+        // fresh pair there, or the next grain's first samples will be missing.
+        double inside = Math.Max(0, position - (double)grain * Hop);
+        count = Math.Clamp((int)Math.Ceiling(Hop - inside), 1, count);
+        // The two windows add up to one. All voices share the same pair.
+        for (int i = 0; i < count; i++)
+        {
+            double window = Math.Sin(Math.PI * (inside + i) / (2 * Hop));
+            _window[i] = (float)(window * window);
+        }
+        return (count, GrainStart(clip, grain) + state.Offset + inside / sampleRate,
+            GrainStart(clip, grain - 1) + state.PreviousOffset + (inside + Hop) / sampleRate);
+    }
+
+    private void PrepareGrains(ClipPlan clip, ClipState state, long grain)
+    {
         if (state.Grain == grain)
             return;
         if (state.Grain != grain - 1)
@@ -235,26 +259,12 @@ public sealed class MixRenderer(int sampleRate)
         }
     }
 
-    private void ReadStretched(ClipPlan clip, TrackPlan track, ClipState state, double heard, Span<float> target)
+    private void ReadStretched(ClipPlan clip, TrackPlan track, double current, double previous, Span<float> target)
     {
-        target.Clear();
-        double position = heard * sampleRate;
-        // Two grains sound at any time: the one started last and the one before it.
-        for (int back = 0; back <= 1; back++)
-        {
-            long grain = state.Grain - back;
-            double inside = position - (double)grain * Hop;
-            double offset = back == 0 ? state.Offset : state.PreviousOffset;
-            Span<float> sound = _grain.AsSpan(0, target.Length);
-            Read(clip, track, GrainStart(clip, grain) + offset + inside / sampleRate, 1.0 / sampleRate, sound);
-            for (int i = 0; i < target.Length; i++)
-            {
-                double phase = (inside + i) / (2.0 * Hop);
-                if (phase is <= 0 or >= 1)
-                    continue;
-                double window = Math.Sin(Math.PI * phase);
-                target[i] += sound[i] * (float)(window * window);
-            }
-        }
+        Span<float> old = _grain.AsSpan(0, target.Length);
+        Read(clip, track, current, 1.0 / sampleRate, target);
+        Read(clip, track, previous, 1.0 / sampleRate, old);
+        for (int i = 0; i < target.Length; i++)
+            target[i] = target[i] * _window[i] + old[i] * (1 - _window[i]);
     }
 }

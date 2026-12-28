@@ -11,6 +11,8 @@ public sealed class Curve
 {
     public List<CurvePoint> Points { get; set; } = [];
 
+    internal Curve Copy() => new() { Points = [.. Points] };
+
     [JsonIgnore]
     public bool IsEmpty => Points.Count == 0;
 
@@ -54,6 +56,8 @@ public sealed class Band
     public double Gain { get; set; } = 1;
     public Curve Curve { get; set; } = new();
 
+    internal Band Copy() => new() { Gain = Gain, Curve = Curve.Copy() };
+
     [JsonIgnore]
     public bool IsNeutral => Gain == 1 && Curve.Points.All(p => p.Value == 1);
 
@@ -67,6 +71,13 @@ public sealed class Track
     public double Gain { get; set; } = 1;
     public Curve Volume { get; set; } = new();
     public VoiceLoop? Loop { get; set; }
+
+    internal Track Copy()
+    {
+        var copy = (Track)MemberwiseClone();
+        copy.Volume = Volume.Copy();
+        return copy;
+    }
 }
 
 /// <summary>
@@ -194,17 +205,40 @@ public sealed class Clip
         Loop = loop;
     }
 
-    public Clip Copy() => JsonSerializer.Deserialize<Clip>(JsonSerializer.Serialize(this, Mix.Json), Mix.Json)!;
+    /// <summary>A snapshot for editing or playback. Only immutable records and strings are shared.</summary>
+    public Clip Copy()
+    {
+        static BlendMark? CloneMark(BlendMark? mark) => mark?.Tempo is { } glide
+            ? mark with { Tempo = glide with { Was = [.. glide.Was] } } : mark;
+
+        var copy = (Clip)MemberwiseClone();
+        copy.Volume = Volume.Copy();
+        copy.Tempo = Tempo.Copy();
+        copy.Tracks = [.. Tracks.Select(t => t.Copy())];
+        copy.Bass = Bass.Copy();
+        copy.Mid = Mid.Copy();
+        copy.Treble = Treble.Copy();
+        copy.FilterCurve = FilterCurve.Copy();
+        copy.Cues = [.. Cues];
+        copy.FadeIn = CloneMark(FadeIn);
+        copy.FadeOut = CloneMark(FadeOut);
+        return copy;
+    }
 }
 
 public sealed class Mix
 {
-    public static readonly JsonSerializerOptions Json = new() { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+    public static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, RespectNullableAnnotations = true
+    };
 
     private const int Newest = 2;
 
     public int Version { get; set; } = Newest;
     public double Gain { get; set; } = 1;
+    /// <summary>Choices for rebuilding this setlist. Older projects use the local defaults.</summary>
+    public AutoMixOptions? Options { get; set; }
     public List<Clip> Clips { get; set; } = [];
 
     /// <summary>Tunes chosen for the mix, in their order. They need not be in it yet.</summary>
@@ -221,14 +255,25 @@ public sealed class Mix
         Mix mix = JsonSerializer.Deserialize<Mix>(json, Json) ?? throw new InvalidDataException("The file holds no mix.");
         if (mix.Version is < 1 or > Newest)
             throw new InvalidDataException("The mix was saved by a newer version of SidMixMe.");
+        if (mix.Options is { IsValid: false })
+            throw new InvalidDataException("The mix has unknown transition or length settings.");
         foreach (Clip clip in mix.Tunes)
         {
-            if (!(clip.Length > 0) || !(clip.Out > clip.In) || !(clip.Speed > 0)
+            if (clip is null || clip.Tracks.Exists(t => t is null))
+                throw new InvalidDataException("The project has an empty tune or voice entry.");
+            if (!(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
+                || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
+                || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
                 || clip.Sound is { IsValid: false }
+                || clip.Curves.Concat(clip.Tracks.Select(t => t.Volume)).Any(c => c.Points.Exists(InvalidPoint))
+                || clip.FadeIn?.Tempo?.Was.Exists(InvalidPoint) == true || clip.FadeOut?.Tempo?.Was.Exists(InvalidPoint) == true
                 || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))
-                throw new InvalidDataException($"The mix is damaged at \"{clip.Title}\".");
+                throw new InvalidDataException(clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm
+                    ? $"The tempo of \"{clip.Title}\" must be between {Beats.MinBpm} and {Beats.MaxBpm} BPM."
+                    : $"The mix is damaged at \"{clip.Title}\".");
         }
+        static bool InvalidPoint(CurvePoint p) => p is null || !double.IsFinite(p.At) || !double.IsFinite(p.Value);
         if (mix.Version == 1)
         {
             foreach (Clip clip in mix.Clips)

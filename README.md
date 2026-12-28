@@ -66,21 +66,39 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 ## Your first mix
 
-1. Under **Folders…** choose the folder of the High Voltage SID Collection, or add folders of your own.
-2. Search, press **Listen**, and double-click the tunes you like. They go into the **setlist**.
-3. Drag the setlist into order, or let **Best order** do it. A right-click on a tune chooses another of its songs.
-4. Press **Make the mix**. Every tune is blended into the next; **Options…** says how long each plays, how the tempo goes and how long the transitions are.
-5. Change what you like: click a tune, move it, bend its curves with **Volume**, **Tempo** or **Effect**. **Hear it** plays the way into a tune. If the bars do not meet, put the playhead on the first beat of a bar, press **Bar starts here** and then **Blend in**.
-6. **Export…** the mix, or save it as a `.sidmix` file and go on later.
+1. Choose **Add SID files…** (Ctrl+I) and pick one or more files, or drop them into the empty window. To browse a collection, choose **Folders…** and add your HVSC or personal folders. **Listen** previews a search result. Double-click to add it to the setlist.
+2. Drag the setlist into order or use **Best order**. Right-click a tune to pick another song. **Fits** puts matches for the selected timeline tune or the last tune in your setlist first.
+3. Choose **Glide** or **Median** below the timeline. **Options…** sets the maximum length per tune, the number of bars in each transition and the bass swap.
+4. Press **Make the mix**. Once a timeline exists, this button becomes **Rebuild mix** and replaces it with a new mix from the setlist. Ctrl+Z reverses the entire operation.
+5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. Click its title to edit it. Click an empty lane to return to the overview.
+6. Save a `.sidmix` to continue later or choose **Export…** for audio or a portable project.
 
-A right-click on the empty timeline offers five example mixes. They hold only what is done
-with the tunes, not the music, so they need the HVSC.
+**Example mixes…** offers five arrangements to try with your HVSC. They contain no music.
+
+### Tempo and transitions
+
+With **Glide**, a set of 94, 120 and 120 BPM plays at those three base tempos. The first
+transition gradually moves from 94 to 120. **Median** targets 120 BPM for all three.
+Half and double time count as equivalent. The cyan BPM display follows the playhead,
+including tempo curves. During an overlap it follows the tune with the highest voice gain.
+
+To apply new settings to an existing timeline, use **Blend all**. This keeps speeds
+set by hand. **Reset** (R) restores the selected tune. **Reset all tempos** (Shift+R)
+restores the original speeds and switches the project back to Glide. Both keep existing
+transitions aligned. **Base tempo** sets a tune's speed, **End tempo** makes it gradually
+speed up or slow down. Use **Tempo** (3) to draw a custom curve.
+
+If the bars do not meet, place the playhead on the first beat of a bar, press **Bar starts
+here**, then **Blend in**.
 
 **Passing a mix on.** A `.sidmix` file is JSON. It names tunes of the HVSC by their path in the
 collection, so it opens on any computer that has one; tunes from other folders are kept with
 their full path. To send everything at once, choose *Project with its tunes, 7z* under
 **Export…**: mix, playlist and tunes in one file, which **Open…** unpacks and opens again.
-The tunes belong to their authors, so mind whom you pass them to.
+You can also export a setlist before building the timeline. Both project formats remember
+the setlist order, length limit, tempo mode, transition length and bass swap. Older projects
+without these settings use your local defaults. The tunes belong to their authors, so
+mind whom you pass them to.
 
 ![Searching the collection](docs/images/search.png)
 
@@ -98,7 +116,8 @@ be done with it. The ones to begin with:
 | L | loop four bars; after 4, Shift+Left and Right change its length, Alt+Up and Down the repeats |
 | M, S; Alt+1 to 8 | mute and solo the tune; a voice, with Shift solo |
 | X, P | blend in, hear the transition |
-| Ctrl+M, R | make the mix from the setlist, original tempo |
+| Ctrl+I, Ctrl+M | add SID files to the setlist, make or rebuild the mix |
+| R, Shift+R | restore original tempo for one tune or all tunes |
 | H, K, E | match the beat, match the key, chip sound |
 | 1 to 8 | move, volume, tempo, loop, bass, mid, treble, filter |
 | Alt+Up, Down | bend the curve at the playhead |
@@ -161,6 +180,7 @@ The checks make their own tunes, so they need neither HVSC nor ROMs:
 
 ```bash
 dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
+dotnet run --project tests/SidMixMe.Checks -c Release -- --setlist <folder>  # setlist and transitions without a sound device
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
 dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes>  # a whole mix of real tunes, with times
 dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # the core, against libsidplayfp

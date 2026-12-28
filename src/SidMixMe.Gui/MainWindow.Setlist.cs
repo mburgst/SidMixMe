@@ -1,6 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
+using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
@@ -9,6 +11,7 @@ namespace SidMixMe.Gui;
 
 /// <summary>A tune in the setlist as it is shown.</summary>
 internal sealed record SetlistRow(string Id, string Number, string Title, string Facts, string Tip);
+internal sealed record MixRow(Clip Clip, string Time, string Title, string Tempo, IBrush Colour);
 
 internal sealed partial class MainWindow
 {
@@ -22,6 +25,19 @@ internal sealed partial class MainWindow
     private void WireSetlist()
     {
         MakeMixButton.Click += async (_, _) => await MakeMix();
+        StartMixButton.Click += async (_, _) => await MakeMix();
+        PickButton.Click += async (_, _) => await PickSids();
+        FilesButton.Click += async (_, _) => await PickSids();
+        StartFoldersButton.Click += (_, _) => FoldersButton.Flyout?.ShowAt(StartFoldersButton);
+        ExamplesButton.IsVisible = MixDocument.Examples.Length > 0;
+        ExamplesButton.Click += (_, _) =>
+        {
+            var menu = new ContextMenu();
+            AddExamples(menu);
+            menu.Open(ExamplesButton);
+            Menu = menu;
+        };
+        AllTemposButton.Click += (_, _) => _document.ResetTempo(null);
         SortButton.Click += (_, _) => _document.SortSetlist();
         ToMixButton.Click += (_, _) => PutListed();
         DropButton.Click += (_, _) => DropListed();
@@ -37,35 +53,121 @@ internal sealed partial class MainWindow
         }, RoutingStrategies.Tunnel);
 
         LengthBox.ItemsSource = Lengths.Select(l => l.Text).ToArray();
-        LengthBox.SelectedIndex = Math.Max(0, Array.FindIndex(Lengths, l => l.Seconds == _settings.MostSeconds));
-        LengthBox.SelectionChanged += (_, _) => { if (LengthBox.SelectedIndex >= 0) _settings.MostSeconds = Lengths[LengthBox.SelectedIndex].Seconds; };
-        MixTempoBox.ItemsSource = new[] { "Each its own, gliding between", "The median of all" };
-        MixTempoBox.SelectedIndex = _settings.MedianTempo ? 1 : 0;
-        MixTempoBox.SelectionChanged += (_, _) => _settings.MedianTempo = MixTempoBox.SelectedIndex == 1;
-
-        // The same two settings stand beside "Blend in".
-        ComboBox[] bars = [BarsBox, MixBarsBox];
-        foreach (ComboBox box in bars)
+        LengthBox.SelectionChanged += (_, _) =>
         {
-            box.ItemsSource = BarChoices.Select(n => $"{n} bars").ToArray();
-            box.SelectedIndex = Math.Max(0, Array.IndexOf(BarChoices, _settings.BlendBars));
+            if (!_showing && LengthBox.SelectedIndex >= 0)
+                _document.SetOptions(_document.Options with { MostSeconds = Lengths[LengthBox.SelectedIndex].Seconds });
+        };
+        foreach (ComboBox box in new[] { TempoChoice, MixTempoBox })
+        {
+            box.ItemsSource = new[] { "Glide", "Median" };
             box.SelectionChanged += (_, _) =>
             {
-                if (box.SelectedIndex < 0) return;
-                _settings.BlendBars = BarChoices[box.SelectedIndex];
-                foreach (ComboBox other in bars) other.SelectedIndex = box.SelectedIndex;
+                if (_showing || box.SelectedIndex < 0) return;
+                _document.SetOptions(_document.Options with { MedianTempo = box.SelectedIndex == 1 });
+                if (_document.Mix.Clips.Count > 1)
+                    Say("Press Blend all to apply the new tempo to the timeline. Manually set speeds are kept.");
             };
         }
-        CheckBox[] basses = [SwapBassBox, MixSwapBassBox];
-        foreach (CheckBox box in basses)
+        foreach (ComboBox box in new[] { BarsBox, MixBarsBox })
         {
-            box.IsChecked = _settings.SwapBass;
+            box.ItemsSource = BarChoices.Select(n => $"{n} bars").ToArray();
+            box.SelectionChanged += (_, _) =>
+            {
+                if (!_showing && box.SelectedIndex >= 0)
+                    _document.SetOptions(_document.Options with { Bars = BarChoices[box.SelectedIndex] });
+            };
+        }
+        foreach (CheckBox box in new[] { SwapBassBox, MixSwapBassBox })
+        {
             box.IsCheckedChanged += (_, _) =>
             {
-                _settings.SwapBass = box.IsChecked == true;
-                foreach (CheckBox other in basses) other.IsChecked = box.IsChecked;
+                if (!_showing) _document.SetOptions(_document.Options with { SwapBass = box.IsChecked == true });
             };
         }
+    }
+
+    private async Task PickSids()
+    {
+        var files = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions
+        {
+            Title = "Add SID files to the setlist", AllowMultiple = true,
+            FileTypeFilter = [new FilePickerFileType("SID tunes") { Patterns = ["*.sid", "*.SID"] }]
+        });
+        if (files.Count > 0) AddFiles(files.Select(f => f.TryGetLocalPath()).OfType<string>());
+    }
+
+    private void AddFiles(IEnumerable<string> files, int? index = null)
+    {
+        var (added, errors) = _document.AddFiles(files, index);
+        if (added.Count > 0) MarkListed(added[^1].Id);
+        Say(errors.Count == 0
+            ? $"Added {added.Count} to the setlist. Drag to reorder, then press {MakeMixButton.Content}."
+            : $"Added {added.Count}, skipped {errors.Count}. {errors[0]}");
+    }
+
+    private void AddExamples(ItemsControl list)
+    {
+        foreach (string example in MixDocument.Examples)
+        {
+            var one = new MenuItem { Header = Path.GetFileNameWithoutExtension(example) };
+            one.Click += async (_, _) => { if (await MayDiscard() && _document.Open(example)) ShowProject(); };
+            list.Items.Add(one);
+        }
+    }
+
+    private void ChooseMixRow(object? sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { DataContext: MixRow row }) return;
+        _document.Select(row.Clip);
+        Timeline.Reveal(row.Clip);
+        Timeline.Focus();
+    }
+
+    private void PlayMixRow(object? sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: MixRow row }) Hear(row.Clip);
+    }
+
+    private void ShowOverview()
+    {
+        Mix mix = _document.Mix;
+        AutoMixOptions options = _document.Options;
+        LengthBox.SelectedIndex = Array.FindIndex(Lengths, l => l.Seconds == options.MostSeconds);
+        TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.MedianTempo ? 1 : 0;
+        BarsBox.SelectedIndex = MixBarsBox.SelectedIndex = Array.IndexOf(BarChoices, options.Bars);
+        SwapBassBox.IsChecked = MixSwapBassBox.IsChecked = options.SwapBass;
+        bool empty = mix.Clips.Count == 0;
+        int count = mix.Setlist.Count;
+        Welcome.IsVisible = empty;
+        StartMixButton.IsVisible = count > 0;
+        PickButton.Classes.Set("accent", count == 0);
+        MakeMixButton.Content = empty ? "Make the mix" : "Rebuild mix";
+        WelcomeTitle.Text = count == 0 ? "SidMixMe" : count == 1 ? "1 tune in your setlist" : $"{count} tunes in your setlist";
+        WelcomeHint.Text = count == 0
+            ? "Add SID files or double-click tunes in the browser to start your setlist."
+            : "Drag tunes in the setlist to change the order, then make the mix.";
+        MixLength.Text = $"Mix  {TimelineView.Clock(_document.Player.Plan.Length, false)}";
+        BlendAllButton.IsEnabled = mix.Clips.Count > 1;
+        AllTemposButton.IsEnabled = mix.Clips.Any(c => !MixDocument.HasOwnTempo(c));
+        string mode = options.MedianTempo
+            ? Blend.MedianTempo(empty ? mix.Setlist : mix.Clips) is double bpm ? $"Median {bpm:F1} BPM" : "Median of detected tempos"
+            : "Smooth tempo changes between tunes";
+        TempoHint.Text = $"{mode}  ·  {options.Bars} bars{(options.SwapBass ? "  ·  Bass swap" : "")}";
+        ToolTip.SetTip(TempoHint, TempoHint.Text);
+
+        if (!NothingSelected.IsVisible) return;
+        OverviewTitle.Text = empty ? "3  Mix settings" : $"3  Timeline  ·  {mix.Clips.Count} {(mix.Clips.Count == 1 ? "tune" : "tunes")}";
+        string duration = options.MostSeconds == 0 ? "Whole tunes" : $"Up to {TimelineView.Clock(options.MostSeconds, false)} per tune";
+        OverviewHint.Text = empty
+            ? $"{duration}  ·  {options.Bars} bars per transition. Change these under Options."
+            : "Click a title to edit the tune or press Hear to preview its transition.";
+        MixGuide.IsVisible = empty;
+        OverviewList.IsVisible = !empty;
+        List<MixRow> rows = [.. mix.Clips.OrderBy(c => c.Start).Select(c => new MixRow(c,
+            TimelineView.Clock(c.Start, false), c.Title, c.Bpm is double b ? $"{b * c.Speed:F1} BPM" : "", Colours.OfClip(mix, c).Title))];
+        if (OverviewList.ItemsSource is not List<MixRow> old || !old.SequenceEqual(rows))
+            OverviewList.ItemsSource = rows;
     }
 
     /// <summary>What a key does in the setlist.</summary>
@@ -84,7 +186,7 @@ internal sealed partial class MainWindow
             return;
         MarkListed(clip.Id);
         int count = _document.Mix.Setlist.Count;
-        Say($"{clip.Title} is in the setlist. {(count == 1 ? "Add some more, then press \"Make the mix\"." : $"{count} tunes; \"Make the mix\" blends them into each other.")}");
+        Say($"{clip.Title} added to the setlist. {(count == 1 ? "Double-click another tune to add it." : $"Press {MakeMixButton.Content} to blend the tunes.")}");
     }
 
     private void MarkListed(string id)
@@ -175,15 +277,17 @@ internal sealed partial class MainWindow
             }
         }
         SetlistEmpty.IsVisible = rows.Count == 0;
-        SetlistFacts.Text = rows.Count == 0 ? "" : $"{rows.Count} {(rows.Count == 1 ? "tune" : "tunes")}, {TimelineView.Clock(setlist.Sum(c => c.Length), false)}";
+        int pending = setlist.Count(_document.IsAnalysing);
+        SetlistFacts.Text = rows.Count == 0 ? "" : pending > 0 ? $"Analysing {pending}…" : $"{rows.Count} {(rows.Count == 1 ? "tune" : "tunes")}  ·  {TimelineView.Clock(setlist.Sum(c => c.Length), false)}";
+        ToolTip.SetTip(SetlistFacts, "Total source length before trimming and transitions");
         ShowSetlistButtons();
     }
 
     private void ShowSetlistButtons()
     {
         int count = _document.Mix.Setlist.Count;
-        MakeMixButton.IsEnabled = count > 0;
-        SortButton.IsEnabled = count > 2;
+        StartMixButton.IsEnabled = MakeMixButton.IsEnabled = count > 0 && _export is null;
+        SortButton.IsEnabled = count > 2 && !_document.Mix.Setlist.Any(_document.IsAnalysing);
         ToMixButton.IsEnabled = DropButton.IsEnabled = SetlistBox.SelectedItem is not null;
     }
 
@@ -216,19 +320,19 @@ internal sealed partial class MainWindow
             return;
         }
         _export = new CancellationTokenSource();
+        ShowSetlistButtons();
         WorkBar.IsVisible = CancelButton.IsVisible = true;
         try
         {
             string done = await _document.MakeMix((what, share) => { Say($"{what}…"); WorkBar.Value = share; }, _export.Token);
-            _cursor = 0;
-            Timeline.ZoomToFit();
+            ShowProject();
             Say(done);
         }
         catch (OperationCanceledException)
         {
-            Say("Stopped. The mix is as it was.");
+            Say("Mix cancelled. The timeline was left unchanged.");
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException)
         {
             Say($"No mix could be made: {e.Message}");
         }
@@ -236,6 +340,7 @@ internal sealed partial class MainWindow
         {
             _export.Dispose();
             _export = null;
+            ShowSetlistButtons();
             WorkBar.IsVisible = CancelButton.IsVisible = false;
         }
     }

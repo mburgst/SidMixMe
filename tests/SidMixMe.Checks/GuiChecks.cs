@@ -8,6 +8,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using SidMixMe;
 using SidMixMe.Audio;
+using SidMixMe.Files;
 using SidMixMe.Gui;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
@@ -45,9 +46,11 @@ internal static class GuiChecks
             settings.HvscFolder = tune[..music];
             settings.Save();
         }
+        LinuxFonts.BindHarfBuzz();
         AppBuilder.Configure<GuiApp>().UseSkia().WithInterFont()
             .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
-        _window = new MainWindow { Width = 1360, Height = 860 };
+        // Use the fixture as configured. Loading it again could auto-detect a real HVSC.
+        _window = new MainWindow(null, settings) { Width = 1360, Height = 860 };
         _window.Show();
         try { if (_set) Set(args[1..]); else if (_shots) Shots(args[1..]); else if (_setlist) Setlist(Named<TimelineView>("Timeline"), Named<TimelineView>("Timeline").Document!, args[1], args[2]); else Steps(args[1], args[2]); }
         finally { typeof(MainWindow).GetField("_closing", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.SetValue(_window, true); _window.Close(); }
@@ -544,6 +547,10 @@ internal static class GuiChecks
     private static void Setlist(TimelineView timeline, MixDocument document, string first, string second)
     {
         document.New();
+        Check("the first step offers local files, folders and the five examples",
+            Named<StackPanel>("Welcome").IsVisible && Named<Button>("PickButton").IsEnabled && Named<Button>("StartFoldersButton").IsEnabled
+            && Named<Button>("ExamplesButton").IsVisible && MixDocument.Examples.Length == 5);
+        Picture("16-start");
         ListBox setlist = Named<ListBox>("SetlistBox");
         string Status() => Named<TextBlock>("StatusText").Text ?? "";
         string Titles() => string.Join(", ", document.Mix.Setlist.Select(c => Path.GetFileNameWithoutExtension(c.File)));
@@ -589,9 +596,14 @@ internal static class GuiChecks
         Clip x = document.Mix.Clips[0], y = document.Mix.Clips[1];
         Check($"of a minute each, blended, each at its own tempo ({x.Speed:F2}, {y.Speed:F2})", x.Out <= 60.01 && y.Out <= 60.01 && x.FadeOut is not null && y.FadeIn is not null && MixDocument.HasOwnTempo(x) && MixDocument.HasOwnTempo(y));
         Picture("17-mix-made");
+        Check("the timeline overview lists both tunes in playing order",
+            Named<ListBox>("OverviewList").Items.OfType<MixRow>().Select(r => r.Clip).SequenceEqual([x, y])
+            && !Named<StackPanel>("Welcome").IsVisible);
 
         // The second faster by hand, then steadily slower, then as it was.
-        document.Select(y);
+        Named<ListBox>("OverviewList").ContainerFromIndex(1)!.GetVisualDescendants().OfType<Button>().First()
+            .RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+        Check("choosing a title in the overview opens its editor", document.Selected == y);
         double end = Blend.OwnTempo(y).At(30);
         Slider speed = Named<Slider>("SpeedSlider"), drift = Named<Slider>("DriftSlider");
         speed.Focus(NavigationMethod.Tab);
@@ -608,7 +620,7 @@ internal static class GuiChecks
         Picture("18-steadily-slower");
         timeline.Focus();
         Key(PhysicalKey.R);
-        Check($"R brings the original tempo back ({Status()})", MixDocument.HasOwnTempo(document.Selected!) && Off() < 1e-4 && end == 1 && !Named<Button>("OriginalTempoButton").IsVisible);
+        Check($"R brings the original tempo back ({Status()})", MixDocument.HasOwnTempo(document.Selected!) && Off() < 1e-4 && end == 1 && Named<Button>("OriginalTempoButton") is { IsVisible: true, IsEnabled: false });
         // A flyout is a window of its own, so it is looked at in one.
         var options = (Flyout)Named<Button>("OptionsButton").Flyout!;
         var inside = (Control)options.Content!;
@@ -628,6 +640,92 @@ internal static class GuiChecks
         Named<ComboBox>("MixTempoBox", hidden: true).SelectedIndex = 0;
         string saved = Path.Combine(_folder, "setlist.sidmix");
         Check("the setlist is saved with the mix", document.Save(saved) && document.Open(saved) && document.Mix.Setlist.Count == 2 && document.Mix.Setlist.All(c => File.Exists(c.File)));
+        ProjectFlow(timeline, document);
+    }
+
+    private static void ProjectFlow(TimelineView timeline, MixDocument document)
+    {
+        document.New();
+        string Pulse(string name, byte frames)
+        {
+            string path = Path.Combine(_folder, name + ".sid");
+            File.WriteAllBytes(path, MixChecks.Tune(beat: true, frames: frames));
+            return path;
+        }
+        string slow = Pulse("Pulse 94", 32), fast = Pulse("Pulse 120", 25);
+        var (added, errors) = document.AddFiles([slow, Path.Combine(_folder, "absent.sid"), fast, fast]);
+        Check("a batch skips unreadable files and keeps duplicates and order",
+            added.Count == 3 && errors.Count == 1 && document.Mix.Setlist.Select(c => c.File).SequenceEqual([slow, fast, fast]));
+        document.Undo();
+        Check("one undo removes the batch", document.Mix.Setlist.Count == 0);
+        document.Redo();
+        Check("analysis survives an undo and redo with duplicate tunes",
+            WaitFor(() => document.Mix.Setlist.All(c => c.Bpm is not null && !document.IsAnalysing(c)), 120));
+        document.Edit(() =>
+        {
+            foreach (Clip clip in document.Mix.Setlist) clip.Length = clip.Out = 45;
+        });
+        var settings = new AutoMixOptions(60, 4, false, false);
+        document.SetOptions(settings);
+        string package = Path.Combine(_folder, "Setlist only.7z");
+        Check("a setlist can travel without a timeline", document.Pack(package));
+        string path = ProjectPackage.Import(package);
+        Mix offline = MixFile.Load(path, null);
+        Check("all tunes and options are present without HVSC, including the readable list",
+            offline.Options == settings && offline.Setlist.Count == 3 && offline.Clips.Count == 0
+            && offline.Setlist.All(c => File.Exists(c.File)) && offline.Setlist.Select(c => c.File).Distinct().Count() == 2
+            && File.ReadAllText(Path.Combine(Path.GetDirectoryName(path)!, "playlist.txt")).Contains("Pulse 94"));
+        document.SetOptions(new AutoMixOptions(180, 8, true, true));
+        Check("opening a project restores its own options in both sets of controls",
+            document.Open(path) && !document.IsModified && document.Options == settings
+            && Named<ComboBox>("TempoChoice").SelectedIndex == 0 && Named<ComboBox>("MixTempoBox", true).SelectedIndex == 0
+            && Named<ComboBox>("LengthBox", true).SelectedIndex == 5 && Named<ComboBox>("MixBarsBox", true).SelectedIndex == 1
+            && Named<CheckBox>("MixSwapBassBox", true).IsChecked == false);
+        Press("StartMixButton");
+        Check("the start screen makes a mix with all three tunes", WaitFor(() => document.Mix.Clips.Count == 3, 120));
+        var clips = document.Mix.Clips;
+        Check("the first tune at 94 BPM leaves both 120 BPM tunes at their own speed",
+            clips is [{ Bpm: > 93 and < 95 }, { Bpm: > 119 and < 121 }, { Bpm: > 119 and < 121 }]
+            && clips.All(MixDocument.HasOwnTempo) && clips.Skip(1).All(c => c.FadeIn is not null));
+        Named<ComboBox>("TempoChoice").SelectedIndex = 1;
+        Check("choosing the median is explicit, changing the setting alone leaves the timeline intact",
+            Named<ComboBox>("MixTempoBox", true).SelectedIndex == 1 && clips.All(MixDocument.HasOwnTempo));
+        Press("BlendAllButton");
+        Check("Blend all targets 120 BPM and offers a global reset",
+            clips.All(c => c.Bpm * c.Speed is > 119 and < 121) && Named<Button>("AllTemposButton").IsEnabled);
+        timeline.Focus();
+        Key(PhysicalKey.R, RawInputModifiers.Shift);
+        Check("Shift+R resets the entire mix and returns to Glide, even without a selection",
+            clips.All(MixDocument.HasOwnTempo) && !Named<Button>("AllTemposButton").IsEnabled && Named<ComboBox>("TempoChoice").SelectedIndex == 0);
+        document.Undo();
+        Check("resetting the mix is one reversible edit", document.Mix.Clips.All(c => c.Bpm * c.Speed is > 119 and < 121) && document.Options.MedianTempo);
+        Press("AllTemposButton");
+        Check("the visible button resets every tune", document.Mix.Clips.All(MixDocument.HasOwnTempo));
+        _window.MouseMove(new Point(120, 10));
+        Wait(0.2);
+        Picture("20-glide");
+        _window.Width = 1080;
+        _window.Height = 600;
+        document.Select(document.Mix.Clips[1]);
+        Wait(0.3);
+        Picture("21-laptop");
+        Check("the tempo buttons fit on a small laptop screen", new[] { "OriginalTempoButton", "AllTemposButton", "MakeMixButton" }
+            .Select(Named<Button>).All(b => b.TranslatePoint(new Point(b.Bounds.Width, b.Bounds.Height), _window) is { } p && p.X <= _window.Bounds.Width && p.Y <= _window.Bounds.Height));
+        _window.Width = 1360;
+        _window.Height = 860;
+        string before = document.Mix.ToJson();
+        using var cancel = new CancellationTokenSource();
+        Task stopped = document.MakeMix((_, _) => cancel.Cancel(), cancel.Token);
+        Check("cancelling preserves the timeline", WaitFor(() => stopped.IsCompleted, 5) && stopped.IsCanceled && document.Mix.ToJson() == before);
+        Task stale = document.MakeMix((_, progress) => { if (progress == 1) document.New(); }, default);
+        Check("a stale mix cannot replace a newer project", WaitFor(() => stale.IsCompleted, 60)
+            && stale.Exception?.GetBaseException() is InvalidOperationException && !document.Mix.Tunes.Any() && !document.IsModified);
+        string invalid = Path.Combine(_folder, "invalid.sidmix");
+        foreach (string json in new[] { """{"Clips":null}""", """{"Setlist":[null]}""", """{"Options":{"Bars":-1}}""" })
+        {
+            File.WriteAllText(invalid, json);
+            Check("invalid project data leaves the editor intact", !document.Open(invalid) && !document.Mix.Tunes.Any());
+        }
     }
 
     /// <summary>What can be done without a mouse.</summary>

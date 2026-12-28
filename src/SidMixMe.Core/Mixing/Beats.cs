@@ -3,6 +3,8 @@ namespace SidMixMe.Mixing;
 /// <summary>Beats of a clip, for snapping and for the lines in the timeline.</summary>
 public static class Beats
 {
+    public const double MinBpm = 20, MaxBpm = 600;
+
     /// <summary>
     /// The beats between two arranged positions, counted from the tune's first; every
     /// fourth begins a bar. Behind a loop's jump they start anew.
@@ -27,7 +29,7 @@ public static class Beats
                     continue;
                 }
             }
-            if (line > to)
+            if (line > to || !(line + beat / 2 > at))
                 yield break;
             yield return (line, (long)number);
             at = line + beat / 2;
@@ -37,6 +39,8 @@ public static class Beats
     /// <summary>Double and half time fit as well: the factor nearest to 1 that keeps the beat.</summary>
     public static double Fold(double speed)
     {
+        if (!(speed > 0) || !double.IsFinite(speed))
+            throw new ArgumentOutOfRangeException(nameof(speed));
         while (speed > Math.Sqrt(2)) speed /= 2;
         while (speed < Math.Sqrt(0.5)) speed *= 2;
         return speed;

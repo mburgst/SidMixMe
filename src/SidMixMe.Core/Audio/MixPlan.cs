@@ -17,7 +17,7 @@ internal sealed class ClipPlan
     public bool UsesFilter { get; init; }
 
     /// <summary>Played by stretching the original, until the exact rendering is there.</summary>
-    public bool Stretch => !IsExact && Clip.KeepPitch && Clip.ChangesTempo;
+    public bool Stretch { get; init; }
 
     public double GainAt(TrackPlan track, double arranged)
     {
@@ -50,6 +50,33 @@ public sealed class MixPlan
 
     private MixPlan(ClipPlan[] clips, double gain, double length) => (Clips, Gain, Length) = (clips, gain, length);
 
+    /// <summary>
+    /// The tempo at the playhead. During a crossfade follow the highest audible
+    /// voice gain, so the display follows the faders without jumping on each note.
+    /// </summary>
+    public double? BpmAt(double seconds)
+    {
+        if (Gain == 0 || !double.IsFinite(seconds))
+            return null;
+        double loudest = 0;
+        double? bpm = null;
+        foreach (ClipPlan plan in Clips)
+        {
+            if (seconds < plan.Clip.Start || seconds >= plan.End || plan.Clip.Bpm is not double own)
+                continue;
+            double arranged = plan.Time.ToArranged(plan.HeardIn + seconds - plan.Clip.Start);
+            double gain = 0;
+            foreach (TrackPlan track in plan.Tracks)
+                gain = Math.Max(gain, plan.GainAt(track, arranged));
+            if (gain > loudest)
+            {
+                loudest = gain;
+                bpm = own * plan.Time.TempoAt(arranged);
+            }
+        }
+        return bpm;
+    }
+
     public static MixPlan Create(Mix mix, StemService stems) => Create(mix, stems.Get);
 
     public static MixPlan Create(Mix mix, Func<Clip, ClipSound> soundOf)
@@ -59,7 +86,7 @@ public sealed class MixPlan
         bool anySolo = mix.Clips.Any(c => c.Solo);
         foreach (Clip original in mix.Clips)
         {
-            double end = EndOf(original);
+            double end = EndOf(original, out TimeMap time, out double heardIn);
             length = Math.Max(length, end);
             ClipSound sound = soundOf(original);
             if (sound.Sound is null || original.Mute || anySolo && !original.Solo)
@@ -68,10 +95,13 @@ public sealed class MixPlan
             Clip clip = original.Copy();
             while (clip.Tracks.Count < sound.Sound.TrackCount)
                 clip.Tracks.Add(new Track());
-            var time = new TimeMap(clip.Speed, clip.Tempo);
             bool voiceSolo = clip.Tracks.Any(t => t.Solo);
             int chips = sound.Sound.TrackCount / Clip.TracksPerChip;
             var tracks = new TrackPlan[sound.Sound.TrackCount];
+            // Only a voice with a loop of its own needs its own list of pieces.
+            Piece[] common = sound.IsExact
+                ? [new Piece(0, sound.Sound.Seconds, 0)]
+                : Arrangement.Of(clip, null);
             for (int i = 0; i < tracks.Length; i++)
             {
                 int chip = i / Clip.TracksPerChip, first = chip * Clip.TracksPerChip;
@@ -80,23 +110,27 @@ public sealed class MixPlan
                 bool audible = follows || !settings.Mute && (!voiceSolo || settings.Solo);
                 // One chip plays in the middle. Of several, the first leans left, the second right.
                 (float left, float right) = chips == 1 ? (1f, 1f) : chip == 0 ? (0.75f, 0.35f) : chip == 1 ? (0.35f, 0.75f) : (0.5f, 0.5f);
-                Piece[] pieces = sound.IsExact
-                    ? [new Piece(0, sound.Sound.Seconds, 0)]
+                Piece[] pieces = sound.IsExact || settings.Loop is null
+                    ? common
                     : Arrangement.Of(clip, settings.Loop);
                 tracks[i] = new TrackPlan(i, audible, settings, pieces, left, right, follows ? [first, first + 1, first + 2] : null);
             }
             plans.Add(new ClipPlan
             {
                 Clip = clip, Time = time, Sound = sound.Sound, IsExact = sound.IsExact, Tracks = tracks,
-                HeardIn = time.ToHeard(clip.In), End = end, UsesEqualiser = clip.UsesEqualiser, UsesFilter = clip.UsesFilter
+                Stretch = !sound.IsExact && clip.KeepPitch && clip.ChangesTempo,
+                HeardIn = heardIn, End = end, UsesEqualiser = clip.UsesEqualiser, UsesFilter = clip.UsesFilter
             });
         }
         return new MixPlan([.. plans], mix.Gain, length);
     }
 
-    public static double EndOf(Clip clip)
+    public static double EndOf(Clip clip) => EndOf(clip, out _, out _);
+
+    private static double EndOf(Clip clip, out TimeMap time, out double heardIn)
     {
-        var time = new TimeMap(clip.Speed, clip.Tempo);
-        return clip.Start + time.ToHeard(clip.Out) - time.ToHeard(clip.In);
+        time = new TimeMap(clip.Speed, clip.Tempo);
+        heardIn = time.ToHeard(clip.In);
+        return clip.Start + time.ToHeard(clip.Out) - heardIn;
     }
 }

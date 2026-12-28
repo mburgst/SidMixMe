@@ -56,7 +56,7 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
         string key = arranged ? ArrangedKey(clip) : OriginalKey(clip, clip.Semitones);
         if (_jobs.TryGetValue(key, out Job? job) && job.Result is { } done)
             return new ClipSound(done, arranged, true, 1, null);
-        return Describe(Start(OriginalKey(clip, 0), clip, 0, arranged: false), null, false) with { IsFinal = false };
+        return Describe(Start(OriginalKey(clip, 0), clip, 0, arranged: false));
     }
 
     public ClipSound Get(Clip clip)
@@ -64,18 +64,21 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
         Job original = Start(OriginalKey(clip, 0), clip, 0, arranged: false);
         bool arranged = clip.KeepPitch && clip.ChangesTempo;
         if (!arranged && clip.Semitones == 0)
-            return Describe(original, null, false);
+            return Describe(original, original);
+        // While waiting, the original is only a preview, even if it finishes
+        // between this test and Describe. Export must wait for the requested job.
+        if (original.Result is null)
+            return Describe(original);
         string key = arranged ? ArrangedKey(clip) : OriginalKey(clip, clip.Semitones);
-        // The original goes first: it is what can be heard at once.
-        return Describe(original, original.Result is null ? null : Start(key, clip, clip.Semitones, arranged), arranged);
+        return Describe(original, Start(key, clip, clip.Semitones, arranged), arranged);
     }
 
-    private static ClipSound Describe(Job original, Job? better, bool arranged)
+    private static ClipSound Describe(Job original, Job? requested = null, bool arranged = false)
     {
-        if (better?.Result is { } done)
+        if (requested?.Result is { } done)
             return new ClipSound(done, arranged, true, 1, null);
-        bool final = better is null && original.Result is not null || better?.Error is not null || original.Error is not null;
-        return new ClipSound(original.Result ?? original.Live, false, final, (better ?? original).Progress, better?.Error ?? original.Error);
+        string? error = requested?.Error ?? original.Error;
+        return new ClipSound(original.Result ?? original.Live, false, error is not null, (requested ?? original).Progress, error);
     }
 
     /// <summary>Stops renderings that no clip asks for any more.</summary>
@@ -85,8 +88,10 @@ public sealed class StemService(C64Roms roms, int sampleRate) : IDisposable
         foreach (Clip clip in clips)
         {
             wanted.Add(OriginalKey(clip, 0));
-            wanted.Add(OriginalKey(clip, clip.Semitones));
-            wanted.Add(ArrangedKey(clip));
+            if (clip.KeepPitch && clip.ChangesTempo)
+                wanted.Add(ArrangedKey(clip));
+            else if (clip.Semitones != 0)
+                wanted.Add(OriginalKey(clip, clip.Semitones));
         }
         lock (_gate)
         {

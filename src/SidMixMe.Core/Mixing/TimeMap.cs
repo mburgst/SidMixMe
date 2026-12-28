@@ -10,16 +10,24 @@ public sealed class TimeMap
 
     private readonly record struct Segment(double Arranged, double Heard, double Tempo, double Slope);
     private readonly Segment[] _segments;
+    private readonly int _last;
 
     public TimeMap(double speed, Curve tempo)
     {
         double Limit(double value) => Math.Clamp(value * speed, MinTempo, MaxTempo);
 
-        List<CurvePoint> points = [.. tempo.Points.Where(p => p.At > 0)];
-        var segments = new List<Segment>();
         double at = 0, heard = 0, value = Limit(tempo.At(0));
-        foreach (CurvePoint point in points)
+        // A flat tempo or a lone point needs just one segment.
+        if (tempo.Points.Count < 2)
         {
+            _segments = [new Segment(0, 0, value, 0)];
+            return;
+        }
+        _segments = new Segment[tempo.Points.Count + 1];
+        foreach (CurvePoint point in tempo.Points)
+        {
+            if (point.At <= 0)
+                continue;
             double length = point.At - at, next = Limit(point.Value);
             if (length < 1e-9)
             {
@@ -27,12 +35,11 @@ public sealed class TimeMap
                 continue;
             }
             var segment = new Segment(at, heard, value, tempo.Points[0].At >= point.At ? 0 : (next - value) / length);
-            segments.Add(segment);
+            _segments[_last++] = segment;
             heard = ToHeard(segment, point.At);
             (at, value) = (point.At, next);
         }
-        segments.Add(new Segment(at, heard, value, 0));
-        _segments = [.. segments];
+        _segments[_last] = new Segment(at, heard, value, 0);
     }
 
     public double TempoAt(double arranged)
@@ -58,7 +65,7 @@ public sealed class TimeMap
 
     private Segment Find(double value, bool heard)
     {
-        int i = _segments.Length - 1;
+        int i = _last;
         while (i > 0 && (heard ? _segments[i].Heard : _segments[i].Arranged) > value)
             i--;
         return _segments[i];

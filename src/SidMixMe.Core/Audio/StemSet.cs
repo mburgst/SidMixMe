@@ -74,21 +74,26 @@ public sealed unsafe class StemSet
 
     private StemSet(string path)
     {
-        long length = new FileInfo(path).Length;
-        _file = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+        // Validate before mapping: a bad entry must not stay locked when the
+        // renderer replaces it. Use the same handle for the header and the map.
+        using FileStream file = File.OpenRead(path);
+        Span<byte> header = stackalloc byte[HeaderBytes];
+        file.ReadExactly(header);
+        if (BitConverter.ToInt32(header) != Magic)
+            throw new InvalidDataException("Damaged cache file.");
+        TrackCount = BitConverter.ToInt32(header[4..]);
+        Frames = BitConverter.ToInt32(header[8..]);
+        int samples = BitConverter.ToInt32(header[12..]);
+        Seconds = BitConverter.ToDouble(header[16..]);
+        if (TrackCount is not (4 or 8 or 12) || Frames <= 0 || !(Seconds > 0 && Seconds * PeaksPerSecond <= Frames)
+            || file.Length != HeaderBytes + (long)TrackCount * Frames * 2)
+            throw new InvalidDataException("Damaged cache file.");
+        HasSamples = [.. Enumerable.Range(0, TrackCount / 4).Select(chip => (samples >> chip & 1) != 0)];
+        _file = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
         _view = _file.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
         byte* start = null;
         _view.SafeMemoryMappedViewHandle.AcquirePointer(ref start);
         start += _view.PointerOffset;
-        if (length < HeaderBytes || *(int*)start != Magic)
-            throw new InvalidDataException("Damaged cache file.");
-        TrackCount = *(int*)(start + 4);
-        Frames = *(int*)(start + 8);
-        int samples = *(int*)(start + 12);
-        Seconds = *(double*)(start + 16);
-        if (TrackCount is < 4 or > 12 || Frames <= 0 || !(Seconds > 0) || length != HeaderBytes + (long)TrackCount * Frames * 2)
-            throw new InvalidDataException("Damaged cache file.");
-        HasSamples = [.. Enumerable.Range(0, TrackCount / 4).Select(chip => (samples >> chip & 1) != 0)];
         _samples = (short*)(start + HeaderBytes);
 
         Peaks = new short[TrackCount][];

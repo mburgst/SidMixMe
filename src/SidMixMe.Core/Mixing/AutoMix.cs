@@ -22,13 +22,16 @@ public static class AutoMix
             Clip clip = setlist[i].Copy();
             clip.Id = Guid.NewGuid().ToString("N");
             double end = Math.Clamp(ends[i], Math.Min(10, clip.Length), clip.Length);
-            bool shortened = most is double limit && end > limit;
-            // The way out begins with a phrase: these mostly have eight bars.
-            double wanted = shortened ? most!.Value : end;
-            clip.Out = PhraseEnd(clip, wanted, 8);
-            // Eight bars of a slow tune are a lot to lose of a short time.
-            if (clip.Out < wanted - 0.1 * (wanted - clip.In))
-                clip.Out = PhraseEnd(clip, wanted, 4);
+            double wanted = Math.Min(end, most ?? end);
+            clip.Out = wanted;
+            // Align an outgoing transition or a deliberate cut to a phrase. Leave
+            // the natural ending of the final tune intact, including a short coda.
+            if (i < setlist.Count - 1 || wanted < end)
+            {
+                clip.Out = PhraseEnd(clip, wanted, 8);
+                if (clip.Out < wanted - 0.1 * (wanted - clip.In))
+                    clip.Out = PhraseEnd(clip, wanted, 4);
+            }
             (clip.Start, clip.Lane) = (at, i % 2);
             at = MixPlan.EndOf(clip);
             mix.Clips.Add(clip);
@@ -49,7 +52,7 @@ public static class AutoMix
         if (clip.Bpm is not double bpm)
             return end;
         double phrase = bars * BeatsPerBar * 60 / bpm, cut = clip.FirstBeat + Math.Floor((end - clip.FirstBeat) / phrase + 0.02) * phrase;
-        return cut >= clip.In + 2 * phrase ? Math.Min(cut, clip.Length) : end;
+        return cut >= clip.In + 2 * phrase ? Math.Min(cut, end) : end;
     }
 
     /// <summary>Where a tune falls silent for good: nothing on its chips changes any more.</summary>
@@ -70,29 +73,48 @@ public static class AutoMix
         return Math.Min(recording.Seconds, (last - recording.StartCycle) / recording.CpuHz + 2);
     }
 
-    /// <summary>How badly one tune follows another: a tenth of tempo weighs about as much as a clash of keys.</summary>
-    private static double Cost(Clip from, Clip to)
-    {
-        double tempo = from.Bpm is double a && to.Bpm is double b ? Math.Abs(Math.Log2(Beats.Fold(a / b))) / Math.Log2(1.1) : 1;
-        double key = MusicKey.Distance(MusicKey.OfClip(from), MusicKey.OfClip(to)) is int distance ? distance * 0.1 : 1;
-        return tempo + key;
-    }
-
     /// <summary>The order in which tempo and key change least. The first tune stays the first.</summary>
     public static List<Clip> InBestOrder(IReadOnlyList<Clip> tunes)
     {
         if (tunes.Count < 3)
             return [.. tunes];
+        // Parse each key once. This table has at most 24 keys and "unknown",
+        // regardless of the number of tunes in the setlist.
+        var keys = new List<string?>();
+        int KeyOf(Clip clip)
+        {
+            string? name = MusicKey.OfClip(clip);
+            if (MusicKey.Distance(name, name) is null)
+                name = null;
+            int index = keys.IndexOf(name);
+            if (index >= 0)
+                return index;
+            keys.Add(name);
+            return keys.Count - 1;
+        }
+        int[] key = [.. tunes.Select(KeyOf)];
+        var byKey = new double[keys.Count, keys.Count];
+        for (int i = 0; i < keys.Count; i++)
+            for (int j = 0; j < keys.Count; j++)
+                byKey[i, j] = MusicKey.Distance(keys[i], keys[j]) is int distance ? distance * 0.1 : 1;
+        double Cost(int from, int to)
+        {
+            // A tenth of tempo weighs about as much as a clash of keys.
+            double tempo = tunes[from].Bpm is double a && tunes[to].Bpm is double b ? Math.Abs(Math.Log2(Beats.Fold(a / b))) / Math.Log2(1.1) : 1;
+            return tempo + byKey[key[from], key[to]];
+        }
+
         // From each to the one that follows best, then improved by turning parts around and moving single tunes.
-        List<Clip> order = [tunes[0]], left = [.. tunes.Skip(1)];
+        List<int> order = [0], left = [.. Enumerable.Range(1, tunes.Count - 1)];
         while (left.Count > 0)
         {
-            Clip next = left.MinBy(t => Cost(order[^1], t))!;
+            int next = left.MinBy(t => Cost(order[^1], t));
             left.Remove(next);
             order.Add(next);
         }
-        double Sum(List<Clip> list) => list.Zip(list.Skip(1), Cost).Sum();
-        double best = Sum(order);
+        // The cost is symmetric. Reversing a run only changes its two outside
+        // transitions. Moving one tune affects at most three transitions.
+        double Edge(int from, int to) => to == order.Count ? 0 : Cost(order[from], order[to]);
         for (bool better = true; better;)
         {
             better = false;
@@ -100,19 +122,25 @@ public static class AutoMix
                 for (int j = 1; j < order.Count; j++)
                 {
                     if (i == j) continue;
-                    List<Clip> moved = [.. order];
                     if (i < j)
-                        moved.Reverse(i, j - i + 1);
+                    {
+                        double before = Edge(i - 1, i) + Edge(j, j + 1);
+                        double after = Edge(i - 1, j) + Edge(i, j + 1);
+                        if (after >= before - 1e-9) continue;
+                        order.Reverse(i, j - i + 1);
+                    }
                     else
                     {
-                        Clip one = moved[i];
-                        moved.RemoveAt(i);
-                        moved.Insert(j, one);
+                        double before = Edge(j - 1, j) + Edge(i - 1, i) + Edge(i, i + 1);
+                        double after = Edge(j - 1, i) + Edge(i, j) + Edge(i - 1, i + 1);
+                        if (after >= before - 1e-9) continue;
+                        int one = order[i];
+                        order.RemoveAt(i);
+                        order.Insert(j, one);
                     }
-                    if (Sum(moved) is var sum && sum < best - 1e-9)
-                        (order, best, better) = (moved, sum, true);
+                    better = true;
                 }
         }
-        return order;
+        return [.. order.Select(i => tunes[i])];
     }
 }

@@ -2,7 +2,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:gui="using:SidMixMe.Gui"
         x:Class="SidMixMe.Gui.MainWindow"
-        Icon="/Assets/icon.ico" Title="SidMixMe" Width="1360" Height="860" MinWidth="1180" MinHeight="600"
+        Icon="/Assets/icon.ico" Title="SidMixMe" Width="1360" Height="860" MinWidth="1080" MinHeight="600"
         DragDrop.AllowDrop="True">
   <Window.Resources>
     <!-- Fluent leaves room for tick labels above and below every slider. -->
@@ -23,6 +23,7 @@
     <Style Selector="TextBlock.step">
       <Setter Property="FontWeight" Value="SemiBold" />
       <Setter Property="VerticalAlignment" Value="Center" />
+      <Setter Property="Foreground" Value="#8DD4FF" />
     </Style>
     <Style Selector="TextBlock.fits">
       <Setter Property="Foreground" Value="#5FD38D" />
@@ -78,26 +79,45 @@
     </WrapPanel>
 
     <Border Grid.Row="1" Classes="panel" ClipToBounds="True">
-      <Grid ColumnDefinitions="*,Auto" RowDefinitions="*,Auto">
+      <Grid ColumnDefinitions="*,Auto" RowDefinitions="*,Auto,Auto">
         <gui:TimelineView x:Name="Timeline" />
         <gui:Playhead x:Name="PlayheadLine" />
+        <StackPanel x:Name="Welcome" VerticalAlignment="Center" HorizontalAlignment="Center" Spacing="9" Margin="0,24,0,0">
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="12">
+            <PathIcon Width="34" Height="28" Foreground="#4CB8FF" Data="M0,11 H4 V21 H0 Z M7,5 H11 V27 H7 Z M14,0 H18 V32 H14 Z M21,8 H25 V24 H21 Z M28,3 H32 V29 H28 Z M35,11 H39 V21 H35 Z" />
+            <TextBlock x:Name="WelcomeTitle" FontSize="26" FontWeight="SemiBold" Text="SidMixMe" />
+          </StackPanel>
+          <TextBlock x:Name="WelcomeHint" Foreground="#CBD1DC" HorizontalAlignment="Center" Text="Add SID files or double-click tunes in the browser to start your setlist." />
+          <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,5,0,0">
+            <Button x:Name="StartMixButton" Classes="accent" Content="Make the mix" IsVisible="False" />
+            <Button x:Name="PickButton" Classes="accent" Content="Add SID files…" />
+            <Button x:Name="StartFoldersButton" Content="Choose folders…" />
+            <Button x:Name="ExamplesButton" Content="Example mixes…" ToolTip.Tip="Five mixes to try with your HVSC" />
+          </StackPanel>
+        </StackPanel>
         <ScrollBar x:Name="VerticalBar" Grid.Column="1" Orientation="Vertical" AllowAutoHide="False" />
         <ScrollBar x:Name="HorizontalBar" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" />
+        <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="10,5" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
+          <TextBlock x:Name="MixLength" Classes="step" ToolTip.Tip="Total playing time of the timeline" />
+          <TextBlock x:Name="LiveTempo" Grid.Column="1" Width="92" Foreground="#5CE1FF" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip.Tip="Tempo at the playhead, including curves and transitions" />
+          <TextBlock Grid.Column="2" Text="Mix tempo" VerticalAlignment="Center" />
+          <ComboBox x:Name="TempoChoice" Grid.Column="3" Width="140" ToolTip.Tip="Used by Make the mix and Blend all. R resets one tune, Shift+R resets all." />
+          <TextBlock x:Name="TempoHint" Grid.Column="4" Classes="soft" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+          <Button x:Name="BlendAllButton" Grid.Column="5" Classes="tool" Content="Blend all" ToolTip.Tip="Apply the transition and tempo settings to the current timeline. Manually set speeds are kept." />
+          <Button x:Name="AllTemposButton" Grid.Column="6" Classes="tool" Content="Reset all tempos" ToolTip.Tip="Restore original tempos and return this project to Glide (Shift+R). Undo with Ctrl+Z." />
+        </Grid>
       </Grid>
     </Border>
-    <GridSplitter Grid.Row="2" Background="Transparent" />
+    <GridSplitter Grid.Row="2" Background="#303643" Height="2" VerticalAlignment="Center" />
 
-    <Grid Grid.Row="3" ColumnDefinitions="*,8,346,8,490">
+    <Grid Grid.Row="3" ColumnDefinitions="*,8,346,8,1.02*">
       <Border Classes="panel" Padding="8">
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
           <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6">
             <TextBlock Classes="step" Text="1  Tunes" Margin="0,0,4,0" />
-            <TextBox x:Name="SearchBox" Grid.Column="1" PlaceholderText="Search: title, author, 1985-1989, author:hubbard, stil:…" />
-            <Button x:Name="ListenButton" Grid.Column="2" Classes="tool" Content="Listen" ToolTip.Tip="Play the marked tune (Enter), again to stop" />
-            <Button x:Name="AddButton" Grid.Column="3" Classes="tool accent" Content="To setlist" ToolTip.Tip="Put the marked tune into the setlist (double-click or Ctrl+Enter); with Ctrl+Shift+Enter straight to the end of the mix. Or drag it to where you want it." />
-          </Grid>
-          <DockPanel Grid.Row="1">
-            <Button x:Name="FoldersButton" DockPanel.Dock="Right" Classes="tool" Content="Folders…" Padding="8,2" ToolTip.Tip="Where tunes are searched: the High Voltage SID Collection and folders of your own">
+            <TextBlock x:Name="SearchStatus" Grid.Column="1" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            <Button x:Name="FilesButton" Grid.Column="2" Content="Add SIDs…" Padding="7,3" ToolTip.Tip="Pick one or more files for the setlist (Ctrl+I)" />
+            <Button x:Name="FoldersButton" Grid.Column="3" Classes="tool" Content="Folders…" Padding="7,3" ToolTip.Tip="Search your own folders or the High Voltage SID Collection">
               <Button.Flyout>
                 <Flyout Placement="TopEdgeAlignedRight">
                   <StackPanel Spacing="6" Width="420">
@@ -113,13 +133,17 @@
                 </Flyout>
               </Button.Flyout>
             </Button>
-            <CheckBox x:Name="FittingBox" DockPanel.Dock="Right" Classes="tool" MinHeight="0" Padding="6,0,6,0" Content="Fitting first" ToolTip.Tip="Tunes that go with the one chosen in the mix, or with its last, come first: tempo within 8 %, key beside it on the circle of fifths. They are marked in any case. Tempo and key of new hits are found in the background." />
-            <TextBlock x:Name="SearchStatus" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-          </DockPanel>
+          </Grid>
+          <Grid Grid.Row="1" ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="6">
+            <TextBox x:Name="SearchBox" PlaceholderText="Search tunes" ToolTip.Tip="Search title, author, 1985-1989, author:hubbard or stil:… (Ctrl+F)" />
+            <CheckBox x:Name="FittingBox" Grid.Column="1" Classes="tool" MinHeight="0" Padding="5,0,0,0" Content="Fits" ToolTip.Tip="Show matches first by tempo and key. Uses the selected timeline tune or the last tune in your setlist or mix." />
+            <Button x:Name="ListenButton" Grid.Column="2" Classes="tool" Content="Listen" ToolTip.Tip="Play the marked tune (Enter), again to stop" />
+            <Button x:Name="AddButton" Grid.Column="3" Classes="tool accent" Content="To setlist" ToolTip.Tip="Double-click or Ctrl+Enter adds to the setlist. Ctrl+Shift+Enter adds directly to the mix." />
+          </Grid>
           <ListBox x:Name="TuneList" Grid.Row="2" Background="Transparent">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="gui:TuneItem">
-                <Grid ColumnDefinitions="2*,3*,96" ColumnSpacing="10" Background="Transparent" ToolTip.Tip="{Binding File}">
+                <Grid ColumnDefinitions="3*,2*,94" ColumnSpacing="8" Background="Transparent" ToolTip.Tip="{Binding File}">
                   <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
                   <TextBlock Grid.Column="1" Text="{Binding Detail}" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                   <TextBlock Grid.Column="2" Text="{Binding Facts}" Classes="soft" Classes.fits="{Binding Fits}" VerticalAlignment="Center" />
@@ -139,7 +163,7 @@
           </DockPanel>
           <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="6">
             <Button x:Name="SortButton" Classes="tool" Content="Best order" Padding="7,3" FontSize="13" ToolTip.Tip="Put tunes beside each other that go together in tempo and key. The first one stays the first." />
-            <Button x:Name="OptionsButton" Classes="tool" Content="Options…" Padding="7,3" FontSize="13" ToolTip.Tip="How the mix is made: length of the tunes, tempo, transitions">
+            <Button x:Name="OptionsButton" Classes="tool" Content="Options…" Padding="7,3" FontSize="13" ToolTip.Tip="Set tune length, tempo, transition length and bass swap">
               <Button.Flyout>
                 <Flyout Placement="TopEdgeAlignedLeft">
                   <Grid ColumnDefinitions="Auto,240" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8">
@@ -150,7 +174,7 @@
                     <TextBlock Grid.Row="2" Text="Transitions" VerticalAlignment="Center" />
                     <ComboBox x:Name="MixBarsBox" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" />
                     <CheckBox x:Name="MixSwapBassBox" Grid.Row="3" Grid.Column="1" Content="Swap bass" ToolTip.Tip="The basses change over in the middle, so that never two play at once" />
-                    <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Classes="soft" Width="330" HorizontalAlignment="Left" TextWrapping="Wrap" Text="Tempo and transitions count for Blend in and Blend all too." />
+                    <TextBlock Grid.Row="4" Grid.ColumnSpan="2" Classes="soft" Width="330" HorizontalAlignment="Left" TextWrapping="Wrap" Text="Rebuild mix replaces the timeline with the setlist. Blend all applies tempo and transitions to the existing mix. Ctrl+Z undoes either action." />
                   </Grid>
                 </Flyout>
               </Button.Flyout>
@@ -159,7 +183,7 @@
             <Button x:Name="DropButton" Classes="tool" Content="Remove" Padding="7,3" FontSize="13" ToolTip.Tip="Take the marked tune out of the setlist (Del)" />
           </StackPanel>
           <Panel Grid.Row="2">
-            <TextBlock x:Name="SetlistEmpty" Classes="soft" TextWrapping="Wrap" Margin="4" Text="Tunes for your mix are collected here. Double-click a tune on the left, or drag it here." />
+            <TextBlock x:Name="SetlistEmpty" Classes="soft" TextWrapping="Wrap" Margin="4" Text="Drop SID files here or double-click a tune on the left. Drag to reorder, then press Make the mix." />
             <ListBox x:Name="SetlistBox" Background="Transparent">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="gui:SetlistRow">
@@ -177,10 +201,30 @@
 
       <Border Grid.Column="4" Classes="panel" Padding="10,8">
         <Panel>
-          <StackPanel x:Name="NothingSelected" Spacing="8">
-            <TextBlock Classes="step" Text="3  Fine tuning" />
-            <TextBlock Classes="soft" TextWrapping="Wrap" Text="Click a tune in the timeline, or choose one with the up and down keys. Its volume, tempo, sound and voices are changed here." />
-          </StackPanel>
+          <Grid x:Name="NothingSelected" RowDefinitions="Auto,Auto,*" RowSpacing="8">
+            <TextBlock x:Name="OverviewTitle" Classes="step" Text="3  Mix" />
+            <TextBlock x:Name="OverviewHint" Grid.Row="1" Classes="soft" TextWrapping="Wrap" />
+            <StackPanel x:Name="MixGuide" Grid.Row="2" Spacing="6" Margin="0,6,0,0">
+              <TextBlock Foreground="#5CE1FF" FontWeight="SemiBold" Text="Glide" />
+              <TextBlock Classes="soft" TextWrapping="Wrap" Text="Each tune keeps its own tempo. Changes happen around the transitions." />
+              <TextBlock Foreground="#5CE1FF" FontWeight="SemiBold" Text="Median" Margin="0,6,0,0" />
+              <TextBlock Classes="soft" TextWrapping="Wrap" Text="Use a common tempo based on all detected beats. Reset all tempos restores the originals." />
+            </StackPanel>
+            <ListBox x:Name="OverviewList" Grid.Row="2" Background="Transparent">
+              <ListBox.ItemTemplate>
+                <DataTemplate x:DataType="gui:MixRow">
+                  <Grid ColumnDefinitions="52,*,Auto,Auto" ColumnSpacing="8" Background="Transparent">
+                    <TextBlock Text="{Binding Time}" Classes="soft" VerticalAlignment="Center" />
+                    <Button Grid.Column="1" Background="Transparent" Foreground="{Binding Colour}" Click="ChooseMixRow" Padding="0" HorizontalAlignment="Stretch" ToolTip.Tip="Select and edit this tune">
+                      <TextBlock Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
+                    </Button>
+                    <TextBlock Text="{Binding Tempo}" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+                    <Button Grid.Column="3" Padding="7,2" Click="PlayMixRow" Content="Hear" ToolTip.Tip="Listen from four seconds before this tune comes in" />
+                  </Grid>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </Grid>
           <ScrollViewer x:Name="Inspector" Opacity="0" IsEnabled="False">
             <StackPanel Spacing="6" Margin="0,0,14,0">
               <DockPanel>
@@ -200,25 +244,24 @@
                 <Button x:Name="BlendButton" Classes="tool accent" Content="Blend in" ToolTip.Tip="Let the tune before pass into this one, bar on bar and faded; the tempo glides from one to the other (X). Cues say where, if there are any." />
                 <ComboBox x:Name="BarsBox" MinWidth="96" ToolTip.Tip="Length of the transition" />
                 <Button x:Name="HearButton" Classes="tool" Content="Hear it" ToolTip.Tip="Play from shortly before this tune comes in (P)" />
-                <Button x:Name="BlendAllButton" Classes="tool" Content="Blend all" ToolTip.Tip="Do the same for every tune of the mix, in their order" />
                 <CheckBox x:Name="SwapBassBox" Classes="tool" Content="Swap bass" ToolTip.Tip="The basses change over in the middle, so that never two play at once" />
               </WrapPanel>
-              <Grid ColumnDefinitions="88,*,108,60" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
+              <Grid ColumnDefinitions="80,*,1*,58" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="5" RowSpacing="2">
                 <TextBlock Text="Volume" VerticalAlignment="Center" />
                 <Slider x:Name="GainSlider" SmallChange="0.01" LargeChange="0.04" Grid.Column="1" Maximum="1.5" />
                 <TextBlock x:Name="GainText" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
-                <TextBlock Grid.Row="1" Text="Tempo" VerticalAlignment="Center" />
+                <TextBlock Grid.Row="1" Text="Base tempo" VerticalAlignment="Center" />
                 <Slider x:Name="SpeedSlider" SmallChange="0.0025" LargeChange="0.01" Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="1.5" ToolTip.Tip="Double-click for the original tempo" />
-                <TextBlock x:Name="SpeedText" Grid.Row="1" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
-                <Button x:Name="OriginalTempoButton" Grid.Row="1" Grid.Column="3" Classes="accent" Content="Reset" Padding="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Give the tune its original tempo back (R). For all tunes: right-click the empty timeline" />
-                <TextBlock Grid.Row="2" Text="… at the end" VerticalAlignment="Center" />
+                <TextBlock x:Name="SpeedText" Grid.Row="1" Grid.Column="2" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                <Button x:Name="OriginalTempoButton" Grid.Row="1" Grid.Column="3" Classes="accent" Content="Reset" Padding="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Restore the original tempo and remove tempo changes (R). Shift+R resets all tunes." />
+                <TextBlock Grid.Row="2" Text="End tempo" VerticalAlignment="Center" />
                 <Slider x:Name="DriftSlider" SmallChange="0.0025" LargeChange="0.01" Grid.Row="2" Grid.Column="1" Minimum="0.7" Maximum="1.3" ToolTip.Tip="Let the tune get steadily faster or slower from start to end. Double-click to keep it even. For anything else draw the curve (3)." />
-                <TextBlock x:Name="DriftText" Grid.Row="2" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
+                <TextBlock x:Name="DriftText" Grid.Row="2" Grid.Column="2" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                 <TextBlock Grid.Row="3" Text="Pitch" VerticalAlignment="Center" />
                 <Slider x:Name="PitchSlider" SmallChange="1" LargeChange="12" Grid.Row="3" Grid.Column="1" Minimum="-12" Maximum="12" TickFrequency="1" IsSnapToTickEnabled="True" ToolTip.Tip="Semitones; double-click for the original pitch" />
                 <TextBlock x:Name="PitchText" Grid.Row="3" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
               </Grid>
-              <Grid x:Name="EffectRows" ColumnDefinitions="88,*,176" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="8" RowSpacing="2">
+              <Grid x:Name="EffectRows" ColumnDefinitions="80,*,1.45*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="5" RowSpacing="2">
                 <RadioButton x:Name="BassCurve" Foreground="#FF8A70" Classes="tool" GroupName="effect" Content="Bass" MinWidth="0" ToolTip.Tip="Show the bass curve (5)" />
                 <Slider x:Name="BassSlider" SmallChange="0.05" LargeChange="0.2" Grid.Column="1" Maximum="2" ToolTip.Tip="Left end: out. Double-click for the original" />
                 <TextBlock x:Name="BassText" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />

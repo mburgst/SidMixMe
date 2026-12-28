@@ -9,6 +9,9 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
 {
     private string _facts = "";
     private bool _fits;
+    private TuneFact? _fact;
+    private double? _bpm;
+    private string? _key;
 
     public string File => file;
     public string Title => title;
@@ -25,7 +28,14 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
 
     public void Show(TuneFact? fact, double? bpm, string? key)
     {
-        Facts = fact is null ? "" : string.Join("  ", new[] { fact.Bpm is double found ? $"{found:F0} BPM" : null, fact.Key }.OfType<string>());
+        // The window checks all rows twice a second, even while the mix is idle.
+        if (fact == _fact && bpm == _bpm && key == _key)
+            return;
+        if (fact != _fact)
+            Facts = fact?.Bpm is double found
+                ? (fact.Key is null ? $"{found:F0} BPM" : $"{found:F0} BPM  {fact.Key}")
+                : fact?.Key ?? "";
+        (_fact, _bpm, _key) = (fact, bpm, key);
         bool tempo = fact?.Bpm is double own && bpm is double wanted && Math.Abs(Beats.Fold(wanted / own) - 1) <= 0.08;
         bool keys = MusicKey.Fits(fact?.Key, key);
         Fits = tempo && keys;
@@ -43,14 +53,18 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
     private const int MaxShown = 400;
 
     private HvscSearch? _hvsc;
-    private readonly Dictionary<string, TuneIndex?> _folders = [];
+    private readonly Lock _gate = new();
+    private TuneIndex?[] _folders = [];
+    private int _pending;
     private CancellationTokenSource _cancel = new();
-
 
     /// <summary>Raised on a background thread when more can be found than before.</summary>
     public event Action? Grown;
 
-    public bool IsBusy => _hvsc is { IsComplete: false, Failed: false };
+    public bool IsBusy
+    {
+        get { lock (_gate) return _pending > 0 || _hvsc is { IsComplete: false, Failed: false }; }
+    }
 
     public void Load()
     {
@@ -58,28 +72,36 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         _cancel = new CancellationTokenSource();
         CancellationToken cancel = _cancel.Token;
         _hvsc?.Dispose();
-        _hvsc = null;
-        lock (_folders) _folders.Clear();
-
+        HvscSearch? hvsc = null;
         if (settings.HvscFolder is { } root)
         {
             string lengths = Path.Combine(root, "DOCUMENTS", "Songlengths.md5"), stil = Path.Combine(root, "DOCUMENTS", "STIL.txt");
             if (File.Exists(lengths))
-            {
-                _hvsc = new HvscSearch(root, lengths, File.Exists(stil) ? stil : null);
-                _hvsc.Prepare().ContinueWith(_ => Grown?.Invoke(), cancel, TaskContinuationOptions.None, TaskScheduler.Default);
-            }
+                hvsc = new HvscSearch(root, lengths, File.Exists(stil) ? stil : null);
         }
-        foreach (string folder in settings.Folders)
+        // Results must follow the configured order, regardless of which disk finishes first.
+        string[] folders = [.. settings.Folders.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
+        lock (_gate)
+        {
+            _hvsc = hvsc;
+            _folders = new TuneIndex?[folders.Length];
+            _pending = folders.Length;
+        }
+        hvsc?.Prepare().ContinueWith(_ => Grown?.Invoke(), cancel, TaskContinuationOptions.None, TaskScheduler.Default);
+        foreach ((int slot, string folder) in folders.Index())
         {
             Task.Run(() =>
             {
                 TuneIndex? index = null;
                 try { index = TuneIndex.FromFolder(folder, cancel); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-                if (cancel.IsCancellationRequested)
-                    return;
-                lock (_folders) _folders[folder] = index;
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException) { }
+                lock (_gate)
+                {
+                    if (cancel.IsCancellationRequested)
+                        return;
+                    _folders[slot] = index;
+                    _pending--;
+                }
                 Grown?.Invoke();
             }, cancel);
         }
@@ -88,34 +110,63 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
     /// <summary>May take a moment; call it on a background thread.</summary>
     public (List<TuneItem> Items, string Status) Find(string query)
     {
-        var items = new List<TuneItem>();
-        int total = 0;
-        lock (_folders)
+        HvscSearch? hvsc;
+        TuneIndex[] folders;
+        int pending, failed;
+        lock (_gate)
         {
-            foreach (TuneIndex index in _folders.Values.OfType<TuneIndex>())
+            hvsc = _hvsc;
+            folders = [.. _folders.OfType<TuneIndex>()];
+            pending = _pending;
+            failed = _folders.Length - pending - folders.Length;
+        }
+        // Keep disk access and search outside the lock so the window can reload immediately.
+        var matches = new TuneIndex.Matches(query, MaxShown);
+        TuneIndex? collection = hvsc?.Index;
+        void Search(bool guess)
+        {
+            foreach (TuneIndex index in folders)
+                matches.Search(index, guess: guess);
+            if (collection is not null && hvsc is not null)
+                matches.Search(collection, hvsc.Root, guess);
+        }
+        Search(guess: false);
+        var notes = new List<string>();
+        if (pending > 0) notes.Add("reading folders…");
+        if (failed > 0) notes.Add($"{failed} unavailable under Folders…");
+        if (hvsc is not null && collection is null)
+        {
+            try
             {
-                (List<FoundTune> shown, int count) = index.Find(query, MaxShown);
-                total += count;
-                items.AddRange(shown.Select(tune => Item(tune, tune.Path)));
+                matches.AddPaths(hvsc.Paths, hvsc.Root);
+                if (hvsc.Note is { Length: > 0 } note) notes.Add(note);
             }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { notes.Add("HVSC unavailable"); }
         }
-        string note = "";
-        if (_hvsc is { } hvsc)
+        else if (hvsc is null)
         {
-            (List<FoundTune> shown, int count) = hvsc.Find(query, MaxShown);
-            total += count;
-            items.AddRange(shown.Select(tune => Item(tune, Path.Combine(hvsc.Root, tune.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)))));
-            note = hvsc.Note;
+            if (settings.HvscFolder is not null) notes.Add("HVSC unavailable");
+            else if (folders.Length + pending + failed == 0) notes.Add("choose a folder under Folders…");
         }
-        else
-            note = "no HVSC yet: choose it under Folders…";
-        string count2 = total > items.Count || items.Count > MaxShown ? $"{total:N0} tunes, the first {Math.Min(items.Count, MaxShown)} shown" : $"{total:N0} tunes";
-        return ([.. items.Take(MaxShown)], note.Length > 0 ? $"{count2} ({note})" : count2);
+        if (matches.Total == 0)
+        {
+            Search(guess: true);
+            if (matches.Total > 0) notes.Add("similar spellings");
+        }
+        List<TuneItem> items = [];
+        foreach ((FoundTune tune, string? root) in matches.Shown)
+        {
+            string path = root is null ? tune.Path : Path.Combine(root, tune.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+            items.Add(Item(tune, path));
+        }
+        string count = matches.Total == 1 ? "1 tune" : $"{matches.Total:N0} tunes";
+        if (matches.Total > MaxShown) count += $", {MaxShown} shown";
+        return (items, notes.Count == 0 ? count : $"{count} ({string.Join(", ", notes)})");
     }
 
     private static TuneItem Item(FoundTune tune, string file) => new(file,
         tune.Title.Length > 0 ? tune.Title : Path.GetFileNameWithoutExtension(file).Replace('_', ' '),
-        tune.Credits.Length > 0 ? tune.Credits : Path.GetFileName(Path.GetDirectoryName(file) ?? "").Replace('_', ' '));
+        tune.Credits is { Length: > 0 } credits ? credits : Path.GetFileName(Path.GetDirectoryName(file) ?? "").Replace('_', ' '));
 
     public void Dispose()
     {

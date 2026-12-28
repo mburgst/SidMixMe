@@ -14,11 +14,13 @@ public sealed class HvscSearch(string root, string songLengthsPath, string? stil
     private string? _failure;
 
     public string Root => root;
+    internal TuneIndex? Index => _index;
+    internal HvscPathList Paths => HvscDatabaseIndex.GetPathList(songLengthsPath);
 
     /// <summary>Whether titles, authors, years and STIL are searched, not only paths.</summary>
     public bool IsComplete => _index is not null;
 
-    public int Count => _index?.Count ?? HvscDatabaseIndex.GetPathList(songLengthsPath).Count;
+    public int Count => _index?.Count ?? Paths.Count;
 
     public bool Failed => _failure is not null;
 
@@ -48,7 +50,7 @@ public sealed class HvscSearch(string root, string songLengthsPath, string? stil
         if (_index is TuneIndex index)
             return index.Find(query, max);
 
-        (List<string> paths, int total) = HvscDatabaseIndex.GetPathList(songLengthsPath).Find(query, max);
+        (List<string> paths, int total) = Paths.Find(query, max);
         return ([.. paths.Select(path => new FoundTune(path, string.Empty, string.Empty, string.Empty))], total);
     }
 

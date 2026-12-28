@@ -159,7 +159,13 @@ public static class ProjectPackage
         static string Clock(double seconds) => FormattableString.Invariant($"{(int)seconds / 60}:{(int)seconds % 60:00}");
         var text = new StringBuilder();
         text.AppendLine(title);
-        text.AppendLine($"{mix.Clips.Count} tunes, {Clock(mix.Clips.Select(MixPlan.EndOf).DefaultIfEmpty(0).Max())}. Made with SidMixMe, https://github.com/mburgst/SidMixMe");
+        if (mix.Clips.Count > 0)
+            text.AppendLine($"Timeline  {mix.Clips.Count} tunes, {Clock(mix.Clips.Max(MixPlan.EndOf))}");
+        else
+            text.AppendLine($"Setlist  {mix.Setlist.Count} tunes");
+        text.AppendLine("Made with SidMixMe, https://github.com/mburgst/SidMixMe");
+        if (mix.Options is { } options)
+            text.AppendLine($"{(options.MedianTempo ? "Median tempo" : "Gliding tempo")}, {options.Bars} bars, bass swap {(options.SwapBass ? "on" : "off")}, {(options.MostSeconds == 0 ? "whole tunes" : $"up to {Clock(options.MostSeconds)} per tune")}");
         text.AppendLine();
         foreach (Clip clip in mix.Clips.OrderBy(c => c.Start))
         {
@@ -174,6 +180,17 @@ public static class ProjectPackage
                 clip.Sound?.Reduced is { } sound ? $"own chip sound{(sound.Engine == SoundEngine.SidLite ? ", SIDLite" : "")}" : ""
             ];
             text.AppendLine("                " + string.Join(", ", facts.Where(f => f.Length > 0)));
+        }
+        if (mix.Setlist.Count > 0)
+        {
+            text.AppendLine();
+            text.AppendLine("Setlist order");
+            int n = 0;
+            foreach (Clip listed in mix.Setlist)
+            {
+                SidFile header = headers[listed.File];
+                text.AppendLine($"{++n,3}. {listed.Title}, {header.Author}{(header.Songs > 1 ? $", song {listed.Song}" : "")}");
+            }
         }
         return text.ToString().ReplaceLineEndings("\r\n");
     }

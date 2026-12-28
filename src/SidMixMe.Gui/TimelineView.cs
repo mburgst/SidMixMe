@@ -265,20 +265,6 @@ internal sealed class TimelineView : Control
             if (area.Right >= 0 && area.X <= Bounds.Width)
                 DrawClip(context, clip, area);
         }
-        if (_document.Mix.Clips.Count == 0)
-        {
-            string[] steps =
-            [
-                "1   Search for tunes below, on the left, and double-click those you like. They go into the setlist.",
-                "2   Put the setlist in order: drag the tunes, or let \"Best order\" do it.",
-                "3   \"Make the mix\" puts them here, blended into each other. Then change what you like.",
-                MixDocument.Examples.Length == 0 ? "Or drag single tunes straight to here." : "Or drag single tunes straight to here, or right-click for examples."
-            ];
-            FormattedText[] lines = [.. steps.Select((text, i) => Format(text, 15, i < 3 ? Text : Soft))];
-            double left = (Bounds.Width - lines.Max(l => l.Width)) / 2, top = Bounds.Height / 2 - lines.Length * 14;
-            for (int i = 0; i < lines.Length; i++)
-                context.DrawText(lines[i], new Point(left, top + i * 28 + (i == 3 ? 8 : 0)));
-        }
         if (_dropAt is double drop)
             context.DrawRectangle(LoopFill, LoopPen, new Rect(ToX(drop), LaneTop(_dropLane), 120, HeaderHeight));
         DrawRuler(context);

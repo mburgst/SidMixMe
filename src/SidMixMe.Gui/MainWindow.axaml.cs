@@ -26,7 +26,7 @@ internal sealed partial class MainWindow : Window
     private static readonly FilePickerFileType PackageFiles = new("Project with its tunes, 7z") { Patterns = ["*.7z"] };
     private static readonly FilePickerFileType OpenFiles = new("Mixes and projects") { Patterns = ["*.sidmix", "*.7z"] };
 
-    private readonly Settings _settings = Settings.Load();
+    private readonly Settings _settings;
     private readonly MixDocument _document;
     private readonly TuneBrowser _browser;
     private readonly DispatcherTimer _tick = new() { Interval = TimeSpan.FromMilliseconds(33) };
@@ -41,8 +41,9 @@ internal sealed partial class MainWindow : Window
 
     public MainWindow() : this(null) { }
 
-    public MainWindow(string? file)
+    public MainWindow(string? file, Settings? settings = null)
     {
+        _settings = settings ?? Settings.Load();
         InitializeComponent();
         _document = new MixDocument(_settings);
         _browser = new TuneBrowser(_settings);
@@ -83,14 +84,16 @@ internal sealed partial class MainWindow : Window
             Dispatcher.UIThread.Post(() => { _laidOut = true; ShowState(); }, DispatcherPriority.ApplicationIdle);
             if (file is not null)
             {
-                if (Path.GetExtension(file).Equals(".sid", StringComparison.OrdinalIgnoreCase)) _document.Add(file);
-                else if (_document.Open(file)) Timeline.ZoomToFit();
+                if (Path.GetExtension(file).Equals(".sid", StringComparison.OrdinalIgnoreCase)) AddToSetlist(file, null);
+                else if (_document.Open(file)) ShowProject();
             }
         };
         Closing += OnClosing;
         Closed += (_, _) =>
         {
             _tick.Stop();
+            _typing.Stop();
+            _tapped.Stop();
             _export?.Cancel();
             _browser.Dispose();
             _document.Dispose();
@@ -98,7 +101,19 @@ internal sealed partial class MainWindow : Window
         };
     }
 
-    private void Say(string text) => StatusText.Text = text;
+    private void Say(string text)
+    {
+        StatusText.Text = text;
+        ToolTip.SetTip(StatusText, text);
+    }
+
+    private void ShowProject()
+    {
+        _cursor = 0;
+        Timeline.OffsetY = 0;
+        Timeline.ZoomToFit();
+        Timeline.Focus();
+    }
 
     // ---- transport and tools -----------------------------------------------------
 
@@ -151,6 +166,16 @@ internal sealed partial class MainWindow : Window
     private void TogglePlay()
     {
         Player player = _document.Player;
+        if (player.IsAuditioning)
+        {
+            player.Stop();
+            return;
+        }
+        if (_document.Mix.Clips.Count == 0)
+        {
+            Say(_document.Mix.Setlist.Count == 0 ? "Start by adding tunes to the setlist." : "Press Make the mix to turn your setlist into a timeline.");
+            return;
+        }
         if (player.IsPlaying)
         {
             _cursor = player.Position;
@@ -194,16 +219,17 @@ internal sealed partial class MainWindow : Window
         }
         Timeline.Playhead = _cursor;
         PlayheadLine.MoveTo(Timeline.ToX(_cursor));
-        PlayButton.Content = player.IsPlaying ? "Stop" : "Play";
+        PlayButton.Content = player.IsPlaying || player.IsAuditioning ? "Stop" : "Play";
         ListenButton.Content = player.IsAuditioning ? "Stop" : "Listen";
         TimeText.Text = TimelineView.Clock(_cursor, true);
         _peak = Math.Max(player.TakePeak(), _peak * 0.85);
         PeakBar.Value = _peak;
 
-        if (++_ticks % 8 == 0)
+        if (++_ticks % 3 == 0)
+            LiveTempo.Text = player.IsAuditioning ? "Preview" : player.Plan.BpmAt(_cursor) is double tempo ? $"{tempo:F1} BPM" : "— BPM";
+        if (_ticks % 8 == 0)
         {
-            ClipSound[] sounds = [.. _document.Mix.Clips.Select(_document.Stems.Peek)];
-            if (sounds.Any(s => s.Error is null && s.Sound is not { IsLive: false }))
+            if (_document.Mix.Clips.Any(c => _document.Stems.Peek(c) is { Error: null, Sound: not { IsLive: false } }))
                 Timeline.InvalidateVisual();
         }
         if (_ticks % 15 == 0)
@@ -215,7 +241,7 @@ internal sealed partial class MainWindow : Window
     private void ShowScroll()
     {
         double width = Timeline.Bounds.Width / Timeline.Scale;
-        double length = _document.Mix.Clips.Select(MixPlan.EndOf).DefaultIfEmpty(0).Max() + width / 2;
+        double length = _document.Player.Plan.Length + width / 2;
         HorizontalBar.Maximum = Math.Max(Timeline.OffsetX, length - width);
         HorizontalBar.ViewportSize = width;
         HorizontalBar.LargeChange = width * 0.8;
@@ -237,6 +263,7 @@ internal sealed partial class MainWindow : Window
         {
             Key.S when control && !alt => () => _ = Save(shift),
             Key.O when control && !alt => () => _ = Open(),
+            Key.I when control && !alt => () => _ = PickSids(),
             Key.E when control && !alt => () => _ = Export(),
             Key.N when control && !alt => () => _ = New(),
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
@@ -298,7 +325,8 @@ internal sealed partial class MainWindow : Window
             Key.X when clip is not null => () => _document.BlendIn(clip),
             Key.P when clip is not null => () => Hear(clip),
             Key.H when clip is not null => () => _document.MatchLeader(clip),
-            Key.R when clip is not null => () => _document.ResetTempo(clip),
+            Key.R when shift && AllTemposButton.IsEnabled => () => _document.ResetTempo(null),
+            Key.R when !shift && clip is not null => () => _document.ResetTempo(clip),
             Key.K when clip is not null => () => _document.MatchKey(clip),
             Key.C when clip is not null => () => _document.ToggleCue(clip, _cursor, snap),
             Key.B when clip is not null => () => _document.SetBar(clip, _cursor, !shift),
@@ -417,17 +445,12 @@ internal sealed partial class MainWindow : Window
         {
             Item("Whole mix", Timeline.ZoomToFit, "F");
             Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
-            Item("Original tempo for all", () => _document.ResetTempo(null), null, !_document.Mix.Clips.All(MixDocument.HasOwnTempo));
+            Item("Original tempo for all", () => _document.ResetTempo(null), "Shift+R", AllTemposButton.IsEnabled);
             Item("Make the mix from the setlist", () => _ = MakeMix(), "Ctrl+M", _document.Mix.Setlist.Count > 0);
-            if (MixDocument.Examples is { Length: > 0 } examples)
+            if (MixDocument.Examples.Length > 0)
             {
                 var list = new MenuItem { Header = "Examples" };
-                foreach (string example in examples)
-                {
-                    var one = new MenuItem { Header = Path.GetFileNameWithoutExtension(example) };
-                    one.Click += async (_, _) => { if (await MayDiscard() && _document.Open(example)) Timeline.ZoomToFit(); };
-                    list.Items.Add(one);
-                }
+                AddExamples(list);
                 menu.Items.Add(list);
             }
         }
@@ -454,6 +477,8 @@ internal sealed partial class MainWindow : Window
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
         TuneList.DoubleTapped += (_, _) => AddMarked(straight: false);
+        TuneList.SelectionChanged += (_, _) => AddButton.IsEnabled = TuneList.SelectedItem is TuneItem;
+        AddButton.IsEnabled = false;
         TuneList.AddHandler(KeyDownEvent, (_, e) =>
         {
             if (e.Key != Key.Enter) return;
@@ -529,6 +554,7 @@ internal sealed partial class MainWindow : Window
             if (turn != _search || _closing)
                 return;
             SearchStatus.Text = status;
+            ToolTip.SetTip(SearchStatus, status);
             // Not for the list nobody has asked for, which is the whole collection.
             _analysed = query.Trim().Length > 0 ? [.. items.Take(MaxAnalysed).Select(i => i.File)] : [];
             _document.Facts.Want(_analysed);
@@ -564,7 +590,7 @@ internal sealed partial class MainWindow : Window
     /// <summary>Tempo and key beside each hit, and whether it goes with the mix as it is.</summary>
     private void ShowFacts(IEnumerable<TuneItem> items)
     {
-        Clip? beside = _document.Selected ?? _document.Mix.Clips.MaxBy(MixPlan.EndOf);
+        Clip? beside = _document.Selected ?? _document.Mix.Setlist.LastOrDefault() ?? _document.Mix.Clips.MaxBy(MixPlan.EndOf);
         double? bpm = beside?.Bpm * beside?.Speed * beside?.Tempo.At(beside.Out);
         string? key = beside is null ? null : MusicKey.OfClip(beside);
         _fitsFor = $"{bpm:F1} {key}";
@@ -603,12 +629,13 @@ internal sealed partial class MainWindow : Window
             AddToSetlist(tune.File, null);
     }
 
-    private void AddTune(string file, double? start, int? lane)
+    private bool AddTune(string file, double? start, int? lane)
     {
         bool first = _document.Mix.Clips.Count == 0;
-        _document.Add(file, start, lane);
+        if (!_document.Add(file, start, lane)) return false;
         if (first) Timeline.ZoomToFit();
         else ShowScroll();
+        return true;
     }
 
     private void Listen()
@@ -651,7 +678,7 @@ internal sealed partial class MainWindow : Window
         AddHandler(DragDrop.DragOverEvent, (_, e) =>
         {
             Point at = e.GetPosition(Timeline);
-            bool over = new Rect(Timeline.Bounds.Size).Contains(at);
+            bool over = new Rect(Timeline.Bounds.Size).Contains(at) && (!e.DataTransfer.Contains(DataFormat.File) || _document.Mix.Clips.Count > 0);
             bool takes = e.DataTransfer.Contains(DataFormat.File) || (over || OverSetlist(e)) && (e.DataTransfer.Contains(TuneFormat) || e.DataTransfer.Contains(SetlistFormat));
             e.DragEffects = takes ? DragDropEffects.Copy : DragDropEffects.None;
             Timeline.ShowDrop(takes && over ? at : null);
@@ -679,24 +706,28 @@ internal sealed partial class MainWindow : Window
             string[] files = [.. (e.DataTransfer.TryGetFiles() ?? []).Select(f => f.TryGetLocalPath()).OfType<string>()];
             if (files.FirstOrDefault(f => f.EndsWith(".sidmix", StringComparison.OrdinalIgnoreCase) || ProjectPackage.IsPackage(f)) is { } mix)
             {
-                if (await MayDiscard() && _document.Open(mix)) Timeline.ZoomToFit();
+                if (await MayDiscard() && _document.Open(mix)) ShowProject();
                 return;
             }
+            List<string> tunes = [];
+            bool reload = false;
             foreach (string file in files)
             {
                 if (Directory.Exists(file))
                 {
-                    if (!_settings.Folders.Contains(file)) _settings.Folders.Add(file);
-                    Reload();
+                    if (_settings.Folders.Contains(file)) continue;
+                    _settings.Folders.Add(file);
+                    reload = true;
                 }
-                else
-                {
-                    if (over) AddTune(file, start, lane);
-                    else AddToSetlist(file, place++);
-                    // The first goes where it was dropped, the others behind it.
-                    if (over) start = MixPlan.EndOf(_document.Mix.Clips[^1]);
-                }
+                else tunes.Add(file);
             }
+            if (reload) Reload();
+            if (tunes.Count == 0) return;
+            if (!over || _document.Mix.Clips.Count == 0)
+                AddFiles(tunes, place);
+            else
+                foreach (string file in tunes)
+                    if (AddTune(file, start, lane)) start = MixPlan.EndOf(_document.Mix.Clips[^1]);
         });
     }
 
@@ -775,8 +806,8 @@ internal sealed partial class MainWindow : Window
         TapButton.Click += (_, _) => OnClip(Tap);
         _tapped.Tick += (_, _) => TakeTaps();
         MatchButton.Click += (_, _) => OnClip(_document.MatchLeader);
-        HalfButton.Click += (_, _) => OnClip(c => _document.Edit(() => c.Bpm /= 2));
-        DoubleButton.Click += (_, _) => OnClip(c => _document.Edit(() => c.Bpm *= 2));
+        HalfButton.Click += (_, _) => OnClip(c => { if (c.Bpm >= 2 * Beats.MinBpm) _document.Edit(() => c.Bpm /= 2); });
+        DoubleButton.Click += (_, _) => OnClip(c => { if (c.Bpm <= Beats.MaxBpm / 2) _document.Edit(() => c.Bpm *= 2); });
         SoundButton.Click += (_, _) => OnClip(ShowSound);
         DuplicateButton.Click += (_, _) => OnClip(_document.Duplicate);
         RemoveButton.Click += (_, _) => OnClip(_document.Remove);
@@ -851,7 +882,7 @@ internal sealed partial class MainWindow : Window
     private static string Tempo(Clip clip, double speed)
     {
         string change = Math.Abs(speed - 1) < 0.005 ? "original" : $"{speed - 1:+0 %;-0 %}";
-        return clip.Bpm is double bpm ? $"{bpm * speed:F1} BPM {(change == "original" ? "" : change)}" : change;
+        return clip.Bpm is double bpm ? $"{bpm * speed:F1} BPM{(change == "original" ? "" : " " + change)}" : change;
     }
 
     private static string Decibels(double gain) => gain == 1 ? "original" : gain < 0.003 ? "out" : $"{20 * Math.Log10(gain):+0.0;-0.0} dB";
@@ -875,6 +906,7 @@ internal sealed partial class MainWindow : Window
             if (clip is not null)
                 ShowClip(clip);
             ShowSetlist();
+            ShowOverview();
         }
         finally
         {
@@ -888,9 +920,10 @@ internal sealed partial class MainWindow : Window
         ClipTitle.Text = clip.Title;
         ClipFacts.Text = string.Join("  ·  ", new[]
         {
-            clip.Author, TimelineView.Clock(clip.Length, false),
-            clip.Bpm is double found ? $"{found:F1} BPM" : _document.IsAnalysing(clip) ? "looking for the beat…" : "no steady beat found", KeyBeside(clip) ?? (clip.Key is { } key ? $"key {key}" : null)
+            clip.Bpm is double found ? $"Original {found:F1} BPM" : _document.IsAnalysing(clip) ? "Looking for the beat…" : "No steady beat found",
+            KeyBeside(clip) ?? (clip.Key is { } key ? $"key {key}" : null), TimelineView.Clock(clip.Length, false), clip.Author
         }.Where(s => !string.IsNullOrEmpty(s)));
+        ToolTip.SetTip(ClipFacts, ClipFacts.Text);
         ToolTip.SetTip(ClipTitle, clip.File);
         ClipColour.Background = Colours.OfClip(_document.Mix, clip).Wave;
         GainSlider.Value = clip.Gain;
@@ -899,8 +932,10 @@ internal sealed partial class MainWindow : Window
         double drift = Blend.Drift(clip);
         SpeedText.Text = Tempo(clip, clip.Speed);
         DriftSlider.Value = drift;
-        DriftText.Text = drift == 1 ? "the same" : Tempo(clip, clip.Speed * drift);
-        OriginalTempoButton.IsVisible = !MixDocument.HasOwnTempo(clip);
+        DriftText.Text = drift == 1 ? Blend.OwnTempo(clip).Points.Exists(p => p.Value != 1) ? "Custom curve" : "Steady" : Tempo(clip, clip.Speed * drift);
+        ToolTip.SetTip(SpeedText, SpeedText.Text);
+        ToolTip.SetTip(DriftText, DriftText.Text);
+        OriginalTempoButton.IsEnabled = !MixDocument.HasOwnTempo(clip);
         PitchSlider.Value = clip.Semitones;
         PitchText.Text = clip.Semitones == 0 ? "original" : $"{clip.Semitones:+0.##;-0.##} st";
         (BassSlider.Value, MidSlider.Value, TrebleSlider.Value, FilterSlider.Value) = (clip.Bass.Gain, clip.Mid.Gain, clip.Treble.Gain, clip.Filter);
@@ -913,7 +948,8 @@ internal sealed partial class MainWindow : Window
         BlendButton.IsEnabled = before is not null;
         MatchKeyButton.IsEnabled = before is not null && clip.Key is not null && before.Key is not null;
         BarButton.IsEnabled = clip.Bpm is not null;
-        HalfButton.IsEnabled = DoubleButton.IsEnabled = clip.Bpm is not null;
+        HalfButton.IsEnabled = clip.Bpm >= 2 * Beats.MinBpm;
+        DoubleButton.IsEnabled = clip.Bpm <= Beats.MaxBpm / 2;
 
         if (_rowsFor != clip.Id + clip.Tracks.Count)
         {
@@ -957,7 +993,7 @@ internal sealed partial class MainWindow : Window
         string key = track < 8 ? $" (Alt+{(track + 1)})" : "", soloKey = track < 8 ? $" (Alt+Shift+{(track + 1)})" : "";
         return new Grid
         {
-            ColumnDefinitions = new ColumnDefinitions("88,*,176"), ColumnSpacing = 8,
+            ColumnDefinitions = new ColumnDefinitions("80,*,1.45*"), ColumnSpacing = 5,
             Children = { new TextBlock { Text = severalChips ? $"{track / 4 + 1}: {name}" : name, VerticalAlignment = VerticalAlignment.Center }, slider,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center, [Grid.ColumnProperty] = 2, Children = { Switch("M", $"Mute {name}{key}", false), Switch("S", $"Solo {name}{soloKey}", true) } } }
         };
@@ -974,7 +1010,10 @@ internal sealed partial class MainWindow : Window
     private async Task New()
     {
         if (await MayDiscard())
+        {
             _document.New();
+            ShowProject();
+        }
     }
 
     private async Task Open()
@@ -983,7 +1022,7 @@ internal sealed partial class MainWindow : Window
             return;
         IReadOnlyList<IStorageFile> picked = await StorageProvider.OpenFilePickerAsync(new FilePickerOpenOptions { Title = "Open a mix", FileTypeFilter = [OpenFiles, MixFiles, PackageFiles] });
         if (picked.Count > 0 && picked[0].TryGetLocalPath() is { } path && _document.Open(path))
-            Timeline.ZoomToFit();
+            ShowProject();
     }
 
     private async Task<bool> Save(bool elsewhere)
@@ -1018,20 +1057,28 @@ internal sealed partial class MainWindow : Window
 
     private async Task Export()
     {
-        if (_export is not null || _document.Mix.Clips.Count == 0)
+        if (_export is not null || !_document.Mix.Tunes.Any())
         {
-            Say(_export is null ? "The mix is empty." : "Something else is still running.");
+            Say(_export is null ? "Add tunes to the setlist or timeline before exporting." : "Something else is still running.");
             return;
         }
+        bool setlistOnly = _document.Mix.Clips.Count == 0;
         SaveFilePickerResult picked = await StorageProvider.SaveFilePickerWithResultAsync(new FilePickerSaveOptions
         {
             // Windows puts the ending of the chosen format on by itself; elsewhere ExportPath does.
-            Title = "Export the mix", DefaultExtension = OperatingSystem.IsWindows() ? "wav" : null, FileTypeChoices = [.. ExportFiles.Select(f => f.Type)],
+            Title = setlistOnly ? "Pack the setlist with its tunes" : "Export the mix",
+            DefaultExtension = OperatingSystem.IsWindows() ? setlistOnly ? "7z" : "wav" : null,
+            FileTypeChoices = setlistOnly ? [PackageFiles] : [.. ExportFiles.Select(f => f.Type)],
             SuggestedFileName = Path.GetFileNameWithoutExtension(_document.FilePath) ?? "mix"
         });
         if (picked.File?.TryGetLocalPath() is not { } chosen)
             return;
-        string path = ExportPath(chosen, picked.SelectedFileType);
+        string path = ExportPath(chosen, setlistOnly ? PackageFiles : picked.SelectedFileType);
+        if (setlistOnly && !ProjectPackage.IsPackage(path))
+        {
+            Say("Use .7z to pack the setlist. Make the mix first for audio export.");
+            return;
+        }
         if (path != chosen && File.Exists(path))
         {
             // The dialog has only asked about the name without the ending.
@@ -1047,6 +1094,7 @@ internal sealed partial class MainWindow : Window
         }
 
         _export = new CancellationTokenSource();
+        ShowSetlistButtons();
         WorkBar.IsVisible = CancelButton.IsVisible = true;
         try
         {
@@ -1067,6 +1115,7 @@ internal sealed partial class MainWindow : Window
         {
             _export.Dispose();
             _export = null;
+            ShowSetlistButtons();
             WorkBar.IsVisible = CancelButton.IsVisible = false;
         }
     }

@@ -69,28 +69,42 @@ public static class Blend
         return Middle(tempos.Select(t => first / Beats.Fold(first / t)));
     }
 
-    private static void SetSpeed(Mix mix, Clip clip, MixTempo tempo)
+    private static void SetSpeed(Clip clip, MixTempo tempo, double? median)
     {
         if (!clip.SpeedByHand && tempo != MixTempo.Kept)
-            clip.Speed = tempo == MixTempo.Median && clip.Bpm is double own && MedianTempo(mix.Clips) is double wanted ? Beats.Fold(wanted / own) : 1;
+            clip.Speed = median is double wanted && clip.Bpm is double own ? Beats.Fold(wanted / own) : 1;
     }
 
     /// <summary>Blends every tune into the next. Returns how many could be; the others follow one after the other.</summary>
     public static int All(Mix mix, BlendOptions options)
     {
         List<Clip> order = InOrder(mix);
+        double? median = options.Tempo == MixTempo.Median ? MedianTempo(order) : null;
         foreach (Clip clip in order)
         {
             TakeBack(clip, clip);
-            SetSpeed(mix, clip, options.Tempo);
+            SetSpeed(clip, options.Tempo, median);
         }
+        // In a complete rebuild we place each tune from its predecessor. No need
+        // to snapshot two clips and shift every later tune for each transition.
+        var laneEnds = new Dictionary<int, double>();
         int done = 0;
         for (int i = 1; i < order.Count; i++)
         {
-            if (Between(mix, order[i - 1], order[i], options with { Tempo = MixTempo.Kept }) is not null)
+            Clip old = order[i - 1], next = order[i];
+            bool blended = Draw(old, next, options) is not null;
+            laneEnds[old.Lane] = MixPlan.EndOf(old);
+            if (blended)
                 done++;
             else
-                order[i].Start = MixPlan.EndOf(order[i - 1]);
+                next.Start = laneEnds[old.Lane];
+            if (laneEnds.GetValueOrDefault(next.Lane) > next.Start + Near)
+            {
+                int lane = 0;
+                while (laneEnds.GetValueOrDefault(lane) > next.Start + Near)
+                    lane++;
+                next.Lane = lane;
+            }
         }
         return done;
     }
@@ -171,9 +185,9 @@ public static class Blend
         Clip[] behind = [.. mix.Clips.Where(c => c != old && c != next && c.Start > next.Start)];
         Clip oldBefore = old.Copy(), nextBefore = next.Copy();
         TakeBack(old, next);
-        SetSpeed(mix, next, options.Tempo);
+        SetSpeed(next, options.Tempo, options.Tempo == MixTempo.Median ? MedianTempo(mix.Clips) : null);
 
-        string? done = old.Bpm is not null && next.Bpm is not null ? OnBeat(old, next, options) : ByTime(old, next, options);
+        string? done = Draw(old, next, options);
         if (done is null)
         {
             Restore(old, oldBefore);
@@ -190,6 +204,9 @@ public static class Blend
         return done;
     }
 
+    private static string? Draw(Clip old, Clip next, BlendOptions options) =>
+        old.Bpm is not null && next.Bpm is not null ? OnBeat(old, next, options) : ByTime(old, next, options);
+
     private static string? OnBeat(Clip old, Clip next, BlendOptions options)
     {
         TimeMap oldTime = new(old.Speed, old.Tempo), nextTime = new(next.Speed, next.Tempo);
@@ -198,7 +215,7 @@ public static class Blend
         double? cueOut = old.Cues.Where(c => c >= oldMiddle && c < old.Out).Select(c => (double?)c).LastOrDefault();
         double? cueIn = next.Cues.Where(c => c >= next.In && c < nextMiddle).Select(c => (double?)c).FirstOrDefault();
 
-        (double At, long Number)[] beats = [.. Beats.Lines(old, old.In, old.Out + 0.03)];
+        (double At, long Number)[] beats = [.. Beats.Lines(old, old.In, old.Out + Near)];
         double anchor = cueIn is double cue ? Beats.Snap(next, cue)
             : Beats.Lines(next, Math.Max(next.In, 0), next.Out).Where(l => l.Number % BeatsPerBar == 0).Select(l => l.At).DefaultIfEmpty(next.In).First();
 
@@ -218,7 +235,9 @@ public static class Blend
             }
             else
             {
-                first = Array.FindLastIndex(beats, b => b.Number % BeatsPerBar == 0 && Array.IndexOf(beats, b) + count < beats.Length);
+                first = beats.Length - count - 1;
+                while (first >= 0 && beats[first].Number % BeatsPerBar != 0)
+                    first--;
                 if (first < 0 || beats[first].At < oldMiddle)
                     continue;
             }

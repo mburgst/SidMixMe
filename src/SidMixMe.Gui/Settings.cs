@@ -20,7 +20,11 @@ internal sealed class Settings
     public Mixing.ChipSound? NewTunes { get; set; }
 
     [System.Text.Json.Serialization.JsonIgnore]
-    public Mixing.BlendOptions Blend => new(Math.Clamp(BlendBars, 1, 64), SwapBass, MedianTempo ? Mixing.MixTempo.Median : Mixing.MixTempo.Own);
+    public Mixing.AutoMixOptions Defaults
+    {
+        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo);
+        set => (MostSeconds, BlendBars, SwapBass, MedianTempo) = (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo);
+    }
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
 
@@ -31,6 +35,9 @@ internal sealed class Settings
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { settings = new(); }
         if (settings.NewTunes is { IsValid: false })
             settings.NewTunes = null;
+        if (!settings.Defaults.IsValid)
+            settings.Defaults = new();
+        settings.Folders ??= [];
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         settings.HvscFolder ??= new[] { @"C:\C64\C64Music", @"C:\HVSC\C64Music", Path.Combine(home, "C64Music"), Path.Combine(home, "HVSC", "C64Music") }
             .FirstOrDefault(Directory.Exists);

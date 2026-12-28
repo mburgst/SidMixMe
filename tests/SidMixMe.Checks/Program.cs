@@ -149,6 +149,7 @@ if (args is ["--analyse", ..])
 string hvsc = args.Length > 0 ? args[0] : @"C:\C64\C64Music";
 C64Roms roms = args.Length > 1 ? C64Roms.FromFolder(args[1]) : C64Roms.None;
 int failures = 0;
+BrowserChecks.Run(Check);
 
 SidRecording tone = Tone(0x1d45, seconds: 2);
 double plain = Pitch(tone.Render(0, 1, Rate));

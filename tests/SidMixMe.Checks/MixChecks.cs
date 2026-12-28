@@ -25,6 +25,7 @@ internal static class MixChecks
             Pieces();
             Effects();
             Quality();
+            AudioChecks.Run(Check, folder);
             FileChecks.Run(Check, keep);
             string tone = Path.Combine(folder, "tone.sid"), beat = Path.Combine(folder, "beat.sid");
             File.WriteAllBytes(tone, Tune(beat: false));
@@ -470,6 +471,7 @@ internal static class MixChecks
         Blend.Again(mix, b, options);
         double early = Heard(b, b.FadeIn!.Tempo!.To), late = Heard(b, b.FadeOut!.Tempo?.From ?? b.FadeOut.From);
         Check($"a tune that gets steadily faster ({early:F1} to {late:F1} BPM), in step at both ends", early > 121 && late is > 128 and < 132 && Math.Abs(Blend.Drift(b) - 1.1) < 1e-9 && Apart(a, b) < 1e-6 && Apart(b, c) < 1e-6);
+        Snapshot(mix);
         Blend.SetDrift(b, 1);
         Blend.Again(mix, b, options);
         Check("and steady again", AllHeard() == once);
@@ -488,6 +490,36 @@ internal static class MixChecks
         Check("without a beat they follow one another, faded", AutoMix.Build([.. list.Take(2).Select(t => { Clip u = t.Copy(); u.Bpm = null; return u; })], [100, 100], null, options) is { Blended: 1 } plain && plain.Clips[0].Out == 100);
         Check("the tempo survives saving", Mix.FromJson(mix.ToJson()).ToJson() == mix.ToJson());
 
+        Clip[] setlist = [Tune(94, 0), Tune(120, 0), Tune(120, 0)];
+        (List<Clip> full, int transitions) = AutoMix.Build(setlist, [120, 120, 103], null, options);
+        Check("94 / 120 / 120 BPM keep their own tempos with beats aligned on both transitions",
+            transitions == 2 && full.Zip(setlist).All(pair => Math.Abs(Heard(pair.First, 60) - pair.Second.Bpm!.Value) < 1e-6)
+            && Apart(full[0], full[1]) < 1e-6 && Apart(full[1], full[2]) < 1e-6);
+        Check("a natural ending between phrases plays to the end", full[^1].Out == 103 && full[^1].Volume.At(103) == 1);
+        var median = AutoMix.Build(setlist, [120, 120, 103], null, options with { Tempo = MixTempo.Median });
+        Check("median gives all three tunes 120 BPM", median.Clips.All(clip => Math.Abs(Heard(clip, 60) - 120) < 1e-6));
+        setlist[1].FirstBeat = setlist[2].FirstBeat = 0.015;
+        var limited = AutoMix.Build(setlist[1..], [120, 120], 64, options);
+        Check("a phrase just past the limit never extends a tune", limited.Blended == 1 && limited.Clips.All(t => t.Out is > 60 and <= 64)
+            && limited.Clips[1].Volume.At(limited.Clips[1].Out) == 0 && Apart(limited.Clips[0], limited.Clips[1]) < 1e-6);
+
+        // Expected from scoring whole permutations, including half-time and different keys.
+        (int Bpm, string Key)[] entries = [(156, "Am"), (180, "Dm"), (160, "F#m"), (73, "C"), (72, "G"),
+            (102, "F#m"), (152, "C"), (109, "A"), (170, "Cm"), (173, "Cm")];
+        List<Clip> mixed = [.. entries.Select(entry => new Clip { Bpm = entry.Bpm, Key = entry.Key })];
+        Check("the same best order when only changed transitions are scored",
+            AutoMix.InBestOrder(mixed).Select(clip => mixed.IndexOf(clip)).SequenceEqual([0, 6, 3, 4, 2, 8, 9, 1, 5, 7]));
+        Clip unknown = new();
+        Check("ties and repeated tunes keep their order", AutoMix.InBestOrder([unknown, mixed[0], mixed[0], unknown])
+            .SequenceEqual([unknown, mixed[0], mixed[0], unknown]));
+        foreach (double bpm in new[] { -120, 0, 1e9 })
+        {
+            bool refused = false;
+            try { Mix.FromJson(new Mix { Setlist = [Tune(bpm, 0)] }.ToJson()); }
+            catch (InvalidDataException) { refused = true; }
+            Check($"invalid beat grid ({bpm} BPM) refused on load", refused);
+        }
+
         // A mix of version 1, which went back to its own tempo behind the blend.
         var old = new Mix { Version = 1, Clips = [Tune(94, 0), Tune(120, 100)] };
         (old.Clips[1].Speed, old.Clips[1].FadeIn, old.Clips[0].FadeOut) = (94 / 120.0, new BlendMark(0, 16), new BlendMark(99, 119, 120));
@@ -495,6 +527,26 @@ internal static class MixChecks
         old = Mix.FromJson(old.ToJson());
         Blend.All(old, options);
         Check("a mix of an earlier version loses its old tempo too", Math.Abs(Heard(old.Clips[1], 60) - 120) < 1e-9);
+    }
+
+    private static void Snapshot(Mix mix)
+    {
+        string before = mix.ToJson();
+        var snapshot = new Mix { Clips = [.. mix.Clips.Select(t => t.Copy())] };
+        Check("clip snapshots include all settings", snapshot.ToJson() == before);
+        foreach (Clip clip in snapshot.Clips)
+        {
+            foreach (Curve curve in clip.Curves)
+                curve.Add(42, 0.5);
+            clip.Bass.Gain = clip.Mid.Gain = clip.Treble.Gain = 0;
+            clip.Cues.Add(1);
+            clip.Tracks[0].Mute = true;
+            clip.Tracks[0].Volume.Add(1, 0);
+            clip.Tracks.RemoveAt(0);
+            clip.FadeIn?.Tempo?.Was.Clear();
+            clip.FadeOut?.Tempo?.Was.Clear();
+        }
+        Check("edits to a snapshot leave tracks, curves and saved glides independent", mix.ToJson() == before);
     }
 
     private static string Rounded(Mix mix) => System.Text.RegularExpressions.Regex.Replace(mix.ToJson(), @"-?\d+\.\d+(E-?\d+)?",

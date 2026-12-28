@@ -100,7 +100,8 @@ public sealed class TuneFacts : IDisposable
             {
                 string[] parts = line.Split('\t');
                 if (parts.Length == 3)
-                    _known[parts[0]] = new TuneFact(double.TryParse(parts[1], CultureInfo.InvariantCulture, out double bpm) ? bpm : null, parts[2].Length > 0 ? parts[2] : null);
+                    _known[parts[0]] = new TuneFact(double.TryParse(parts[1], CultureInfo.InvariantCulture, out double bpm)
+                        && bpm is >= Mixing.Beats.MinBpm and <= Mixing.Beats.MaxBpm ? bpm : null, parts[2].Length > 0 ? parts[2] : null);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }

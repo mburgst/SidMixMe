@@ -40,6 +40,11 @@ jobs:
       - name: Check mixer, effects and export
         run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --mix
 
+      # The full window run below includes these checks on macOS.
+      - name: Check the setlist and tempo controls without playback
+        if: runner.os != 'macOS'
+        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --setlist "$RUNNER_TEMP/setlist"
+
       # Playing needs a sound device, which only the Mac has here.
       - name: Check the window
         if: runner.os == 'macOS'
