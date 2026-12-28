@@ -22,7 +22,7 @@ internal static class GuiChecks
 
     public static int Run(string[] args)
     {
-        _folder = args[0];
+        _folder = Path.GetFullPath(args[0]);
         Directory.CreateDirectory(_folder);
         Environment.SetEnvironmentVariable(AppFolders.OverrideVariable, Path.Combine(_folder, "data"));
         Settings settings = Settings.Load();

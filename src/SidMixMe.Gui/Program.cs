@@ -16,7 +16,7 @@ internal static class Program
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }
 
-    /// <summary>Writes a mix as WAV, FLAC or MP3 without opening a window.</summary>
+    /// <summary>Writes a mix as WAV, FLAC, MP3 or packed project without opening a window.</summary>
     private static int Export(string mix, string wav)
     {
         try

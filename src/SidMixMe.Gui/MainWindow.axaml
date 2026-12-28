@@ -67,9 +67,9 @@
       <Button x:Name="FitButton" Classes="tool" Content="Fit" ToolTip.Tip="Show the whole mix (F)" />
       <Border Width="1" Height="24" Background="#3A404D" Margin="2,0" />
       <Button x:Name="NewButton" Classes="tool" Content="New" ToolTip.Tip="Start an empty mix (Ctrl+N)" />
-      <Button x:Name="OpenButton" Classes="tool" Content="Open…" ToolTip.Tip="Ctrl+O" />
+      <Button x:Name="OpenButton" Classes="tool" Content="Open…" ToolTip.Tip="A mix, or a project packed as 7z (Ctrl+O)" />
       <Button x:Name="SaveButton" Classes="tool" Content="Save" ToolTip.Tip="Ctrl+S; with Shift under another name" />
-      <Button x:Name="ExportButton" Classes="tool" Content="Export…" ToolTip.Tip="Write the mix as WAV, FLAC or MP3 (Ctrl+E)" />
+      <Button x:Name="ExportButton" Classes="tool" Content="Export…" ToolTip.Tip="Write the mix as WAV, FLAC or MP3, or pack it with its tunes as 7z (Ctrl+E)" />
       <Button x:Name="HelpButton" Classes="tool" Content="?" ToolTip.Tip="What keys and mouse do (F1)" />
     </WrapPanel>
 
