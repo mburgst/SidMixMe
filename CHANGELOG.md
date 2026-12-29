@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.5 (unreleased)
+## 0.5.5 (2026-12-29)
 
 - Drag Mix-in and Mix-out on the transition waveforms. Snap to beats or bars, shift by milliseconds or ask for suggested points.
 - Check the beat grid with a preview-only metronome. See the confidence of the detected beat, halve or double BPM, adjust the grid and remember corrections per SID and song.
