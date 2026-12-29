@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.4 (unreleased)
+## 0.5.4 (2026-12-29)
 
 - Open **Transitions** (Ctrl+T) and choose **Edit** to see both waveforms. Change the length, fade, beat matching and bass swap while the transition loops. Compare A and B, then apply the edit in one undo step or discard it.
 - Try **Smooth**, **Quick**, **DJ**, **Long Mix**, **Echo Out**, **Classic C64** or **Hard Cut**. Save your own presets locally. Individual transition settings stay with the mix.
