@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.3 (unreleased)
+## 0.5.3 (2026-12-29)
 
 - Review every transition with Ctrl+T. Warnings explain missing beats, gaps, timing problems and tempo limits. Shift+P repeats the selected transition with four seconds of context on each side.
 - Limit automatic changes to ±6%, ±10% or ±15%. When the tempos cannot meet, SidMixMe uses a short free fade. Existing projects default to unlimited changes.
