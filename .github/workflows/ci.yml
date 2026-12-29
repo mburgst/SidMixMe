@@ -31,29 +31,39 @@ jobs:
       - uses: ./.github/actions/native
 
       - name: Build
-        run: dotnet build SidMixMe.slnx -c Release
+        run: bash .github/check-build.sh build
 
       # No tunes and no ROMs here: the checks make their own tunes.
       - name: Check the core
-        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll
+        run: dotnet "$SIDMIXME_CHECKS_DLL"
 
       - name: Check mixer, effects and export
         run: |
-          # A successful run must release even the memory-mapped stem files.
+          # Exercise the local launcher on Windows, where mapped files can
+          # prevent deletion. Its private build must disappear with the stems.
+          checks="$SIDMIXME_CHECKS_DLL"
+          if [ "$RUNNER_OS" = Windows ]; then
+            dotnet build tests/SidMixMe.Checks -c Release --artifacts-path "$SIDMIXME_BUILD/launcher"
+            checks="$SIDMIXME_BUILD/launcher/bin/SidMixMe.Checks/release/SidMixMe.Checks.dll"
+          fi
           scratch="$RUNNER_TEMP/mixer-temp"
           mkdir "$scratch"
           status=0
           TMP="$scratch" TEMP="$scratch" TMPDIR="$scratch" \
-            dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --mix || status=$?
+            dotnet "$checks" --mix || status=$?
           rmdir "$scratch"
           exit "$status"
 
       # The full window run below includes these checks on macOS.
       - name: Check the setlist and tempo controls without playback
         if: runner.os != 'macOS'
-        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --setlist "$RUNNER_TEMP/setlist"
+        run: dotnet "$SIDMIXME_CHECKS_DLL" --setlist "$RUNNER_TEMP/setlist"
 
       # Playing needs a sound device, which only the Mac has here.
       - name: Check the window
         if: runner.os == 'macOS'
-        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --gui "$RUNNER_TEMP/gui"
+        run: dotnet "$SIDMIXME_CHECKS_DLL" --gui "$RUNNER_TEMP/gui"
+
+      - name: Remove the shared build
+        if: always() && env.SIDMIXME_BUILD != ''
+        run: bash .github/check-build.sh clean

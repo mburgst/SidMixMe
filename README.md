@@ -419,11 +419,18 @@ dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes> 
 dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # the core, against libsidplayfp
 ```
 
-Each run gets a fresh temporary folder for its settings, audio cache and test
-files. The launcher removes it when the checks exit, even if they fail. If a
-file stays locked, the launcher reports the folder and returns a failure.
-Screenshots and requested exports stay in the output folder. For instance,
-`--mix <folder>` keeps the FLAC samples for inspection.
+Each project run builds the checks, GUI and core in a fresh temporary folder.
+The launcher removes that build, the settings, audio cache and test files when
+the run ends, including after a build or test failure. A persistent file lock
+causes a failure with the path to the folder. The small launcher and its
+metadata stay in `bin/launcher` and `obj/launcher` under `tests/SidMixMe.Checks`.
+The next run rebuilds the checks. Screenshots and requested exports stay in the output folder.
+For instance, `--mix <folder>` keeps the FLAC samples for inspection.
+
+An explicit `dotnet build SidMixMe.slnx` creates a reusable build. Running
+its checks DLL cleans the test data and leaves the build available to other
+consumers. The CI and package jobs remove their shared build after the last
+check. Neither mode sweeps other builds or the native libraries.
 
 `scripts/package.sh` builds the package of the system it runs on, and
 `scripts/try-package.sh` unpacks it and tries it out.

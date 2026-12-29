@@ -36,13 +36,17 @@ jobs:
 
       - uses: ./.github/actions/native
 
-      - name: Build and check
+      - name: Build
+        run: bash .github/check-build.sh build
+
+      - name: Check
         run: |
-          dotnet build SidMixMe.slnx -c Release
-          dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll
-          dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --mix
+          dotnet "$SIDMIXME_CHECKS_DLL"
+          dotnet "$SIDMIXME_CHECKS_DLL" --mix
 
       - name: Package
+        env:
+          ArtifactsPath: ${{ env.SIDMIXME_BUILD }}/package-build
         run: bash scripts/package.sh
 
       # Unpacks it, exports a mix in every format with it and starts the window.
@@ -55,6 +59,10 @@ jobs:
           else
             bash scripts/try-package.sh "$PWD/artifacts/pictures/$RUNNER_OS-$RUNNER_ARCH.png"
           fi
+
+      - name: Remove the shared build
+        if: always() && env.SIDMIXME_BUILD != ''
+        run: bash .github/check-build.sh clean
 
       - uses: actions/upload-artifact@v7
         with:

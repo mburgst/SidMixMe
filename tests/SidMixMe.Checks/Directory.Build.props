@@ -1,0 +1,11 @@
+<Project>
+  <Import Project="../../Directory.Build.props" />
+
+  <!-- Preserve the solution's existing DLL path. Give the launcher its own
+       NuGet and output directories. An explicit artifacts path takes precedence. -->
+  <PropertyGroup Condition="'$(ArtifactsPath)' == ''">
+    <_LauncherSubdir Condition="'$([MSBuild]::EnsureTrailingSlash($(MSBuildProjectDirectory)))' == '$(MSBuildThisFileDirectory)'">launcher/</_LauncherSubdir>
+    <BaseOutputPath Condition="'$(BaseOutputPath)' == ''">$(MSBuildThisFileDirectory)bin/$(_LauncherSubdir)</BaseOutputPath>
+    <BaseIntermediateOutputPath Condition="'$(BaseIntermediateOutputPath)' == ''">$(MSBuildThisFileDirectory)obj/$(_LauncherSubdir)</BaseIntermediateOutputPath>
+  </PropertyGroup>
+</Project>

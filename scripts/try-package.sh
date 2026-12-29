@@ -7,7 +7,6 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PICTURE="${1:-}"
-CHECKS=(dotnet "$ROOT_DIR/tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll")
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 archive="$(ls -t "$ROOT_DIR"/artifacts/release/SidMixMe-* | head -1)"
@@ -19,6 +18,15 @@ case "$(uname -s)" in
           powershell.exe -NoProfile -Command "Expand-Archive -Path '$(cygpath -m "$archive")' -DestinationPath '$WORK'"
           program="$(echo "$WORK"/SidMixMe-*/SidMixMe.exe)" ;;
 esac
+
+# Use the job or solution build when available. Otherwise the two checks
+# share a private build that expires with the unpacked package.
+checks="${SIDMIXME_CHECKS_DLL:-$ROOT_DIR/tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll}"
+if [ -z "${SIDMIXME_CHECKS_DLL:-}" ] && [ ! -f "$checks" ]; then
+  dotnet build "$ROOT_DIR/tests/SidMixMe.Checks/Worker" -c Release --artifacts-path "$WORK/checks"
+  checks="$WORK/checks/bin/SidMixMe.Checks/release/SidMixMe.Checks.dll"
+fi
+CHECKS=(dotnet "$checks")
 export SIDMIXME_DIR="$WORK/data"
 "${CHECKS[@]}" --sample "$WORK/sample"
 for kind in wav flac mp3; do

@@ -9,7 +9,7 @@
     <NativeBridgeDir>$(MSBuildThisFileDirectory)native/out/$(NativeBridgeOs)/</NativeBridgeDir>
   </PropertyGroup>
 
-  <Target Name="CopyNativeBridge" AfterTargets="Build" Condition="'$(OutputType)' != 'Library'">
+  <Target Name="CopyNativeBridge" AfterTargets="Build" Condition="'$(OutputType)' != 'Library' and '$(ChecksLauncher)' != 'true'">
     <CallTarget Targets="CopyNativeBridgeToOutput" />
   </Target>
 
@@ -28,7 +28,7 @@
              Text="No native bridge in $(NativeBridgeDir). Run scripts/build-native-msys2.sh (Windows) or build-native-unix.sh, then build again." />
   </Target>
 
-  <Target Name="PublishNativeBridge" AfterTargets="Publish" Condition="'$(OutputType)' != 'Library'">
+  <Target Name="PublishNativeBridge" AfterTargets="Publish" Condition="'$(OutputType)' != 'Library' and '$(ChecksLauncher)' != 'true'">
     <ItemGroup>
       <NativeBridgePublishFile Include="$(NativeBridgeDir)*" />
     </ItemGroup>
