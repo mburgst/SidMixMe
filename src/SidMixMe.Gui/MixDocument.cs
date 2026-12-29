@@ -223,7 +223,16 @@ internal sealed class MixDocument : IDisposable
         clip.Start = Math.Max(0, start ?? (last is null ? 0 : MixPlan.EndOf(last) - overlap));
         clip.Lane = lane ?? (last is null ? 0 : last.Lane == 0 ? 1 : 0);
         clip.Colour = Colours.Next(Mix);
-        Edit(() => Mix.Clips.Add(clip));
+        Edit(() =>
+        {
+            if (clip.SourceId is { } source && !Mix.Clips.Any(c => c.SourceId == source) &&
+                Mix.Setlist.Find(c => c.Id == source) is { } entry)
+            {
+                Mix.AppliedSetlist ??= new(Mix.Options, []);
+                Mix.AppliedSetlist.Choices[source] = SetlistChoice.Of(entry);
+            }
+            Mix.Clips.Add(clip);
+        });
         Select(clip);
         if (clip.Bpm is null && clip.Key is null)
             _ = Analyse(clip, newSong: true);
@@ -519,7 +528,12 @@ internal sealed class MixDocument : IDisposable
     {
         Edit(() =>
         {
-            if (clip is null) Mix.Options = Options with { MedianTempo = false };
+            if (clip is null)
+            {
+                Mix.Options = Options with { MedianTempo = false };
+                if (Mix.AppliedSetlist is { Options: { } used } state)
+                    Mix.AppliedSetlist = state with { Options = used with { MedianTempo = false } };
+            }
             Blend.ResetTempo(Mix, clip is null ? [.. Mix.Clips] : [clip], Options.Blend);
         });
         Failed?.Invoke(clip is null ? "Every tune has its original tempo again." : clip.Bpm is double bpm ? $"{clip.Title} runs at its original {bpm:F1} BPM again." : $"{clip.Title} has its original tempo again.");
@@ -560,7 +574,16 @@ internal sealed class MixDocument : IDisposable
     {
         int done = 0, all = Math.Max(0, Mix.Clips.Count - 1);
         if (all > 0)
-            Edit(() => done = Blend.All(Mix, Options.Blend));
+            Edit(() =>
+            {
+                done = Blend.All(Mix, Options.Blend);
+                // This applies the blending options, but it does not redo trims or levelling.
+                if (Mix.AppliedSetlist is { Options: { } used } state)
+                    Mix.AppliedSetlist = state with { Options = Options with
+                    {
+                        MostSeconds = used.MostSeconds, TargetSeconds = used.TargetSeconds, LevelVolumes = used.LevelVolumes
+                    } };
+            });
         Failed?.Invoke(all == 0 ? "Blending takes two tunes or more." : $"{done} of {all} transitions blended.{LargeChanges(Mix.Clips)}");
     }
 
@@ -681,7 +704,11 @@ internal sealed class MixDocument : IDisposable
         {
             (clip.Bpm, clip.FirstBeat, clip.GridByHand) = (bpm, first, byHand);
             if (clip.SourceId is { } source && Mix.Setlist.Find(c => c.Id == source && c.Song == clip.Song && c.File == clip.File) is { } entry)
+            {
                 (entry.Bpm, entry.FirstBeat, entry.GridByHand) = (bpm, first, byHand);
+                if (Mix.AppliedSetlist is { } state && state.Choices.GetValueOrDefault(source) is { } used)
+                    state.Choices[source] = used with { ManualTempo = byHand ? bpm : null, Origin = byHand ? first : 0 };
+            }
         });
     }
 

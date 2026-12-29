@@ -158,11 +158,16 @@ internal static class ProjectRepair
         {
             foreach (var (clip, found) in links)
             {
-                if (clip.Md5 != found.Md5)
+                if (clip.Md5 is not null && !string.Equals(clip.Md5, found.Md5, StringComparison.OrdinalIgnoreCase))
                 {
+                    // This is a confirmed different file, not just a moved one.
+                    // Keep the user's grid and automation, refresh measured facts.
                     clip.Analysis = null;
+                    if (!clip.GridByHand) (clip.Bpm, clip.FirstBeat) = (null, 0);
+                    (clip.Key, clip.Tuning) = (null, 0);
                     clip.Author = found.Header.Author;
                     clip.Title = found.Header.Title.Length > 0 ? found.Header.Title : Path.GetFileNameWithoutExtension(found.File);
+                    while (clip.Tracks.Count < found.Header.Chips * Clip.TracksPerChip) clip.Tracks.Add(new());
                 }
                 (clip.File, clip.Md5) = (found.File, found.Md5);
             }

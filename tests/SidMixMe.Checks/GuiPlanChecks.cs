@@ -55,6 +55,8 @@ internal static partial class GuiChecks
         Activate(grid, "Apply");
         Check("the grid adjustment reaches the linked entry", selected.GridByHand &&
             Math.Abs(selected.FirstBeat - oldBeat - 0.01) < 1e-8 && document.Mix.Setlist[0].FirstBeat == selected.FirstBeat);
+        Check("a shared beat edit leaves only the pending project choices",
+            SetlistLinks.Of(document.Mix, Blend.Transitions(document.Mix)) is { OptionsChanged: true, Pending: 0 });
         document.Undo();
         Check("grid and linked entry restore with one undo", document.Mix.Clips[0].FirstBeat == oldBeat && !document.Mix.Clips[0].GridByHand);
         Check("undo also restores derived timeline analysis for smart transitions",

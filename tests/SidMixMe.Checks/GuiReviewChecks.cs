@@ -36,7 +36,14 @@ internal static partial class GuiChecks
         timeline.ZoomToFit();
         int count = document.Mix.Clips.Count;
         var last = document.Mix.Setlist[^1];
-        _window.RevealListed(last.Id);
+        var target = list.ContainerFromIndex(list.ItemCount - 1)!;
+        var at = target.TranslatePoint(new Point(61, 8), _window)!.Value;
+        _window.MouseMove(at);
+        for (int i = 0; i < 2; i++)
+        {
+            _window.MouseDown(at, MouseButton.Left);
+            _window.MouseUp(at, MouseButton.Left);
+        }
         Check("the correct duplicate is revealed without appending another clip", document.Mix.Clips.Count == count &&
             document.Selected?.SourceId == last.Id && document.Snapshot == initial);
         document.Edit(() => last.MaxSeconds = 12);
@@ -71,7 +78,20 @@ internal static partial class GuiChecks
         Part<CheckBox>(review, "HideChecked").IsChecked = true;
         Check("checked transitions can be hidden", pairs.ItemCount == 1);
         Picture("52-guided", review);
+        Part<CheckBox>(review, "HideChecked").IsChecked = false;
+        pairs.SelectedIndex = 0;
+        Activate(review, "Edit…");
+        Wait(0.2);
+        var editor = review.OwnedWindows.OfType<TransitionWindow>().Single();
+        Part<ComboBox>(editor, "TransitionPreset").SelectedItem = "Echo Out";
+        Activate(editor, "Apply");
+        Check("editing an approved pair updates its score and reopens it for listening",
+            WaitFor(() => !editor.IsVisible && Part<Button>(review, "ApproveTransition").Content as string == "Mark checked", 3)
+            && document.Mix.Clips[0].FadeOut?.Echo == true
+            && !TransitionReview.Approved(document.Mix, Blend.Transitions(document.Mix)[0]));
         Activate(review, "Close");
+        document.Undo();
+        Check("undoing the edit restores the earlier approval", TransitionReview.Approved(document.Mix, Blend.Transitions(document.Mix)[0]));
         document.Undo();
         Check("a check is one undo step and hearing leaves all curves intact", document.Snapshot == initial);
     }

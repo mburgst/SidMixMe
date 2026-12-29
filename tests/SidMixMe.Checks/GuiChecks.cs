@@ -714,6 +714,8 @@ internal static partial class GuiChecks
         Press("BlendAllButton");
         Check("Blend all targets 120 BPM and offers a global reset",
             clips.All(c => c.Bpm * c.Speed is > 119 and < 121) && Named<Button>("AllTemposButton").IsEnabled);
+        Check("applying the median clears the pending project setting",
+            !SetlistLinks.Of(document.Mix, Blend.Transitions(document.Mix)).NeedsUpdate);
         timeline.Focus();
         Key(PhysicalKey.R, RawInputModifiers.Shift);
         Check("Shift+R resets the entire mix and returns to Glide, even without a selection",

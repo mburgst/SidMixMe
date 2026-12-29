@@ -77,6 +77,13 @@ internal static class BridgeRepairChecks
             try { ProjectRepair.Prepare(issues, replaced)(); }
             catch (InvalidDataException) { stale = true; }
             check("repair refuses a candidate changed after preview", stale && replaced.Clips[0].Md5 == MixFile.Md5Of(sid));
+            replaced.Clips[0].GridByHand = true;
+            replaced.Clips[0].Bpm = replaced.Setlist[0].Bpm = 115;
+            issue.Selection = RepairCandidate.Read(same);
+            ProjectRepair.Prepare(issues, replaced)();
+            check("confirmed replacements refresh measured facts but retain a hand-edited grid",
+                replaced.Clips[0].Bpm == 115 && replaced.Setlist[0].Bpm is null &&
+                replaced.Tunes.All(c => c.Md5 == MixFile.Md5Of(changed) && c.File == same));
             var legacy = new SourceProblem(file, null, [1], false);
             var nested = new SourceProblem(Path.Combine(old, "sub", "next.sid"), null, [2], false);
             Directory.CreateDirectory(Path.Combine(moved, "sub"));
