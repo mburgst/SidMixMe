@@ -32,6 +32,7 @@ internal sealed partial class MainWindow
             times.Children.Add(choice);
         }
         var error = new TextBlock { Foreground = Brush.Parse(Colours.Bad), IsVisible = false, TextWrapping = TextWrapping.Wrap };
+        field.TextChanging += (_, _) => error.IsVisible = false;
         var apply = new Button { Content = "Apply", IsDefault = true, Classes = { "accent" } };
         var off = new Button { Content = "No target" };
         void Set(int seconds)
@@ -150,7 +151,7 @@ internal sealed partial class MainWindow
             {
                 new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
                 grid,
-                new TextBlock { Text = difference.Trim(), IsVisible = difference != "", TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = difference.TrimStart(' ', '·'), IsVisible = difference != "", TextWrapping = TextWrapping.Wrap },
                 list,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { current, proposed, stop } },
                 status, DialogButtons(dialog, "Cancel", use)

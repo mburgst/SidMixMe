@@ -114,7 +114,7 @@ internal sealed partial class MainWindow
             phaseRow.Children.Add(button);
         }
         phaseRow.Children.Add(phase);
-        bpm.TextChanged += (_, _) =>
+        bpm.TextChanging += (_, _) =>
         {
             touched = true;
             auto = auto && bpm.Text == clip.Analysis?.Bpm?.ToString("0.#####");

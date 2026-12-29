@@ -26,7 +26,7 @@ internal sealed class DraftLoop : IDisposable
     {
         _from = Math.Max(0, from);
         _to = Math.Min(AutoMix.Duration(mix.Clips), to);
-        if (_to - _from < 0.05) { Status?.Invoke("This selection is too short to loop."); return; }
+        if (_to - _from < 0.05) { Stop(); Status?.Invoke("This selection is too short to loop."); return; }
         _mix = new Mix { Gain = mix.Gain, Clips = [.. mix.Clips.Where(c => c.Start < _to && MixPlan.EndOf(c) > _from)] };
         if (mix.Clips.Any(c => c.Solo)) _mix.Clips.RemoveAll(c => !c.Solo);
         _click = click;
@@ -39,7 +39,7 @@ internal sealed class DraftLoop : IDisposable
 
     private void Refresh()
     {
-        ClipSound[] sounds = [.. _mix.Clips.Select(_document.Stems.Peek)];
+        ClipSound[] sounds = [.. _mix.Clips.Select(_document.Stems.Get)];
         if (sounds.FirstOrDefault(c => c.Error is not null) is { } failed)
         {
             Stop();
@@ -48,6 +48,7 @@ internal sealed class DraftLoop : IDisposable
         }
         if (sounds.Length == 0 || sounds.Any(c => c.Sound is null))
         {
+            _last = [];
             _document.Player.Stop();
             Status?.Invoke(sounds.Length == 0 ? "No audible tune here." : "Preparing preview…");
             return;

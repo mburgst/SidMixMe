@@ -389,15 +389,22 @@ internal sealed class MixDocument : IDisposable
 
     private void RestoreAnalysis(bool undo = false)
     {
-        foreach (Clip clip in Mix.Setlist.Concat(Mix.Clips.Where(c => c.Bpm is null && c.Key is null)))
+        // Confidence and voice roles are derived data, so they are absent from
+        // saved projects and undo snapshots even when the tune has a BPM.
+        foreach (var list in new[] { Mix.Setlist, Mix.Clips })
+        foreach (Clip clip in list)
+        {
+            bool factsOnly = list == Mix.Clips && (clip.Bpm is not null || clip.Key is not null);
             if (undo && Facts.Peek(clip) is { } known)
             {
                 clip.Analysis = known;
+                if (factsOnly) continue;
                 if (clip.Bpm is null) (clip.Bpm, clip.FirstBeat) = (known.Bpm, known.FirstBeat);
                 if (clip.Key is null) (clip.Key, clip.Tuning) = (known.Key, known.Tuning);
             }
             else if (File.Exists(clip.File))
-                _ = Analyse(clip);
+                _ = Analyse(clip, factsOnly: factsOnly);
+        }
     }
 
     private async Task<TuneAnalysis> FindTempo(Source key)
@@ -411,7 +418,7 @@ internal sealed class MixDocument : IDisposable
     }
 
     /// <summary>Share pending work between duplicate tunes, undo and Make the mix.</summary>
-    private async Task Analyse(Clip clip, bool newSong = false)
+    private async Task Analyse(Clip clip, bool newSong = false, bool factsOnly = false)
     {
         var key = AnalysisKey(clip);
         bool notify = false;
@@ -430,6 +437,7 @@ internal sealed class MixDocument : IDisposable
             bool clean = !IsModified;
             var before = (current.Bpm, current.FirstBeat, current.Key, current.Tuning);
             current.Analysis = found;
+            if (factsOnly) return;
             if (newSong && !current.GridByHand && current.Bpm is null && found.ContentId is { } hash
                 && _settings.Grids.TryGetValue(SavedGrid.Key(hash, current.Song), out var saved))
                 (current.Bpm, current.FirstBeat, current.GridByHand) = (saved.Bpm, saved.FirstBeat, true);

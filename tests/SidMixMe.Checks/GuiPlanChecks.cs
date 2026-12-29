@@ -52,6 +52,8 @@ internal static partial class GuiChecks
             Math.Abs(selected.FirstBeat - oldBeat - 0.01) < 1e-8 && document.Mix.Setlist[0].FirstBeat == selected.FirstBeat);
         document.Undo();
         Check("grid and linked entry restore with one undo", document.Mix.Clips[0].FirstBeat == oldBeat && !document.Mix.Clips[0].GridByHand);
+        Check("undo also restores derived timeline analysis for smart transitions",
+            WaitFor(() => document.Mix.Clips.All(c => c.Analysis is not null), 120));
         Check("the sort command becomes available", WaitFor(() => Named<Button>("SortButton").IsEnabled, 120));
         long revision = document.Revision;
         string order = string.Join(",", document.Mix.Setlist.Select(c => c.Id));
