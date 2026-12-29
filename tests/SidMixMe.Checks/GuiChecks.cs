@@ -276,6 +276,8 @@ internal static partial class GuiChecks
         });
         timeline.ZoomToFit();
         Clip a = document.Mix.Clips[0], b = document.Mix.Clips[1];
+        Check("shortening a tune refreshes the analysis for its new duration",
+            (document.IsAnalysing(a) || a.Analysis is not null) && (document.IsAnalysing(b) || b.Analysis is not null));
         Check($"the second tune overlaps the first (at {b.Start:F1} s, first ends {MixPlan.EndOf(a):F1} s)", b.Lane == 1 && b.Start < MixPlan.EndOf(a));
         Wait(0.5);
         Picture("2-rendering");
@@ -314,8 +316,10 @@ internal static partial class GuiChecks
                 Enumerable.Range(0, 4).All(t => final.Track(t).StartsWith(early4[t])));
             Check($"rate {earlyRate:F2}, finally {final.SamplesPerSecond:F2}", Math.Abs(earlyRate - final.SamplesPerSecond) < 1.5);
         }
-        WaitFor(() => !document.IsAnalysing(document.Mix.Clips[0]) && !document.IsAnalysing(document.Mix.Clips[1]), 120);
+        Check("the updated analysis completes for both shortened tunes", WaitFor(() =>
+            a.Analysis is { MusicEnd: <= 60.1 } && b.Analysis is { MusicEnd: <= 60.1 }, 120));
         Check($"beat and key: {a.Bpm:F2} {a.Key}, {b.Bpm:F2} {b.Key}", a.Bpm is not null && b.Bpm is not null);
+        if (a.Bpm is null || b.Bpm is null) return;
         Picture("3-two-tunes");
 
         // Placing: drag the second tune by its title.

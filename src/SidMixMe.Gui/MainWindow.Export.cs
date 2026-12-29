@@ -49,6 +49,7 @@ internal sealed partial class MainWindow
             TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft), FontSize = 12
         });
         var error = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Bad) };
+        year.TextChanged += (_, _) => error.IsVisible = false;
         var start = new Button { Content = "Export", Classes = { "accent" }, IsDefault = true };
         start.Click += (_, _) =>
         {

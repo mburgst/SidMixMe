@@ -99,7 +99,14 @@ internal sealed class MixDocument : IDisposable
     // ---- editing -------------------------------------------------------------
 
     /// <summary>Starts a change that comes in many steps, such as dragging; it is undone as one.</summary>
-    public void Begin() => _before ??= Snapshot;
+    public void Begin()
+    {
+        if (_before is not null) return;
+        _before = Snapshot;
+        _sourcesBefore = [.. Mix.Tunes.Select(c => (c, AnalysisKey(c)))];
+    }
+
+    private (Clip Clip, Source Key)[] _sourcesBefore = [];
 
     /// <summary>To be called after each step.</summary>
     public void Touch()
@@ -130,6 +137,17 @@ internal sealed class MixDocument : IDisposable
             _redo.Clear();
         }
         _before = null;
+        // A length, song or chip change invalidates both a completed measurement
+        // and any analysis still running for the old source. Queue the new key
+        // once per edit, after the last drag event, and only for surviving clips.
+        HashSet<Clip>? live = null;
+        foreach (var (clip, key) in _sourcesBefore)
+            if (AnalysisKey(clip) != key && (live ??= Mix.Tunes.ToHashSet()).Contains(clip))
+            {
+                clip.Analysis = null;
+                _ = Analyse(clip);
+            }
+        _sourcesBefore = [];
         RefreshPlan();
     }
 
@@ -147,6 +165,7 @@ internal sealed class MixDocument : IDisposable
             return;
         Mix = Mix.FromJson(_before);
         _before = null;
+        _sourcesBefore = [];
         RestoreAnalysis(undo: true);
         Touch();
     }
@@ -365,7 +384,6 @@ internal sealed class MixDocument : IDisposable
             foreach (Track track in clip.Tracks)
                 (track.Loop, track.Volume) = (null, new Curve());
         });
-        _ = Analyse(clip);
     });
 
     private readonly record struct Source(string File, int Song, double Length, ChipSound? Sound);
