@@ -10,8 +10,12 @@ internal sealed record LibraryCriteria(int View = 0, string Composer = "", int? 
 }
 
 /// <summary>One snapshot per search. Filter the entire index before ranking the first page.</summary>
-internal sealed class LibrarySearch(Settings settings, TuneFacts facts)
+internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page = 0, HashSet<string>? attempted = null)
 {
+    public const int PageSize = 400;
+    public const int BatchSize = 200;
+    public int Page { get; set; } = page;
+    public int Total { get; set; }
     public LibraryCriteria Criteria { get; } = settings.Library;
     public string[] Personal { get; } = settings.Library.View switch
     {
@@ -32,7 +36,7 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts)
         string file = FullPath(tune, root);
         if (facts.Get(file, Songs.GetValueOrDefault(file)) is not { } fact)
         {
-            if (Pending.Count < 200) Pending.Add(file);
+            if (Pending.Count < BatchSize && attempted?.Contains(file) != true) Pending.Add(file);
             Unknown++;
             return false;
         }

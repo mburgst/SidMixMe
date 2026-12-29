@@ -9,7 +9,10 @@ public static partial class AutoMix
 {
     private const int BeatsPerBar = 4;
 
-    public static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, AutoMixOptions options)
+    public static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, AutoMixOptions options, CancellationToken cancel = default)
+        => Plan(setlist, options, null, 0, cancel);
+
+    private static (List<Clip> Clips, int Blended) BuildOnce(IReadOnlyList<Clip> setlist, AutoMixOptions options)
     {
         var result = Build(setlist, [.. setlist.Select(End)], options.MostSeconds, options.Blend);
         Level(result.Clips, options);

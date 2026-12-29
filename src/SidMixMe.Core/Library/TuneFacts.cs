@@ -15,7 +15,9 @@ public sealed class TuneFacts : IDisposable
     {
         public readonly string Content = content;
         public readonly int Start = start;
-        public readonly ConcurrentDictionary<int, TuneFact> Known = new();
+        // Most files contain just one song. Avoid one lock per logical CPU for
+        // each of tens of thousands of tune entries.
+        public readonly ConcurrentDictionary<int, TuneFact> Known = new(1, 1);
     }
 
     private sealed record Request(string File, int Song);
@@ -30,12 +32,16 @@ public sealed class TuneFacts : IDisposable
     private Request? _selected;
 
     public event Action<string>? Found;
+    public Func<string, int, double?>? SavedBpm { get; set; }
+    internal LibraryScan Scanner { get; }
+    internal volatile bool BrowserBusy;
 
     public TuneFacts(StemService stems, Func<byte[], int, double> length, CancellationToken cancel)
     {
         _stems = stems;
         _length = length;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        Scanner = new LibraryScan(MeasureSong, _stop.Token);
         _thread = new Thread(Run) { IsBackground = true, Name = "SidMixMe browser analysis", Priority = ThreadPriority.BelowNormal };
         _thread.Start();
     }
@@ -58,8 +64,21 @@ public sealed class TuneFacts : IDisposable
         _wake.Set();
     }
 
-    public TuneFact? Get(string file, int song = 0) => _songs.TryGetValue(file, out Songs? index)
-        ? index.Known.GetValueOrDefault(song == 0 ? index.Start : song) : null;
+    public TuneFact? Get(string file, int song = 0)
+    {
+        if (!_songs.TryGetValue(file, out Songs? index)) return null;
+        if (song == 0) song = index.Start;
+        var known = index.Known.GetValueOrDefault(song);
+        return SavedBpm?.Invoke(index.Content, song) is double bpm ? new(bpm, known?.Key) : known;
+    }
+
+    private async Task<bool> MeasureSong(string file, byte[] data, int song)
+    {
+        await _cache.Loaded.ConfigureAwait(false);
+        bool reused = true;
+        await Read(file, song, null, null, false, data, () => reused = false)!.ConfigureAwait(false);
+        return reused;
+    }
 
     /// <summary>For undo inside the same document. Opening a file and building
     /// the mix always recheck its bytes through Analyse.</summary>
@@ -71,10 +90,11 @@ public sealed class TuneFacts : IDisposable
     internal Task<TuneAnalysis> Analyse(string file, int song, double length, ChipSound? sound) =>
         Read(file, song, length, sound?.Reduced, false)!;
 
-    private Task<TuneAnalysis>? Read(string file, int song, double? length, ChipSound? sound, bool cachedOnly)
+    private Task<TuneAnalysis>? Read(string file, int song, double? length, ChipSound? sound, bool cachedOnly,
+        byte[]? provided = null, Action? scanned = null)
     {
         _stop.Token.ThrowIfCancellationRequested();
-        byte[] data = StemService.ReadSid(file);
+        byte[] data = provided ?? StemService.ReadSid(file);
         int start = SidFile.Parse(data).StartSong;
         if (song == 0) song = start;
         string hash = _stems.Identify(file, data);
@@ -86,7 +106,10 @@ public sealed class TuneFacts : IDisposable
         var recording = new Lazy<Task<SidRecording>>(() => _stems.Record(file, song, length ?? scan, data));
         async Task<TuneAnalysis> FindGrid()
         {
-            SidRecording source = await recording.Value.ConfigureAwait(false);
+            scanned?.Invoke();
+            // A whole-folder scan must not evict playback recordings from RAM.
+            SidRecording source = provided is null ? await recording.Value.ConfigureAwait(false)
+                : _stems.RecordForScan(data, song, scan, _stop.Token);
             _stop.Token.ThrowIfCancellationRequested();
             long until = source.StartCycle + (long)Math.Round(scan * source.CpuHz);
             return TuneAnalysis.Of(source.With(source.Writes, Math.Min(until, source.EndCycle)));
@@ -133,6 +156,7 @@ public sealed class TuneFacts : IDisposable
         while (!_stop.IsCancellationRequested)
         {
             Request[] wanted = _wanted;
+            BrowserBusy = wanted.Length > 0;
             for (int i = 0; i < wanted.Length; i++)
             {
                 if (_stop.IsCancellationRequested || wanted != _wanted) break;
@@ -144,6 +168,7 @@ public sealed class TuneFacts : IDisposable
                     Scan(known.Current.File, known.Current.Song, cachedOnly: true);
                 Scan(wanted[i].File, wanted[i].Song);
             }
+            BrowserBusy = false;
             while (!_stop.IsCancellationRequested && wanted == _wanted)
             {
                 if (Interlocked.Exchange(ref _selected, null) is { } song)
@@ -159,6 +184,7 @@ public sealed class TuneFacts : IDisposable
     public void Dispose()
     {
         _stop.Cancel();
+        Scanner.Dispose();
         _wake.Set();
         if (_thread.Join(3000))
             _wake.Dispose();

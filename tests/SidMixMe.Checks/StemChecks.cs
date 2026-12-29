@@ -39,6 +39,8 @@ internal static class StemChecks
             check("two workers take the playing and next tunes first, split clips share a job",
                 stems.Status is { Total: 5, Running: 2, Queued: 3 } &&
                 stems.Inspect(clips[2]).Sound is { IsLive: true } && stems.Inspect(clips[3]).Sound is { IsLive: true });
+            check("timeline inspection reads the prepared original without a new job",
+                stems.InspectTimeline(clips[2], out var original).Sound == original && original is not null && stems.Status.Total == 5);
             export = stems.FinalSounds(mix.Clips, null, timeout.Token);
             stems.Keep([]);
             check("timeline edits cannot cancel jobs used by export", stems.Status.Total == 5);
@@ -52,6 +54,10 @@ internal static class StemChecks
         check("the exported sounds are complete and the old jobs can be forgotten",
             sounds.All(s => s.IsFinal && s.Sound is { IsLive: false }) && stems.Status.Total == 0);
         MixPlan plan = MixPlan.FromSounds(mix, sounds);
+        var waves = sounds[0].Sound!;
+        check("cached waveform levels reproduce all partial-block peak ranges",
+            Enumerable.Range(0, waves.Peaks[0].Length).All(from =>
+                waves.RangePeak(0, from, waves.Peaks[0].Length) == waves.Peaks[0].Skip(from).Max()));
         var block = new float[1024];
         new MixRenderer(Player.SampleRate).Render(plan, 1000, block);
         check("a plan still reads its mapped samples after eviction", block.Any(v => Math.Abs(v) > 0.001));

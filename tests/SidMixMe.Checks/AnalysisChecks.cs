@@ -8,6 +8,7 @@ internal static class AnalysisChecks
 {
     internal static async Task Run(Action<string, bool> check, string folder, StemService stems)
     {
+        await LibraryScanChecks.Run(check, folder, stems);
         const int rate = LoudnessMeter.Rate;
         static short[] Tone(double amplitude, int hz, int silent = 0)
         {

@@ -13,6 +13,8 @@ internal sealed class Settings
     public bool MedianTempo { get; set; }
     public int MaxTempoPercent { get; set; }
     public bool LevelVolumes { get; set; }
+    public bool SmartTransitions { get; set; }
+    public System.Collections.Concurrent.ConcurrentDictionary<string, SavedGrid> Grids { get; set; } = new();
     public int CacheGiB { get; set; } = 20;
     public string OutputDevice { get; set; } = "";
     public string OutputDeviceName { get; set; } = "";
@@ -34,6 +36,7 @@ internal sealed class Settings
     public int MostSeconds { get; set; } = 180;
     public bool FittingFirst { get; set; }
     public string LastSearch { get; set; } = "";
+    public SidMixMe.Library.ScanRequest? BackgroundScan { get; set; }
     public LibraryCriteria Library { get; set; } = new();
     public List<string> Favourites { get; set; } = [];
     public List<string> ListeningHistory { get; set; } = [];
@@ -53,9 +56,9 @@ internal sealed class Settings
     [System.Text.Json.Serialization.JsonIgnore]
     public Mixing.AutoMixOptions Defaults
     {
-        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes);
-        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes) =
-            (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent, value.LevelVolumes);
+        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions);
+        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions) =
+            (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent, value.LevelVolumes, value.SmartTransitions);
     }
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
@@ -70,6 +73,9 @@ internal sealed class Settings
         if (!settings.Defaults.IsValid)
             settings.Defaults = new();
         settings.Folders ??= [];
+        settings.Grids ??= new();
+        foreach (var (key, grid) in settings.Grids)
+            if (grid is not { IsValid: true }) settings.Grids.TryRemove(key, out _);
         settings.Library ??= new();
         settings.Songs ??= [];
         settings.LastSearch ??= "";

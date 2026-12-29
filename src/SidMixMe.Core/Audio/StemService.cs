@@ -111,6 +111,8 @@ public sealed class StemService : IDisposable
     }
 
     private readonly record struct Keys(string Original, string Requested, bool Arranged);
+    private sealed record Prepared(Keys Keys);
+    private readonly ConditionalWeakTable<Clip, Prepared> _prepared = new();
 
     private Keys KeysOf(Clip clip)
     {
@@ -128,6 +130,37 @@ public sealed class StemService : IDisposable
 
     /// <summary>Report an existing preview, exact sound or error without queueing anything.</summary>
     public ClipSound Inspect(Clip clip) => SoundOf(clip, Request.Inspect);
+
+    /// <summary>A paint callback uses just the keys registered with the plan. No filesystem
+    /// metadata, directory enumeration, shape serialisation or job submission on this path.</summary>
+    internal ClipSound InspectTimeline(Clip clip, out StemSet? original)
+    {
+        lock (_gate)
+        {
+            if (!_prepared.TryGetValue(clip, out Prepared? prepared))
+            {
+                original = null;
+                return new(null, false, false, 0, null);
+            }
+            Keys keys = prepared.Keys;
+            original = _jobs.TryGetValue(keys.Original, out Job? job) ? job.Result ?? job.Live : null;
+            return RequestSound(clip, keys, Request.Inspect);
+        }
+    }
+
+    /// <summary>Allow a retry after a transient decoder, disk or source error.</summary>
+    public void RetryFailed()
+    {
+        lock (_gate)
+        {
+            foreach (var (key, job) in _jobs)
+            {
+                if (job.Error is null && job.Original?.Error is null || _exports.ContainsKey(key)) continue;
+                _pending.Remove(job);
+                _jobs.Remove(key);
+            }
+        }
+    }
 
     private ClipSound SoundOf(Clip clip, Request request)
     {
@@ -154,7 +187,10 @@ public sealed class StemService : IDisposable
             foreach (Job job in _jobs.Values)
                 job.Places.Clear();
             for (int i = 0; i < clips.Count; i++)
+            {
+                _prepared.AddOrUpdate(clips[i], new Prepared(keys[i]));
                 sounds[i] = RequestSound(clips[i], keys[i], preview ? Request.Preview : Request.Final, timeline[i]);
+            }
             StartWorkers();
         }
         return sounds;
@@ -229,15 +265,34 @@ public sealed class StemService : IDisposable
     internal async Task<ClipSound[]> FinalSounds(IReadOnlyList<Clip> clips, Action<double>? progress, CancellationToken cancel)
     {
         cancel.ThrowIfCancellationRequested();
-        Keys[] keys = [.. clips.Select(KeysOf)];
-        HashSet<string> pinned = [.. keys.SelectMany(k => new[] { k.Original, k.Requested })];
+        // Pin already prepared jobs synchronously. A concurrent edit can now release
+        // timeline resources without cancelling an export in the verification stage.
+        HashSet<string> pinned = [];
+        void Pin(Keys pair)
+        {
+            if (pinned.Add(pair.Original)) _exports[pair.Original] = _exports.GetValueOrDefault(pair.Original) + 1;
+            if (pinned.Add(pair.Requested)) _exports[pair.Requested] = _exports.GetValueOrDefault(pair.Requested) + 1;
+        }
         lock (_gate)
         {
-            foreach (string key in pinned)
-                _exports[key] = _exports.GetValueOrDefault(key) + 1;
+            foreach (Clip clip in clips)
+                if (_prepared.TryGetValue(clip, out Prepared? prepared)) Pin(prepared.Keys);
         }
         try
         {
+            // Re-identify source bytes even if a replacement kept its timestamp and
+            // size. This also keeps slow storage off the caller's thread.
+            Keys[] keys = await Task.Run(() =>
+            {
+                foreach (string path in clips.Select(c => c.File).Distinct())
+                {
+                    cancel.ThrowIfCancellationRequested();
+                    Identify(path, ReadSid(path));
+                }
+                return clips.Select(KeysOf).ToArray();
+            }, cancel).ConfigureAwait(false);
+            lock (_gate)
+                foreach (Keys key in keys) Pin(key);
             var sounds = new ClipSound[clips.Count];
             while (true)
             {
@@ -253,7 +308,7 @@ public sealed class StemService : IDisposable
                 if (sounds.All(s => s.IsFinal))
                     return sounds;
                 progress?.Invoke(sounds.Average(s => s.IsFinal ? 1 : s.Progress));
-                await Task.Delay(100, cancel);
+                await Task.Delay(100, cancel).ConfigureAwait(false);
             }
         }
         finally
@@ -409,6 +464,9 @@ public sealed class StemService : IDisposable
     private string RecordingKey(string file, int song, double length) => $"{Fingerprint(file)}-{song}-{Text(length)}";
 
     public Task<SidRecording> Record(string file, int song, double length) => Record(file, song, length, null);
+
+    internal SidRecording RecordForScan(byte[] data, int song, double seconds, CancellationToken cancel) =>
+        SidRecording.Record(data, song, seconds, _roms, cancel);
 
     // An analysis has already read and identified the SID. Record precisely those bytes.
     internal Task<SidRecording> Record(string file, int song, double length, byte[]? data)

@@ -40,6 +40,7 @@ internal sealed class MixDocument : IDisposable
             Changed?.Invoke();
         };
         Facts = new TuneFacts(Stems, (data, song) => SongLength(settings, data, song), _closing.Token);
+        Facts.SavedBpm = (hash, song) => settings.Grids.GetValueOrDefault(SavedGrid.Key(hash, song))?.Bpm;
         // The first tune would otherwise wait for the list of lengths to be read, and for
         // everything that .NET prepares when it is used for the first time.
         Task.Run(() =>
@@ -145,7 +146,7 @@ internal sealed class MixDocument : IDisposable
             if (AnalysisKey(clip) != key && (live ??= Mix.Tunes.ToHashSet()).Contains(clip))
             {
                 clip.Analysis = null;
-                _ = Analyse(clip);
+                _ = Analyse(clip, newSong: clip.Song != key.Song);
             }
         _sourcesBefore = [];
         RefreshPlan();
@@ -225,7 +226,7 @@ internal sealed class MixDocument : IDisposable
         Edit(() => Mix.Clips.Add(clip));
         Select(clip);
         if (clip.Bpm is null && clip.Key is null)
-            _ = Analyse(clip);
+            _ = Analyse(clip, newSong: true);
     }
 
     // ---- the setlist -----------------------------------------------------------
@@ -255,7 +256,7 @@ internal sealed class MixDocument : IDisposable
         {
             Begin();
             Mix.Setlist.InsertRange(Math.Clamp(index ?? int.MaxValue, 0, Mix.Setlist.Count), added);
-            foreach (Clip clip in added) _ = Analyse(clip);
+            foreach (Clip clip in added) _ = Analyse(clip, newSong: true);
             End();
         }
         return (added, errors);
@@ -296,18 +297,6 @@ internal sealed class MixDocument : IDisposable
 
     public void RemoveFromSetlist(string id) => Edit(() => Mix.Setlist.RemoveAll(c => c.Id == id));
 
-    /// <summary>Puts tunes beside each other that go together. The first one stays.</summary>
-    public void SortSetlist()
-    {
-        if (Mix.Setlist.Any(IsAnalysing))
-        {
-            Failed?.Invoke("Tempo and key of some tunes are still being looked for. Try again in a moment.");
-            return;
-        }
-        Edit(() => Mix.Setlist = AutoMix.InBestOrder(Mix.Setlist, Options));
-        Failed?.Invoke("Sorted for compatible transitions. The first tune and pinned positions stayed in place.");
-    }
-
     /// <summary>Puts a tune of the setlist into the mix. It stays in the list.</summary>
     public void PutFromSetlist(string id, double? start = null, int? lane = null)
     {
@@ -322,7 +311,8 @@ internal sealed class MixDocument : IDisposable
     }
 
     /// <summary>Makes a finished mix of the setlist in place of the one there is. That is one step to undo.</summary>
-    public async Task<string> MakeMix(Action<string, double> progress, CancellationToken cancel, bool update = false)
+    public async Task<string> MakeMix(Action<string, double> progress, CancellationToken cancel, bool update = false,
+        Func<MixProposal, Task<bool>>? preview = null, bool sort = false)
     {
         long start = _revision;
         void CheckCurrent()
@@ -334,7 +324,7 @@ internal sealed class MixDocument : IDisposable
         CheckCurrent();
         Clip[] tunes = [.. Mix.Setlist];
         if (tunes.Length == 0) throw new InvalidOperationException("The setlist is empty.");
-        if (!update && Mix.Clips.Any(c => c.Locked || c.LockTransition))
+        if (!sort && !update && Mix.Clips.Any(c => c.Locked || c.LockTransition))
             throw new InvalidOperationException("Use Update mix or remove the timeline locks before rebuilding.");
         AutoMixOptions options = Options;
         for (int i = 0; i < tunes.Length; i++)
@@ -345,29 +335,30 @@ internal sealed class MixDocument : IDisposable
             CheckCurrent();
             if (tune.Analysis is null) throw new InvalidOperationException($"Could not analyse {tune.Title}. Check the tune file and try again.");
         }
-        progress("Building transitions", 1);
+        progress(sort ? "Comparing setlist orders" : "Building transitions", 1);
+        CheckCurrent();
         // The editor stays usable while the mix is built. Work only on private copies.
-        Clip[] inputs = [.. tunes.Select(t => t.Copy())];
-        Mix? before = update ? new Mix { Clips = [.. Mix.Clips.Select(c => c.Copy())] } : null;
+        var before = new Mix { Gain = Mix.Gain, Options = options,
+            Setlist = [.. tunes.Select(t => t.Copy())], Clips = [.. Mix.Clips.Select(c => c.Copy())] };
         // The palette owns Avalonia brushes. Initialise it on the window thread.
         int colours = Colours.Tunes.Length;
-        List<Clip> clips = await Task.Run(() =>
-        {
-            var (built, _) = AutoMix.Build(inputs, options);
-            for (int i = 0; i < built.Count; i++)
-            {
-                built[i].Colour = i % colours;
-                MixUpdate.MarkBuilt(built[i]);
-            }
-            return before is null ? built : MixUpdate.Reconcile(before, built, options.Blend);
-        }, cancel).WaitAsync(cancel);
+        MixProposal proposal = await Task.Run(() => MixProposal.Prepare(before, options, colours, update, sort, cancel), cancel).WaitAsync(cancel);
         CheckCurrent();
+        if (preview is not null && !await preview(proposal)) return "Preview closed. No changes applied.";
+        CheckCurrent();
+        if (proposal.Order is { } order)
+        {
+            var positions = before.Setlist.Index().ToDictionary(p => p.Item, p => p.Index);
+            Edit(() => Mix.Setlist = [.. order.Select(c => tunes[positions[c]])]);
+            return "Setlist sorted. The timeline is unchanged. Ctrl+Z to undo.";
+        }
+        var clips = proposal.After.Clips;
         Player.Stop();
         Edit(() => Mix.Clips = clips);
         Select(null);
         int blended = Blend.Transitions(Mix).Count(t => t.Kind is TransitionKind.Matched or TransitionKind.Faded);
         string transitions = clips.Count > 1 ? $"  ·  {blended} of {clips.Count - 1} transitions blended" : "";
-        return $"Mix ready  ·  {TimelineView.Clock(clips.Max(MixPlan.EndOf), false)}{transitions}.{LargeChanges(clips)} Press Space to play or Ctrl+Z to undo.";
+        return $"Mix ready  ·  {TimelineView.Clock(proposal.Proposed.Duration, false)}{MainWindow.TargetDifference(proposal.Proposed.Duration, options)}{transitions}.{LargeChanges(clips)} Press Space to play or Ctrl+Z to undo.";
     }
 
     public void ChangeSong(Clip clip, int song) => Try(() =>
@@ -378,6 +369,7 @@ internal sealed class MixDocument : IDisposable
             (clip.Song, clip.Length, clip.In, clip.Out) = (song, length, 0, length);
             (clip.Loop, clip.Bpm, clip.Key, clip.FirstBeat, clip.Tuning) = (null, null, null, 0, 0);
             (clip.Analysis, clip.LevelDb) = (null, 0);
+            clip.GridByHand = false;
             (clip.Cues, clip.FadeIn, clip.FadeOut) = ([], null, null);
             foreach (Curve curve in clip.Curves)
                 curve.Points.Clear();
@@ -392,6 +384,8 @@ internal sealed class MixDocument : IDisposable
     private static Source AnalysisKey(Clip clip) => new(clip.File, clip.Song, clip.Length, clip.Sound?.Reduced);
 
     public bool IsAnalysing(Clip clip) => clip.Analysis is null && _analysis.ContainsKey(AnalysisKey(clip));
+
+    public Task MeasureGrid(Clip clip) => Analyse(clip);
 
     private void RestoreAnalysis(bool undo = false)
     {
@@ -417,7 +411,7 @@ internal sealed class MixDocument : IDisposable
     }
 
     /// <summary>Share pending work between duplicate tunes, undo and Make the mix.</summary>
-    private async Task Analyse(Clip clip)
+    private async Task Analyse(Clip clip, bool newSong = false)
     {
         var key = AnalysisKey(clip);
         bool notify = false;
@@ -436,7 +430,10 @@ internal sealed class MixDocument : IDisposable
             bool clean = !IsModified;
             var before = (current.Bpm, current.FirstBeat, current.Key, current.Tuning);
             current.Analysis = found;
-            if (current.Bpm is null || (old is not null && current.Bpm == old.Bpm && current.FirstBeat == old.FirstBeat))
+            if (newSong && !current.GridByHand && current.Bpm is null && found.ContentId is { } hash
+                && _settings.Grids.TryGetValue(SavedGrid.Key(hash, current.Song), out var saved))
+                (current.Bpm, current.FirstBeat, current.GridByHand) = (saved.Bpm, saved.FirstBeat, true);
+            else if (!current.GridByHand && (current.Bpm is null || (old is not null && current.Bpm == old.Bpm && current.FirstBeat == old.FirstBeat)))
                 (current.Bpm, current.FirstBeat) = (found.Bpm, found.FirstBeat);
             if (current.Key is null || (old is not null && current.Key == old.Key && current.Tuning == old.Tuning))
                 (current.Key, current.Tuning) = (found.Key, found.Tuning);
@@ -662,7 +659,18 @@ internal sealed class MixDocument : IDisposable
     {
         if (clip.Bpm is null || PositionIn(clip, seconds) is not double at)
             return;
-        Edit(() => clip.FirstBeat = clip.ToTune(snap ? Beats.Snap(clip, at) : at));
+        SetGrid(clip, clip.Bpm.Value, clip.ToTune(snap ? Beats.Snap(clip, at) : at));
+    }
+
+    public void SetGrid(Clip clip, double bpm, double first, bool byHand = true)
+    {
+        if (!new SavedGrid(bpm, first).IsValid) return;
+        Edit(() =>
+        {
+            (clip.Bpm, clip.FirstBeat, clip.GridByHand) = (bpm, first, byHand);
+            if (clip.SourceId is { } source && Mix.Setlist.Find(c => c.Id == source && c.Song == clip.Song && c.File == clip.File) is { } entry)
+                (entry.Bpm, entry.FirstBeat, entry.GridByHand) = (bpm, first, byHand);
+        });
     }
 
     /// <summary>Moves a clip by a beat, or finely by 5 ms, for beats that lie a little apart.</summary>

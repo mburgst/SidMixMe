@@ -1,4 +1,6 @@
+using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
@@ -46,6 +48,33 @@ internal static partial class GuiChecks
         Part<TextBox>(editor, "PresetName").Text = name;
         Activate(editor, "Save preset");
         Picture("27-transition-editor", editor);
+        var oldPoint = Part<NumericUpDown>(editor, "MixOut");
+        var newPoint = Part<NumericUpDown>(editor, "MixIn");
+        var voices = Part<ComboBox>(editor, "VoiceTransition");
+        var snap = Part<ComboBox>(editor, "PointSnap");
+        Check("transition markers, snap and SID handovers are on screen", Inside(oldPoint, editor) && Inside(newPoint, editor)
+            && Inside(snap, editor) && Inside(voices, editor) && voices.ItemCount == 7);
+        Activate(editor, "Suggest");
+        Activate(editor, "Reset points");
+        var upper = Part<TransitionWave>(editor, "OutgoingWave");
+        decimal? prior = oldPoint.Value;
+        var grab = upper.TranslatePoint(new Point(upper.Bounds.Width * 0.21, 10), editor)!.Value;
+        editor.MouseMove(grab);
+        editor.MouseDown(grab, MouseButton.Left);
+        editor.MouseMove(grab + new Point(-14, 0), RawInputModifiers.LeftMouseButton);
+        editor.MouseUp(grab + new Point(-14, 0), MouseButton.Left);
+        Wait(0.1);
+        Check("a waveform drag changes the outgoing marker without editing the timeline",
+            oldPoint.Value != prior && document.Revision == revision);
+        newPoint.Value = 1.234m;
+        voices.SelectedIndex = (int)VoiceTransition.DrumsOnly;
+        Part<ComboBox>(editor, "OutgoingVoice").SelectedIndex = 2;
+        Wait(0.1);
+        Picture("27-transition-voices", editor);
+        Check("an off-grid point and a chosen voice update the private audition",
+            newPoint.Value == 1.234m && voices.SelectedIndex == (int)VoiceTransition.DrumsOnly
+            && Part<ComboBox>(editor, "OutgoingVoice").SelectedIndex == 2 && document.Mix.ToJson() == before
+            && editor.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Apply").IsEnabled);
         Activate(editor, "Cancel");
         Check("Cancel stops audition and discards all edits", WaitFor(() => !document.Player.IsLooping, 5)
             && document.Mix.ToJson() == before && document.Revision == revision);

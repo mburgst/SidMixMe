@@ -188,15 +188,19 @@ internal sealed class TimelineView : Control
     internal double StripHeight => Math.Clamp(Math.Floor((LaneBudget - LaneGap) / 5), 18, 28);
     internal double HeaderHeight => Math.Clamp(LaneBudget - LaneGap - 3 * StripHeight, 36, 52);
 
-    private double HeightOf(Clip clip) => HeaderHeight + clip.Tracks.Count(IsShown(clip)) * StripHeight;
+    private double HeightOf(Clip clip)
+    {
+        int shown = 0;
+        for (int i = 0; i < clip.Tracks.Count; i++)
+            if (IsShown(clip, i)) shown++;
+        return HeaderHeight + shown * StripHeight;
+    }
 
-    /// <summary>The rest of a chip gets a strip only when the tune plays samples.</summary>
-    private static Func<Track, bool> IsShown(Clip clip) => track => IsShown(clip, clip.Tracks.IndexOf(track));
-
-    private static readonly Dictionary<string, bool[]> SamplesOf = [];
+    /// <summary>Do not retain references to tunes from every project ever opened.</summary>
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Clip, bool[]> SamplesOf = new();
 
     private static bool IsShown(Clip clip, int track) =>
-        track % Mixing.Clip.TracksPerChip != 3 || SamplesOf.TryGetValue(clip.File + "|" + clip.Song, out bool[]? has) && track / 4 < has.Length && has[track / 4];
+        track % Mixing.Clip.TracksPerChip != 3 || SamplesOf.TryGetValue(clip, out bool[]? has) && track / 4 < has.Length && has[track / 4];
 
     private int LaneCount => (_document?.Mix.Clips.Select(c => c.Lane).DefaultIfEmpty(-1).Max() ?? -1) + 2;
 
@@ -264,7 +268,14 @@ internal sealed class TimelineView : Control
         return null;
     }
 
-    private IEnumerable<Clip> DrawOrder() => _document!.Mix.Clips.OrderBy(c => c.Id == _document.SelectedId);
+    private IEnumerable<Clip> DrawOrder()
+    {
+        Clip? selected = null;
+        foreach (Clip clip in _document!.Mix.Clips)
+            if (clip.Id == _document.SelectedId) selected = clip;
+            else yield return clip;
+        if (selected is not null) yield return selected;
+    }
 
     // ---- drawing ----------------------------------------------------------------
 
@@ -274,13 +285,30 @@ internal sealed class TimelineView : Control
         if (_document is null)
             return;
 
-        for (int lane = 0; lane < LaneCount; lane++)
-            context.FillRectangle(LaneBack, new Rect(0, LaneTop(lane), Bounds.Width, LaneHeight(lane) - LaneGap));
+        // Measure the lanes once per frame. Only visible clips need a time map
+        // and a waveform, even when hundreds of tunes are on the timeline.
+        int count = Math.Min(LaneCount, 1 + (int)Math.Ceiling((Bounds.Height + _offsetY) / Math.Min(HeaderHeight, EmptyLane)));
+        var top = new double[count];
+        foreach (Clip clip in _document.Mix.Clips)
+            if ((uint)clip.Lane < count) top[clip.Lane] = Math.Max(top[clip.Lane], HeightOf(clip));
+        double y = RulerHeight + 4 - _offsetY;
+        for (int lane = 0; lane < count; lane++)
+        {
+            double height = top[lane] == 0 ? EmptyLane : top[lane];
+            top[lane] = y;
+            if (y + height > RulerHeight && y < Bounds.Height)
+                context.FillRectangle(LaneBack, new Rect(0, y, Bounds.Width, height));
+            y += height + LaneGap;
+        }
+        bool anySolo = _document.Mix.Clips.Any(c => c.Solo);
         foreach (Clip clip in DrawOrder())
         {
-            Rect area = Area(clip);
+            if ((uint)clip.Lane >= count || top[clip.Lane] >= Bounds.Height) continue;
+            double left = ToX(clip.Start), height = HeightOf(clip);
+            if (left > Bounds.Width || top[clip.Lane] + height <= RulerHeight) continue;
+            var area = new Rect(left, top[clip.Lane], Math.Max(4, ToX(MixPlan.EndOf(clip)) - left), height);
             if (area.Right >= 0 && area.X <= Bounds.Width)
-                DrawClip(context, clip, area);
+                DrawClip(context, clip, area, anySolo);
         }
         if (_dropAt is double drop)
             context.DrawRectangle(LoopFill, LoopPen, new Rect(ToX(drop), LaneTop(_dropLane), 120, HeaderHeight));
@@ -309,13 +337,14 @@ internal sealed class TimelineView : Control
         return $"{all / 600}:{all / 10 % 60:00}{(tenths ? $".{all % 10}" : "")}";
     }
 
-    private void DrawClip(DrawingContext context, Clip clip, Rect area)
+    private void DrawClip(DrawingContext context, Clip clip, Rect area, bool anySolo)
     {
         bool selected = clip.Id == _document!.SelectedId;
-        ClipSound sound = _document.Stems.Inspect(clip);
-        if (sound.Sound is { } stems)
+        ClipSound sound = _document.Stems.InspectTimeline(clip, out StemSet? original);
+        if (original is { } stems)
         {
-            SamplesOf[clip.File + "|" + clip.Song] = stems.HasSamples;
+            if (!SamplesOf.TryGetValue(clip, out var previous) || previous != stems.HasSamples)
+                SamplesOf.AddOrUpdate(clip, stems.HasSamples);
             stems.UpdatePeaks();
         }
 
@@ -324,9 +353,7 @@ internal sealed class TimelineView : Control
         context.FillRectangle(selected ? colours.SelectedBack : colours.Back, area);
         var time = new TimeMap(clip.Speed, clip.Tempo);
         double heardIn = time.ToHeard(clip.In);
-        StemSet? original = sound.IsExact ? _document.Stems.Inspect(Plain(clip)).Sound : sound.Sound;
         bool voiceSolo = clip.Tracks.Any(t => t.Solo);
-        bool anySolo = _document.Mix.Clips.Any(c => c.Solo);
         bool clipOn = !clip.Mute && (!anySolo || clip.Solo);
 
         foreach ((int track, Rect strip) in Strips(clip, area))
@@ -371,22 +398,22 @@ internal sealed class TimelineView : Control
         var geometry = new StreamGeometry();
         using (StreamGeometryContext path = geometry.Open())
         {
-            double Tune(int x)
-            {
-                double arranged = time.ToArranged(ToSeconds(x) - clip.Start + heardIn);
-                foreach (Piece piece in pieces)
-                    if (arranged < piece.To)
-                        return piece.Source < 0 ? -1 : piece.Source + arranged - piece.From;
-                return -1;
-            }
-
-            double at = Tune(from);
+            double At(int x) => time.ToArranged(ToSeconds(x) - clip.Start + heardIn);
+            int current = 0;
+            double at = At(from);
             for (int x = from; x < to; x++)
             {
-                double next = Tune(x + 1);
-                // Over a loop's jump the next position lies elsewhere.
-                double end = next > at && next - at < 5 ? next : at + 0.01;
-                double height = at < 0 ? 0 : Peak(stems, track, at, end) * half;
+                double next = At(x + 1), height = 0;
+                // A pixel can span multiple loop seams. Walk the pieces once.
+                while (current < pieces.Length && pieces[current].To <= at) current++;
+                for (int p = current; p < pieces.Length && pieces[p].From < next; p++)
+                {
+                    Piece piece = pieces[p];
+                    if (piece.Source < 0) continue;
+                    double begin = piece.Source + Math.Max(0, at - piece.From);
+                    double end = piece.Source + Math.Min(piece.To, next) - piece.From;
+                    if (end > begin) height = Math.Max(height, Peak(stems, track, begin, end) * half);
+                }
                 if (height >= 0.4)
                 {
                     path.BeginFigure(new Point(x, middle - height), true);
@@ -404,14 +431,7 @@ internal sealed class TimelineView : Control
     internal static double Peak(StemSet stems, int track, double from, double to)
     {
         int first = (int)(from * StemSet.PeaksPerSecond), last = Math.Max(first, (int)(to * StemSet.PeaksPerSecond) - 1);
-        double Of(int index)
-        {
-            short[] peaks = stems.Peaks[index];
-            int peak = 0;
-            for (int i = first; i <= last && i < peaks.Length; i++)
-                peak = Math.Max(peak, peaks[i]);
-            return peak / 32768.0;
-        }
+        double Of(int index) => stems.RangePeak(index, first, last + 1) / 32768.0;
 
         // One voice reaches about a third of what a chip can give.
         if (track >= 0)

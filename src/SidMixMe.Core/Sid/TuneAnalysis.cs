@@ -3,6 +3,9 @@ using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;
 
+/// <summary>One-based oscillator suggestions. SID drivers frequently share one oscillator between roles.</summary>
+public sealed record VoiceRoles(int Bass, int Drums, int Melody);
+
 /// <param name="Bpm">Null when the tune has no steady beat that can be found.</param>
 /// <param name="FirstBeat">Seconds from the start of the tune to the beat of its first note, which may lie just before the start.</param>
 /// <param name="Key">Such as "Am" or "F#", null when no key stands out.</param>
@@ -19,6 +22,9 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
     /// <summary>Consistency of note onsets with the beat grid, zero to one.</summary>
     public double Confidence { get; init; }
     public string? ContentId { get; init; }
+    public VoiceRoles? Roles { get; init; }
+    public double? RhythmStart { get; init; }
+    public double? RhythmEnd { get; init; }
     internal const double GridSeconds = 90;
 
     private static readonly string[] Names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
@@ -38,6 +44,10 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
         double tuningX = 0, tuningY = 0;
         var notes = new List<(double Semitone, double Weight)>();
         int voices = recording.Chips.Count * 3;
+        var noise = new int[voices];
+        var strikes = new int[voices];
+        var played = new double[voices];
+        var pitch = new double[voices];
         var frequency = new int[voices];
         var control = new byte[voices];
         var since = new double[voices];
@@ -55,6 +65,8 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             {
                 double semitone = 69 + 12 * Math.Log2(frequency[index] * recording.CpuHz / (1 << 24) / 440);
                 double weight = Math.Min(now - since[index], 1);
+                played[index] += weight;
+                pitch[index] += weight * semitone;
                 notes.Add((semitone, weight));
                 tuningX += weight * Math.Cos(2 * Math.PI * semitone);
                 tuningY += weight * Math.Sin(2 * Math.PI * semitone);
@@ -65,8 +77,12 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             else if (offset == 1) frequency[index] = (frequency[index] & 0xff) | (write.Value << 8);
             else
             {
+                if ((write.Value & 0x80) != 0 && (control[index] & 0x80) == 0) noise[index]++;
                 if ((write.Value & 1) != 0 && (control[index] & 1) == 0 && now >= 0)
+                {
+                    strikes[index]++;
                     onsets.Add(now);
+                }
                 control[index] = write.Value;
             }
         }
@@ -77,7 +93,15 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             pitches[(((int)Math.Round(semitone - tuning) % 12) + 12) % 12] += weight;
 
         (double? bpm, double beat, double confidence) = Grid(onsets);
-        return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3)) { Confidence = confidence };
+        // Noise bursts and frequent gates suggest percussion. Duration-weighted
+        // note heights separate a bass from a lead without counting vibrato writes.
+        int[] pitched = [.. Enumerable.Range(0, voices).Where(i => played[i] > 0.01)];
+        double Height(int i) => pitch[i] / played[i];
+        var roles = voices == 0 ? null : new VoiceRoles(
+            pitched.Length == 0 ? 1 : 1 + pitched.MinBy(Height),
+            1 + Enumerable.Range(0, voices).MaxBy(i => 8.0 * noise[i] + strikes[i] / (played[i] + 1)),
+            pitched.Length == 0 ? 2 : 1 + pitched.MaxBy(Height));
+        return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3)) { Confidence = confidence, Roles = roles };
     }
 
     /// <summary>
@@ -110,7 +134,47 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             exit = grid.FirstBeat + Math.Floor((end - grid.FirstBeat) / phrase) * phrase;
             if (exit - entry < phrase || end - exit > (end - entry) / 10) exit = end;
         }
-        return grid with { Loudness = loudness, Peak = peak, MusicEnd = end, Entry = entry >= exit ? first : entry, Exit = exit };
+        var (rhythmStart, rhythmEnd) = grid.FindRhythm(recording, first, end, cancel);
+        return grid with
+        {
+            Loudness = loudness, Peak = peak, MusicEnd = end, Entry = entry >= exit ? first : entry, Exit = exit,
+            RhythmStart = rhythmStart, RhythmEnd = rhythmEnd
+        };
+    }
+
+    // The global grid alone cannot distinguish a slow introduction from a
+    // steady middle section. Look for note attacks aligned in four-bar windows
+    // throughout the recording, including the tail beyond the initial grid scan.
+    private (double? Start, double? End) FindRhythm(SidRecording recording, double first, double end, CancellationToken cancel)
+    {
+        if (Bpm is not double bpm || end <= first) return (null, null);
+        double quarter = 15 / bpm, span = 64 * quarter;
+        var gates = new bool[recording.Chips.Count * 3];
+        var bins = new (int OnGrid, int Total)[1 + (int)Math.Ceiling(end / span)];
+        foreach (var write in recording.Writes)
+        {
+            int voice = write.Register / 7;
+            if (voice >= 3 || write.Register % 7 != 4) continue;
+            cancel.ThrowIfCancellationRequested();
+            int index = 3 * write.Chip + voice;
+            bool sounding = (write.Value & 1) != 0, attack = sounding && !gates[index];
+            gates[index] = sounding;
+            if (!attack) continue;
+            double now = (write.Cycle - recording.StartCycle) / recording.CpuHz;
+            if (now < first || now > end) continue;
+            double phase = (now - FirstBeat) / quarter;
+            ref var bin = ref bins[(int)(now / span)];
+            bin.Total++;
+            if (Math.Abs(phase - Math.Round(phase)) < 0.26) bin.OnGrid++;
+        }
+        double? start = null, stop = null;
+        for (int i = 0; i < bins.Length; i++)
+        {
+            if (bins[i].OnGrid < 4 || bins[i].OnGrid < 0.65 * bins[i].Total) continue;
+            start ??= Math.Max(first, i * span);
+            stop = Math.Min(end, (i + 1) * span);
+        }
+        return (start, stop);
     }
 
     private TuneAnalysis RefineBeat(short[][] chips, double duration)

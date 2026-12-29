@@ -7,7 +7,7 @@ internal readonly record struct EffectSettings(double Bass, double Mid, double T
 {
     public static EffectSettings Of(Clip clip, double arranged) => new(
         clip.Bass.At(arranged), clip.Mid.At(arranged), clip.Treble.At(arranged),
-        Math.Clamp(clip.Filter + clip.FilterCurve.At(arranged, 0), -1, 1));
+        Math.Clamp(clip.Filter + clip.FilterCurve.At(arranged, 0) + VoiceFade.Filter(clip, arranged), -1, 1));
 
     /// <summary>On the way to a target, no faster than the ear forgives. The filter stops in its middle.</summary>
     public EffectSettings Toward(EffectSettings target, double seconds)

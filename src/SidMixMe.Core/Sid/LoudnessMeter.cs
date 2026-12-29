@@ -10,7 +10,7 @@ internal static class LoudnessMeter
     private static double Power(double lufs) => Math.Pow(10, (lufs - Offset) / 10);
 
     // K-weighting at 44.1 kHz. Keep both filter states across block boundaries.
-    private struct Weight
+    internal struct Weight
     {
         private double _s1, _s2, _h1, _h2;
 
@@ -53,8 +53,21 @@ internal static class LoudnessMeter
             energy[block] = sum / (end - start);
         }
 
+        double gated = IntegratedPower(energy, count);
+        if (gated <= 0) return (null, peak, 0, 0);
+        // Keep quiet tails and the attack while excluding the chip's noise floor.
+        double active = Math.Max(Power(-70), gated * 0.0001);
+        double seconds = duration * Step / count;
+        return (ToLufs(gated), peak, Array.FindIndex(energy, p => p > active) * seconds,
+            Math.Min(duration, (Array.FindLastIndex(energy, p => p > active) + 1) * seconds));
+    }
+
+    internal static double ToLufs(double power) => Offset + 10 * Math.Log10(power);
+
+    internal static double IntegratedPower(double[] energy, long count)
+    {
         // Do not count the common short final fragment as another complete window.
-        int windows = Math.Max(1, count / Step - 3);
+        int windows = Math.Max(1, checked((int)(count / Step)) - 3);
         double[] powers = new double[windows];
         for (int w = 0; w < windows; w++)
         {
@@ -64,12 +77,6 @@ internal static class LoudnessMeter
         }
         double absolute = Power(-70);
         double MeanAbove(double gate) => powers.Where(p => p > gate).DefaultIfEmpty().Average();
-        double gated = MeanAbove(Math.Max(absolute, MeanAbove(absolute) / 10));
-        if (gated <= 0) return (null, peak, 0, 0);
-        // Keep quiet tails and the attack while excluding the chip's noise floor.
-        double active = Math.Max(absolute, gated * 0.0001);
-        double seconds = duration * Step / count;
-        return (Offset + 10 * Math.Log10(gated), peak, Array.FindIndex(energy, p => p > active) * seconds,
-            Math.Min(duration, (Array.FindLastIndex(energy, p => p > active) + 1) * seconds));
+        return MeanAbove(Math.Max(absolute, MeanAbove(absolute) / 10));
     }
 }

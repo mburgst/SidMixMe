@@ -63,8 +63,6 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
 /// <summary>Searches HVSC and the user's own folders together.</summary>
 internal sealed class TuneBrowser(Settings settings) : IDisposable
 {
-    private const int MaxShown = 400;
-
     private HvscSearch? _hvsc;
     private readonly Lock _gate = new();
     private TuneIndex?[] _folders = [];
@@ -141,7 +139,9 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             hvsc = null;
             pending = failed = 0;
         }
-        var matches = new TuneIndex.Matches(query, MaxShown, filter is { Criteria.HasFilter: true } ? filter.Includes : null);
+        const int size = LibrarySearch.PageSize;
+        int page = filter?.Page ?? 0;
+        var matches = new TuneIndex.Matches(query, (page + 1) * size, filter is { Criteria.HasFilter: true } ? filter.Includes : null);
         TuneIndex? collection = hvsc?.Index;
         void Search(bool guess)
         {
@@ -168,19 +168,21 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             if (settings.HvscFolder is not null) notes.Add("HVSC unavailable");
             else if (folders.Length + pending + failed == 0) notes.Add("choose a folder under Folders…");
         }
-        if (matches.Total == 0)
+        if (matches.Total == 0 && filter?.Unknown is null or 0)
         {
             Search(guess: true);
             if (matches.Total > 0) notes.Add("similar spellings");
         }
+        page = Math.Clamp(page, 0, Math.Max(0, matches.Total - 1) / size);
+        if (filter != null) (filter.Page, filter.Total) = (page, matches.Total);
         List<TuneItem> items = [];
-        foreach ((FoundTune tune, string? root) in matches.Shown)
+        foreach ((FoundTune tune, string? root) in matches.Shown.Skip(page * size).Take(size))
         {
             string path = LibrarySearch.FullPath(tune, root);
             items.Add(Item(tune, path));
         }
         string count = matches.Total == 1 ? "1 tune" : $"{matches.Total:N0} tunes";
-        if (matches.Total > MaxShown) count += $", {MaxShown} shown";
+        if (matches.Total > size) count += $", {page * size + 1:N0}–{page * size + items.Count:N0} shown";
         if (filter?.Unknown > 0) notes.Add($"{filter.Unknown} without analysis");
         return (items, notes.Count == 0 ? count : $"{count} ({string.Join(", ", notes)})");
     }

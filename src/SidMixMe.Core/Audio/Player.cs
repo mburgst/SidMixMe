@@ -21,7 +21,7 @@ public sealed unsafe class Player : IDisposable
     internal static int RingFrames => SampleRate * BufferSizes[^1] / 1000 + ChunkFrames;
 
     private abstract record Request;
-    private sealed record PlayMix(double From, PlaybackLoop? Loop = null, MixPlan? Preview = null) : Request;
+    private sealed record PlayMix(double From, PlaybackLoop? Loop = null, MixPlan? Preview = null, BeatClick? Click = null) : Request;
     private sealed record PlayTune(byte[] Sid, int Song, C64Roms Roms, ChipSound? Sound) : Request;
     private sealed record StopAll : Request;
 
@@ -103,11 +103,11 @@ public sealed unsafe class Player : IDisposable
     public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
 
     public void Play(double from) => Ask(new PlayMix(Math.Max(0, from)));
-    public void PlayLoop(double from, double to, MixPlan? plan = null)
+    public void PlayLoop(double from, double to, MixPlan? plan = null, BeatClick? click = null)
     {
         if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to - from < 0.05 || to > long.MaxValue / SampleRate)
             throw new ArgumentOutOfRangeException(nameof(to));
-        Ask(new PlayMix(from, new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate)), plan));
+        Ask(new PlayMix(from, new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate)), plan, click));
     }
     public void Audition(byte[] sid, int song, C64Roms roms, ChipSound? sound = null) => Ask(new PlayTune(sid, song, roms, sound?.Reduced));
     public void Stop() => Ask(new StopAll());
@@ -125,6 +125,7 @@ public sealed unsafe class Player : IDisposable
         long next = 0;
         PlaybackLoop? loop = null;
         MixPlan? preview = null;
+        BeatClick? click = null;
         long lastHeard = -1, movedAt = 0, scanAt = 0, idleAt = 0;
         bool attached = false, start = false, reconnect = false;
         string id = _deviceId;
@@ -169,6 +170,7 @@ public sealed unsafe class Player : IDisposable
                         var mix = (PlayMix)request;
                         loop = mix.Loop;
                         preview = mix.Preview;
+                        click = mix.Click;
                         _looping = loop.HasValue;
                         next = (long)(mix.From * SampleRate);
                         if (preview is not null && loop is { } range && resume >= range.Start && resume < range.End)
@@ -286,7 +288,10 @@ public sealed unsafe class Player : IDisposable
                 else
                 {
                     if (loop is { } range)
+                    {
                         range.Render(_renderer, preview ?? _plan, next, stereo);
+                        click?.Add(range, next, stereo);
+                    }
                     else
                         _renderer.Render(_plan, next, stereo);
                 }

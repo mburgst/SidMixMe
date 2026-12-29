@@ -9,10 +9,10 @@ public static partial class AutoMix
 {
     /// <summary>Use the actual transition engine on private copies. Trim, tempo
     /// curves, shorter fades, free fades and gaps all count in the duration.</summary>
-    public static (double Seconds, TransitionRating[] Transitions) Estimate(IReadOnlyList<Clip> tunes, AutoMixOptions options)
+    public static (double Seconds, TransitionRating[] Transitions) Estimate(IReadOnlyList<Clip> tunes, AutoMixOptions options, CancellationToken cancel = default)
     {
         if (tunes.Count == 0) return (0, []);
-        var mix = new Mix { Clips = Build(tunes, options).Clips };
+        var mix = new Mix { Clips = Build(tunes, options, cancel).Clips };
         return (mix.Clips.Max(MixPlan.EndOf), [.. Blend.Transitions(mix).Select(pair => Rate(pair, options))]);
     }
 
@@ -24,7 +24,7 @@ public static partial class AutoMix
     private static bool Repeated(Clip a, Clip b) => a.Song == b.Song && Identity(a).Length > 0
         && string.Equals(Identity(a), Identity(b), OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
 
-    private static TransitionRating Rate(TransitionInfo pair, AutoMixOptions options, bool explain = true)
+    public static TransitionRating Rate(TransitionInfo pair, AutoMixOptions options, bool explain = true)
     {
         Clip a = pair.From, b = pair.To;
         double overlap = Math.Max(0, Math.Min(MixPlan.EndOf(a), MixPlan.EndOf(b)) - b.Start);
@@ -62,8 +62,9 @@ public static partial class AutoMix
 
     /// <summary>Test pairs in playback order: the bars that fit from A into B
     /// need not fit the other way round. Use the same loudness target for all.</summary>
-    public static List<Clip> InBestOrder(IReadOnlyList<Clip> tunes, AutoMixOptions options)
+    public static List<Clip> InBestOrder(IReadOnlyList<Clip> tunes, AutoMixOptions options, CancellationToken cancel = default)
     {
+        cancel.ThrowIfCancellationRequested();
         int count = tunes.Count;
         if (count < 3 || tunes.Skip(1).Count(c => !c.Pinned) < 2) return [.. tunes];
         Clip[] prepared = [.. tunes.Select(c => c.Copy())];
@@ -107,6 +108,7 @@ public static partial class AutoMix
             var memo = new Dictionary<(int, int), (double Value, int Next)>();
             (double Value, int Next) Solve(int used, int from, int at)
             {
+                cancel.ThrowIfCancellationRequested();
                 if (at == count) return (0, -1);
                 if (memo.TryGetValue((used, from), out var best)) return best;
                 best = (double.PositiveInfinity, -1);
@@ -160,6 +162,7 @@ public static partial class AutoMix
         var left = order.Skip(1).Where(i => !tunes[i].Pinned).ToList();
         for (int i = 1; i < count; i++)
         {
+            cancel.ThrowIfCancellationRequested();
             if (tunes[i].Pinned) continue;
             bool pinAfter = i < count - 1 && tunes[i + 1].Pinned;
             double Predicted(int t) => Rough(order[i - 1], t) + (pinAfter ? Rough(t, i + 1) : 0);
@@ -177,6 +180,7 @@ public static partial class AutoMix
         for (int i = 1; i < count; i++)
             for (int j = i + 1; j < count; j++)
             {
+                cancel.ThrowIfCancellationRequested();
                 if (tunes[i].Pinned || tunes[j].Pinned) continue;
                 double before = Edges(i, j, rough);
                 (order[i], order[j]) = (order[j], order[i]);

@@ -52,6 +52,9 @@ internal static partial class GuiChecks
         Press("MakeMixButton");
         var rebuild = Dialog("Update the timeline");
         Activate(rebuild, "Rebuild all");
+        Check("rebuild offers a preview before any replacement", WaitFor(() =>
+            _window.OwnedWindows.Any(w => w.Title?.StartsWith("Mix preview") == true), 120));
+        Activate(Dialog("Mix preview"), "Apply");
         Check("the mix respects the limit and the individual cut", WaitFor(() =>
             document.Options.MaxTempoPercent == 10 && document.Mix.Clips[1].Out <= 24
             && Blend.Transitions(document.Mix)[0].Kind == TransitionKind.Faded && !Named<Button>("CancelButton").IsVisible, 120));

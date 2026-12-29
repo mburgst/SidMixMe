@@ -37,6 +37,47 @@ public sealed unsafe class StemSet
 
     /// <summary>The largest magnitude in each hundredth of a second, by track.</summary>
     public short[][] Peaks { get; }
+    private readonly short[][][]? _overview;
+
+    // Each level has one eighth as many values as the preceding level. Prepared
+    // once by the render worker, these levels are shared by all cuts and windows.
+    private static short[][] Levels(short[] peaks)
+    {
+        List<short[]> levels = [peaks];
+        while (peaks.Length >= 16)
+        {
+            var next = new short[peaks.Length / 8];
+            for (int i = 0; i < next.Length; i++)
+                next[i] = PeakOf(peaks.AsSpan(i * 8, 8));
+            levels.Add(next);
+            peaks = next;
+        }
+        return [.. levels];
+    }
+
+    /// <summary>Exact maximum on [first, end). Incomplete edge blocks stay at
+    /// the finer resolution, so zooming cannot erase or displace transients.</summary>
+    internal int RangePeak(int track, int first, int end)
+    {
+        short[] peaks = Peaks[track];
+        first = Math.Max(first, 0);
+        end = Math.Min(end, peaks.Length);
+        int peak = 0, level = 0;
+        if (_overview is not null)
+        {
+            short[][] levels = _overview[track];
+            while (end - first >= 16 && level + 1 < levels.Length)
+            {
+                while ((first & 7) != 0) peak = Math.Max(peak, peaks[first++]);
+                while ((end & 7) != 0) peak = Math.Max(peak, peaks[--end]);
+                first >>= 3;
+                end >>= 3;
+                peaks = levels[++level];
+            }
+        }
+        for (int i = first; i < end; i++) peak = Math.Max(peak, peaks[i]);
+        return peak;
+    }
 
     internal StemSet(LiveStems live)
     {
@@ -92,6 +133,7 @@ public sealed unsafe class StemSet
         _view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
 
         Peaks = new short[TrackCount][];
+        _overview = new short[TrackCount][][];
         Parallel.For(0, TrackCount, track =>
         {
             // After a render the PCM is still in RAM. Don't fault every page of the new map in too.
@@ -104,6 +146,7 @@ public sealed unsafe class StemSet
                 peaks[i] = PeakOf(all[from..to]);
             }
             Peaks[track] = peaks;
+            _overview[track] = Levels(peaks);
         });
     }
 

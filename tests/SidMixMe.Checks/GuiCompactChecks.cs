@@ -1,5 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.Interactivity;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
 using Avalonia.VisualTree;
 using SidMixMe.Gui;
 
@@ -12,6 +14,9 @@ internal static partial class GuiChecks
         Wait(0.25);
         var task = _window.ChooseExport("Test.wav");
         var export = Dialog("Audio export");
+        var check = export.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CheckMix");
+        Check("quality review and multi-format selection fit into 960 x 600",
+            Inside(check, export) && export.GetVisualDescendants().OfType<CheckBox>().Where(b => b.Name?.StartsWith("Export") == true).Count(b => Inside(b, export)) == 3);
         var year = export.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "TagYear");
         year.Text = "oops";
         Activate(export, "Export");
@@ -21,7 +26,25 @@ internal static partial class GuiChecks
         Picture("31-export", export);
         Activate(export, "Export");
         Check("audio export collects tags, timestamps, CUE and edited tunes",
-            WaitFor(() => task.IsCompleted, 3) && task.Result is { Cue: true, Separate: true, Tracklist: true, Tags.Year: "1986" });
+            WaitFor(() => task.IsCompleted, 3) && task.Result is { Cue: true, Separate: true, Tracklist: true, Tags.Year: "1986", TargetLufs: -16 }
+            && task.Result.Extensions(".wav").SequenceEqual([".wav", ".flac", ".mp3"]));
+
+        Key(PhysicalKey.E, RawInputModifiers.Control | RawInputModifiers.Shift);
+        var queue = Dialog("Export queue");
+        Check("the queue opens with controls for additional exports and retries",
+            Inside(queue.GetVisualDescendants().OfType<ListBox>().Single(b => b.Name == "QueuedExports"), queue)
+            && queue.GetVisualDescendants().OfType<Button>().Any(b => b.Content as string == "Add export…" && b.IsEnabled));
+        Picture("31-queue", queue);
+        Activate(queue, "Close");
+
+        Named<Button>("LibraryScanButton", true).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var scan = Dialog("Analyse library");
+        var duty = scan.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "ScanDuty");
+        Check("library scan controls fit into 960 x 600 and start at 25 percent",
+            Inside(duty, scan) && duty.SelectedIndex == 1
+            && Inside(scan.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Start scan"), scan));
+        Picture("31-scan", scan);
+        Activate(scan, "Close");
 
         var list = Named<ListBox>("TuneList");
         var search = Named<TextBox>("SearchBox");

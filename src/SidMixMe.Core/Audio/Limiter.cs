@@ -23,16 +23,24 @@ internal sealed class Limiter
     private readonly long[] _places = new long[Hold];
     private int _first, _count;
     private long _at;
-    private float _gain = 1;
+    private float _gain = 1, _minimum = 1;
     private double _sum;
 
     public Limiter() => Reset();
+
+    public float TakeMinimumGain()
+    {
+        float result = _minimum;
+        _minimum = 1;
+        return result;
+    }
 
     public void Reset()
     {
         Array.Clear(_left);
         Array.Clear(_right);
         Array.Fill(_gains, 1);
+        _minimum = 1;
         (_first, _count, _at, _gain, _sum) = (0, 0, 0, 1, Size);
     }
 
@@ -57,6 +65,7 @@ internal sealed class Limiter
         (_left[now], _right[now]) = (left, right);
         _at++;
         float gain = (float)Math.Min(1, _sum / Size);
+        _minimum = Math.Min(gain, _minimum);
         return gain > 0.999999f ? (_left[old], _right[old]) : (_left[old] * gain, _right[old] * gain);
     }
 }

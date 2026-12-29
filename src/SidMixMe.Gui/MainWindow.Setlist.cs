@@ -40,7 +40,12 @@ internal sealed partial class MainWindow
             Menu = menu;
         };
         AllTemposButton.Click += (_, _) => _document.ResetTempo(null);
-        SortButton.Click += (_, _) => _document.SortSetlist();
+        SortButton.Click += async (_, _) => await MakeMix(sort: true);
+        SmartBox.IsCheckedChanged += (_, _) =>
+        {
+            if (!_showing) _document.SetOptions(_document.Options with { SmartTransitions = SmartBox.IsChecked == true });
+        };
+        TargetButton.Click += (_, _) => ChooseTarget();
         TransitionsButton.Click += (_, _) => ShowTransitions();
         LevelBox.IsCheckedChanged += (_, _) =>
         {
@@ -150,6 +155,8 @@ internal sealed partial class MainWindow
         AutoMixOptions options = _document.Options;
         LimitBox.SelectedIndex = Array.IndexOf(Limits, options.MaxTempoPercent);
         LevelBox.IsChecked = options.LevelVolumes;
+        SmartBox.IsChecked = options.SmartTransitions;
+        TargetButton.Content = options.TargetSeconds > 0 ? TimelineView.Clock(options.TargetSeconds, false) + "…" : "No target…";
         LengthBox.SelectedIndex = Array.FindIndex(Lengths, l => l.Seconds == options.MostSeconds);
         TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.MedianTempo ? 1 : 0;
         BarsBox.SelectedIndex = MixBarsBox.SelectedIndex = Array.IndexOf(BarChoices, options.Bars);
@@ -318,6 +325,7 @@ internal sealed partial class MainWindow
         Item(menu, _document.Player.IsAuditioning ? "Stop" : "Listen", ListenToListed);
         Item(menu, "Add to mix", PutListed);
         Item(menu, "Play time and position…", () => EditListed(clip));
+        Item(menu, "Beat grid…", () => EditGrid(clip));
         Item(menu, clip.Pinned ? "Unpin position" : "Pin position", () => _document.Edit(() => clip.Pinned = !clip.Pinned));
         if (songs > 1)
         {
@@ -339,21 +347,53 @@ internal sealed partial class MainWindow
 
     private static readonly IBrush[] RatingColours =
         [Brushes.Transparent, Brush.Parse(Colours.Soft), Brush.Parse(Colours.Bad), Brush.Parse(Colours.Warning), Brush.Parse("#5FD38D")];
-    private (string Id, int Song, double Length, int? Limit, double? Bpm, string? Key, TuneAnalysis? Analysis, double Beat, bool Skip)[] _estimated = [];
+    private (string Id, int Song, double Length, int? Limit, double? Bpm, string? Key, TuneAnalysis? Analysis, double Beat, bool Skip, bool Grid)[] _estimated = [];
     private AutoMixOptions? _estimateOptions;
-    private (double Seconds, TransitionRating[] Transitions) _estimate;
+    private (double Seconds, TransitionRating[] Transitions) _estimate = (0, []);
+    private CancellationTokenSource? _estimating;
+
+    private async Task EstimateLater(AutoMixOptions options, CancellationTokenSource work)
+    {
+        try
+        {
+            var cancel = work.Token;
+            await Task.Delay(140, cancel);
+            if (_closing || cancel.IsCancellationRequested) return;
+            Clip[] snapshot = [.. _document.Mix.Setlist.Select(c => c.Copy())];
+            var estimate = await Task.Run(() => AutoMix.Estimate(snapshot, options, cancel), cancel);
+            if (!_closing && !cancel.IsCancellationRequested && _estimating == work)
+            {
+                _estimate = estimate;
+                _estimating = null;
+                ShowSetlist();
+            }
+        }
+        catch (OperationCanceledException) when (work.IsCancellationRequested) { }
+        catch (Exception e) when (e is InvalidOperationException or ArgumentException or InvalidDataException)
+        {
+            if (!_closing && !work.IsCancellationRequested) Say($"Cannot estimate the mix. {e.Message}");
+        }
+        finally
+        {
+            if (_estimating == work) _estimating = null;
+            work.Dispose();
+        }
+    }
 
     private void ShowSetlist()
     {
         List<Clip> setlist = _document.Mix.Setlist;
-        var state = setlist.Select(c => (c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis, c.FirstBeat, c.SkipLeveling)).ToArray();
+        var state = setlist.Select(c => (c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis, c.FirstBeat, c.SkipLeveling, c.GridByHand)).ToArray();
         if (_estimateOptions != _document.Options || !_estimated.SequenceEqual(state))
         {
             _estimated = state;
             _estimateOptions = _document.Options;
-            _estimate = setlist.Count == 0 ? (0, []) : AutoMix.Estimate(setlist, _document.Options);
+            _estimating?.Cancel();
+            _estimating = null;
+            _estimate = (0, []);
+            if (setlist.Count > 0) _ = EstimateLater(_estimateOptions, _estimating = new CancellationTokenSource());
         }
-        bool Waiting(int i) => _document.IsAnalysing(setlist[i]) || _document.IsAnalysing(setlist[i - 1]);
+        bool Waiting(int i) => _estimate.Transitions.Length < i || _document.IsAnalysing(setlist[i]) || _document.IsAnalysing(setlist[i - 1]);
         int Rating(int i) => i == 0 ? 0 : Waiting(i) ? 1 : _estimate.Transitions[i - 1].Score switch { >= 75 => 4, >= 45 => 3, _ => 2 };
         string Reason(int i) => i == 0 ? "Start of the setlist" : Waiting(i) ? "Analysing this transition…" : _estimate.Transitions[i - 1].Reason;
         List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", c.Title,
@@ -374,10 +414,11 @@ internal sealed partial class MainWindow
         }
         SetlistEmpty.IsVisible = rows.Count == 0;
         int pending = setlist.Count(_document.IsAnalysing);
-        string duration = TimelineView.Clock(_estimate.Seconds, false);
+        string duration = _estimate.Seconds > 0 ? TimelineView.Clock(_estimate.Seconds, false) : "…";
         string source = TimelineView.Clock(setlist.Sum(c => c.Length), false);
         SetlistFacts.Text = rows.Count == 0 ? "" : pending > 0 ? $"Analysing {pending}…" : _compact ? $"{rows.Count} · ≈{duration}" : $"{source} → ≈{duration}";
-        ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.");
+        var target = _estimate.Seconds > 0 ? TargetDifference(_estimate.Seconds, _document.Options) : "";
+        ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}{target}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.");
         ShowSetlistButtons();
     }
 
@@ -385,7 +426,7 @@ internal sealed partial class MainWindow
     {
         int count = _document.Mix.Setlist.Count;
         StartMixButton.IsEnabled = MakeMixButton.IsEnabled = count > 0 && _export is null;
-        SortButton.IsEnabled = count > 2 && !_document.Mix.Setlist.Any(_document.IsAnalysing);
+        SortButton.IsEnabled = count > 2 && _export is null && !_document.Mix.Setlist.Any(_document.IsAnalysing);
         ToMixButton.IsEnabled = DropButton.IsEnabled = SetlistBox.SelectedItem is not null;
     }
 
@@ -410,7 +451,7 @@ internal sealed partial class MainWindow
         return now >= 0 && now < place ? place - 1 : place;
     }
 
-    private async Task MakeMix()
+    private async Task MakeMix(bool sort = false)
     {
         if (_export is not null || _document.Mix.Setlist.Count == 0)
         {
@@ -418,7 +459,8 @@ internal sealed partial class MainWindow
             return;
         }
         bool update = false;
-        if (_document.Mix.Clips.Count > 0)
+        bool review = sort || _document.Mix.Clips.Count > 0;
+        if (!sort && review)
         {
             var dialog = PanelWindow("Update the timeline", 500);
             bool locks = _document.Mix.Clips.Any(c => c.Locked || c.LockTransition);
@@ -443,8 +485,11 @@ internal sealed partial class MainWindow
         WorkBar.IsVisible = CancelButton.IsVisible = true;
         try
         {
-            string done = await _document.MakeMix((what, share) => { Say($"{what}…"); WorkBar.Value = share; }, _export.Token, update);
-            ShowProject();
+            bool applied = !review;
+            async Task<bool> Preview(MixProposal result) => applied = await ReviewPlan(result, update);
+            string done = await _document.MakeMix((what, share) => { Say($"{what}…"); WorkBar.Value = share; }, _export.Token,
+                update, review ? Preview : null, sort);
+            if (!sort && applied) ShowProject();
             Say(done);
         }
         catch (OperationCanceledException)

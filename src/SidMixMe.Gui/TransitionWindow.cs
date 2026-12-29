@@ -12,7 +12,7 @@ using SidMixMe.Mixing;
 namespace SidMixMe.Gui;
 
 /// <summary>Audition a private timeline. Only Apply enters the document's undo history.</summary>
-internal sealed class TransitionWindow : Window
+internal sealed partial class TransitionWindow : Window
 {
     private readonly MixDocument _document;
     private readonly TransitionInfo _pair;
@@ -75,9 +75,9 @@ internal sealed class TransitionWindow : Window
         var second = Colours.OfClip(document.Mix, pair.To);
         _outTitle.Foreground = first.Title;
         _inTitle.Foreground = second.Title;
-        double height = available.Height < 550 ? 51 : 68;
-        _upper = new TransitionWave(first) { Height = height, Name = "OutgoingWave" };
-        _lower = new TransitionWave(second) { Height = height, Name = "IncomingWave" };
+        double height = available.Height < 550 ? 40 : 64;
+        _upper = new TransitionWave(first, false) { Height = height, Name = "OutgoingWave" };
+        _lower = new TransitionWave(second, true) { Height = height, Name = "IncomingWave" };
         _head = new Border { Background = Brushes.White, Width = 1, HorizontalAlignment = HorizontalAlignment.Left,
             IsVisible = false, IsHitTestVisible = false, RenderTransform = _position };
         _shape.ItemsSource = Enum.GetValues<TransitionShape>().Select(ShapeName).ToArray();
@@ -101,8 +101,10 @@ internal sealed class TransitionWindow : Window
             Spacing = 6, Margin = new Thickness(0, 0, 14, 0),
             Children =
             {
+                Points(),
                 Row("Auto,1.3*,Auto,1.7*,Auto", Label("Preset"), _presets, Label("Length"), _bars, _length),
                 Row("Auto,1*,Auto,1*,Auto", Label("Crossfade"), _shape, Label("Tempo"), _tempo, _bass),
+                VoiceControls(),
                 Row("1.2*,Auto,1.4*", _name, save, _notice)
             }
         };
@@ -134,12 +136,13 @@ internal sealed class TransitionWindow : Window
         catch (Exception e) when (PresetError(e)) { Notice(e.Message, true); }
         _choice = pair.To.Transition;
         ShowSettings(_choice);
+        ShowTimes();
         _b.IsEnabled = false;
         _presets.SelectionChanged += (_, _) =>
         {
             if (_sync || _presets.SelectedIndex < 0) return;
             int index = _presets.SelectedIndex;
-            Change(index == 0 ? null : _library[index - 1].Settings, index);
+            Change(index == 0 ? null : _library[index - 1].Settings with { MixIn = _choice?.MixIn, MixOut = _choice?.MixOut }, index);
         };
         _shape.SelectionChanged += (_, _) => ReadSettings();
         _tempo.SelectionChanged += (_, _) => ReadSettings();
@@ -154,7 +157,8 @@ internal sealed class TransitionWindow : Window
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
-            if (e.Key == Key.Space && !_name.IsFocused && FocusManager?.GetFocusedElement() is not (Button or CheckBox or ComboBox))
+            if (e.Key == Key.Space && !_name.IsFocused && !_mixIn.IsKeyboardFocusWithin && !_mixOut.IsKeyboardFocusWithin
+                && FocusManager?.GetFocusedElement() is not (Button or CheckBox or ComboBox))
             {
                 e.Handled = true;
                 Toggle();
@@ -202,7 +206,8 @@ internal sealed class TransitionWindow : Window
     {
         try
         {
-            _library = TransitionPresetStore.Save(_name.Text ?? "", Current);
+            // Absolute mix points belong to this pair, never to the template.
+            _library = TransitionPresetStore.Save(_name.Text ?? "", Current with { MixIn = null, MixOut = null });
             _name.Text = "";
             ShowSettings(Current, _library.Count);
             Notice($"Saved {_library[^1].Name}");
@@ -210,7 +215,7 @@ internal sealed class TransitionWindow : Window
         catch (Exception e) when (PresetError(e)) { Notice(e.Message, true); }
     }
 
-    private TransitionSettings Current => _choice ?? new TransitionSettings(
+    private TransitionSettings Current => _choice ?? _pair.To.FadeIn?.Automatic ?? new TransitionSettings(
         _defaults.Bars, TransitionShape.Mixer, TransitionTempo.Match, _defaults.SwapBass);
 
     private void ShowSettings(TransitionSettings? choice, int? selected = null)
@@ -222,7 +227,7 @@ internal sealed class TransitionWindow : Window
             _presets.ItemsSource = _library.Select(p => p.Name).Prepend("Project defaults").ToArray();
             _presets.PlaceholderText = "Custom";
         }
-        int index = _library.FindIndex(p => p.Settings == settings);
+        int index = _library.FindIndex(p => p.Settings == settings with { MixIn = null, MixOut = null });
         _presets.SelectedIndex = selected ?? (choice is null ? 0 : index < 0 ? -1 : index + 1);
         _shape.SelectedIndex = (int)settings.Shape;
         bool cut = settings.Shape == TransitionShape.HardCut;
@@ -231,6 +236,7 @@ internal sealed class TransitionWindow : Window
         _bars.Value = settings.Bars;
         _length.Text = cut ? "Cut" : settings.Bars == 1 ? "1 bar" : $"{settings.Bars} bars";
         _bars.IsEnabled = _tempo.IsEnabled = _bass.IsEnabled = !cut;
+        ShowPoints(settings, cut);
         _sync = false;
     }
 
@@ -239,8 +245,8 @@ internal sealed class TransitionWindow : Window
         if (_sync || _shape.SelectedIndex < 0 || _tempo.SelectedIndex < 0) return;
         var shape = (TransitionShape)_shape.SelectedIndex;
         Change(shape == TransitionShape.HardCut
-            ? new TransitionSettings(1, shape, TransitionTempo.Keep, false)
-            : new TransitionSettings((int)Math.Round(_bars.Value), shape, (TransitionTempo)_tempo.SelectedIndex, _bass.IsChecked == true));
+            ? new TransitionSettings(1, shape, TransitionTempo.Keep, false, Current.MixOut, Current.MixIn)
+            : Current with { Bars = (int)Math.Round(_bars.Value), Shape = shape, Tempo = (TransitionTempo)_tempo.SelectedIndex, SwapBass = _bass.IsChecked == true });
     }
 
     private void Change(TransitionSettings? settings, int? selected = null)
@@ -251,11 +257,12 @@ internal sealed class TransitionWindow : Window
         Mix draft = Copy(_original);
         _description = Blend.Edit(draft, draft.Clips[_fromIndex], draft.Clips[_toIndex], settings, _defaults);
         _draft = _description is null ? null : draft;
+        ShowTimes();
         _apply.IsEnabled = _b.IsEnabled = _draft is not null;
         ShowVersion(original: _draft is null);
         if (_draft is null)
         {
-            _summary.Text = "No room for this transition. Shorten it or check the trims, cues and locks.";
+            _summary.Text = "No room. Try Suggest, reset the points or shorten the fade.";
             _summary.Foreground = Brush.Parse(Colours.Warning);
             ToolTip.SetTip(_summary, _summary.Text);
         }

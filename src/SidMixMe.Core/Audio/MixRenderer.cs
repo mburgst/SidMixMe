@@ -28,6 +28,7 @@ public sealed class MixRenderer(int sampleRate)
     private readonly float[] _reference = new float[SearchLength], _candidates = new float[SearchLength + 2 * SearchRange], _sum = new float[SearchLength + 2 * SearchRange];
 
     private readonly Limiter _limiter = new();
+    internal float TakeMinimumGain() => _limiter.TakeMinimumGain();
     private readonly float[] _ahead = new float[Limiter.Delay * 2];
     private long _next = -1;
 

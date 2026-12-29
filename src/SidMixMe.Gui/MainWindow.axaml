@@ -171,7 +171,7 @@
 
     <Grid x:Name="Panels" Grid.Row="3" ColumnDefinitions="*,346,1.02*" ColumnSpacing="8">
       <Border Classes="panel lower">
-        <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
+        <Grid RowDefinitions="Auto,Auto,*,Auto" RowSpacing="4">
           <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
             <TextBlock Classes="step" Text="1  Tunes" />
             <TextBlock x:Name="SearchStatus" Grid.Column="1" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
@@ -190,7 +190,10 @@
                     <ScrollViewer MaxHeight="175">
                       <StackPanel x:Name="FolderList" Spacing="4" Margin="0,0,14,0" />
                     </ScrollViewer>
-                    <Button x:Name="AddFolderButton" Content="Add folder…" />
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                      <Button x:Name="AddFolderButton" Content="Add folder…" />
+                      <Button x:Name="LibraryScanButton" Content="Analyse library…" ToolTip.Tip="Scan a folder or the HVSC for beats and keys in the background" />
+                    </StackPanel>
                   </StackPanel>
                 </Flyout>
               </Button.Flyout>
@@ -220,6 +223,12 @@
               </DataTemplate>
             </ListBox.ItemTemplate>
           </ListBox>
+          <Grid x:Name="TunePages" Grid.Row="3" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4" IsVisible="False">
+            <Button x:Name="PreviousHits" Classes="tool" Content="Prev" Padding="5,1" ToolTip.Tip="Previous 400 search results" />
+            <TextBlock x:Name="HitPage" Grid.Column="1" Classes="soft" FontSize="12" TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" VerticalAlignment="Center" />
+            <Button x:Name="NextHits" Grid.Column="2" Classes="tool" Content="Next" Padding="5,1" ToolTip.Tip="Next 400 search results" />
+            <Button x:Name="MoreFacts" Grid.Column="3" Classes="tool" Content="Analyse more" Padding="5,1" ToolTip.Tip="Analyse the next 200 unmeasured matches for this filter" />
+          </Grid>
         </Grid>
       </Border>
 
@@ -235,7 +244,7 @@
             <Button x:Name="OptionsButton" Classes="tool" Content="Options…" Padding="5,3" FontSize="13" ToolTip.Tip="Set tune length, tempo, transition length and bass swap">
               <Button.Flyout>
                 <Flyout Placement="TopEdgeAlignedLeft">
-                  <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="6">
+                  <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="5">
                     <TextBlock Text="Each tune" VerticalAlignment="Center" />
                     <ComboBox x:Name="LengthBox" Grid.Column="1" HorizontalAlignment="Stretch" />
                     <TextBlock Grid.Row="1" Text="Tempo" VerticalAlignment="Center" />
@@ -246,7 +255,9 @@
                     <ComboBox x:Name="MixBarsBox" Grid.Row="3" Grid.Column="1" HorizontalAlignment="Stretch" />
                     <CheckBox x:Name="MixSwapBassBox" Grid.Row="4" Grid.Column="1" Content="Swap bass" ToolTip.Tip="The basses change over in the middle, so that never two play at once" />
                     <CheckBox x:Name="LevelBox" Grid.Row="5" Grid.Column="1" Content="Match loudness" ToolTip.Tip="Balance the tunes when building the mix. Use F2 to exclude individual tunes." />
-                    <TextBlock Grid.Row="6" Grid.ColumnSpan="2" Classes="soft" Width="330" HorizontalAlignment="Left" TextWrapping="Wrap" Text="Update mix keeps your edits. Rebuild all starts over from the setlist. Right-click a timeline tune to lock it or its transition." />
+                    <CheckBox x:Name="SmartBox" Grid.Row="6" Grid.Column="1" Content="Smart transitions" ToolTip.Tip="Suggest a fade for each pair based on rhythm, confidence and available time." />
+                    <TextBlock Grid.Row="7" Text="Target time" VerticalAlignment="Center" />
+                    <Button x:Name="TargetButton" Grid.Row="7" Grid.Column="1" HorizontalAlignment="Stretch" Content="No target…" ToolTip.Tip="Plan a mix to a duration in minutes and seconds" />
                   </Grid>
                 </Flyout>
               </Button.Flyout>
@@ -361,6 +372,7 @@
                   <Button x:Name="CueButton" Classes="tool" Content="Cue" ToolTip.Tip="Set a cue at the playhead, or take it away (C). Comma and full stop go from cue to cue." />
                   <Button x:Name="BarButton" Classes="tool" Content="Bar starts here" ToolTip.Tip="Count the bars from the beat at the playhead (B); with Shift+B from exactly there" />
                   <Button x:Name="TapButton" Classes="tool" Content="Tap" ToolTip.Tip="Tap the beat while the tune plays, four times or more (T)" />
+                  <Button x:Name="GridButton" Classes="tool" Content="Beat grid…" ToolTip.Tip="Beat detection confidence. Adjust timing and check it with a metronome." />
                   <Button x:Name="HalfButton" Classes="tool" Content="BPM ÷2" ToolTip.Tip="When the beat was found twice as fast as it is" />
                   <Button x:Name="DoubleButton" Classes="tool" Content="BPM ×2" ToolTip.Tip="When the beat was found half as fast as it is" />
                 </WrapPanel>

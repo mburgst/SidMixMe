@@ -175,7 +175,8 @@ public sealed class Clip
     public bool UsesEqualiser => !(Bass.IsNeutral && Mid.IsNeutral && Treble.IsNeutral);
 
     [JsonIgnore]
-    public bool UsesFilter => Filter != 0 || FilterCurve.Points.Any(p => p.Value != 0);
+    public bool UsesFilter => Filter != 0 || FilterCurve.Points.Any(p => p.Value != 0)
+        || FadeIn?.Voice?.Mode == VoiceTransition.FilterSweep || FadeOut?.Voice?.Mode == VoiceTransition.FilterSweep;
 
     /// <summary>Every curve that belongs to the whole tune.</summary>
     [JsonIgnore]
@@ -183,6 +184,8 @@ public sealed class Clip
 
     public double? Bpm { get; set; }
     public double FirstBeat { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool GridByHand { get; set; }
     public string? Key { get; set; }
 
     /// <summary>How far the tune's notes lie from concert pitch, in semitones.</summary>
@@ -307,6 +310,8 @@ public sealed class Mix
                 || clip.Sound is { IsValid: false }
                 || clip.FadeIn?.Timed is { IsValid: false } || clip.FadeOut?.Timed is { IsValid: false }
                 || clip.Transition is { IsValid: false }
+                || clip.FadeIn?.Automatic is { IsValid: false }
+                || clip.FadeIn?.Voice is { IsValid: false } || clip.FadeOut?.Voice is { IsValid: false }
                 || clip.Curves.Concat(clip.Tracks.Select(t => t.Volume)).Any(c => c.Points.Exists(InvalidPoint))
                 || clip.FadeIn?.Tempo?.Was.Exists(InvalidPoint) == true || clip.FadeOut?.Tempo?.Was.Exists(InvalidPoint) == true
                 || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))

@@ -9,11 +9,22 @@ public enum TransitionShape { Mixer, Smooth, Linear, EchoOut, HardCut }
 [JsonConverter(typeof(JsonStringEnumConverter<TransitionTempo>))]
 public enum TransitionTempo { Match, Keep, Original }
 
+[JsonConverter(typeof(JsonStringEnumConverter<VoiceTransition>))]
+public enum VoiceTransition { Off, BassFirst, DrumsOnly, MelodySwap, VoiceByVoice, Breakdown, FilterSweep }
+
 /// <summary>Stored with the incoming clip, independent of changes to the preset library.</summary>
-public sealed record TransitionSettings(int Bars, TransitionShape Shape, TransitionTempo Tempo, bool SwapBass)
+public sealed record TransitionSettings(int Bars, TransitionShape Shape, TransitionTempo Tempo, bool SwapBass,
+    double? MixOut = null, double? MixIn = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] VoiceTransition Voices = VoiceTransition.Off,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int OutVoice = 0,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] int InVoice = 0)
 {
     [JsonIgnore]
-    public bool IsValid => Bars is >= 1 and <= 32 && Enum.IsDefined(Shape) && Enum.IsDefined(Tempo);
+    public bool IsValid => Bars is >= 1 and <= 32 && Enum.IsDefined(Shape) && Enum.IsDefined(Tempo)
+        && Enum.IsDefined(Voices) && OutVoice is >= 0 and <= 9 && InVoice is >= 0 and <= 9
+        && ValidTime(MixOut) && ValidTime(MixIn);
+
+    private static bool ValidTime(double? at) => at is null || at >= 0 && double.IsFinite(at.Value);
 }
 
 public sealed record TransitionPreset(string Name, TransitionSettings Settings)
@@ -73,17 +84,19 @@ public static partial class Blend
         if (oldMin >= old.Out || nextMax <= next.In) return null;
         double outCue = old.Cues.LastOrDefault(c => c >= Math.Max(oldMin, (old.In + old.Out) / 2) && c <= old.Out, old.Out);
         double inCue = next.Cues.FirstOrDefault(c => c >= next.In && c <= Math.Min(nextMax, (next.In + next.Out) / 2), next.In);
-        double exit = old.Bpm is null ? outCue : Beats.Lines(old, oldMin, old.Out + Near)
-            .Select(b => b.At).DefaultIfEmpty(double.NaN).MinBy(at => Math.Abs(at - outCue));
-        double entry = next.Bpm is null ? inCue : Beats.Lines(next, next.In, nextMax)
-            .Select(b => b.At).DefaultIfEmpty(double.NaN).MinBy(at => Math.Abs(at - inCue));
-        if (!double.IsFinite(exit) || !double.IsFinite(entry)) return null;
+        double exit = next.Transition?.MixOut ?? (old.Bpm is null ? outCue : Beats.Lines(old, oldMin, old.Out + Near)
+            .Select(b => b.At).DefaultIfEmpty(double.NaN).MinBy(at => Math.Abs(at - outCue)));
+        double entry = next.Transition?.MixIn ?? (next.Bpm is null ? inCue : Beats.Lines(next, next.In, nextMax)
+            .Select(b => b.At).DefaultIfEmpty(double.NaN).MinBy(at => Math.Abs(at - inCue)));
+        if (!double.IsFinite(exit) || !double.IsFinite(entry) || exit < oldMin || exit > old.Out
+            || entry < next.In || entry > nextMax) return null;
         old.FadeOut = new(exit, exit, old.Out);
         next.FadeIn = new(entry, entry, WasIn: next.In);
         SetOut(old, exit);
         next.In = entry;
         next.Start = MixPlan.EndOf(old);
-        return MissingBeat(old, next) is { } missing ? $"Direct cut. {missing}" : "Hard cut on the beat";
+        return MissingBeat(old, next) is { } missing ? $"Direct cut. {missing}"
+            : next.Transition is { MixOut: not null } or { MixIn: not null } ? "Hard cut at the selected points" : "Hard cut on the beat";
     }
 
     /// <summary>Keep adjacent glides intact. Return to exactly 1x for the overlap only.</summary>

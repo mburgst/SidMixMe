@@ -9,6 +9,7 @@ internal static class TransitionEditorChecks
 
     public static void Run(Action<string, bool> check)
     {
+        SmartTransitionChecks.Run(check);
         var library = TransitionPreset.BuiltIn.ToDictionary(p => p.Name, p => p.Settings);
         check("seven transition presets with individual length, tempo, fade and bass settings",
             library.Count == 7 && library["Smooth"].Bars == 8 && library["Quick"].Bars == 2 && library["Long Mix"].Bars == 16

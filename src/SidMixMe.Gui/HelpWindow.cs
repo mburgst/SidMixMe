@@ -40,6 +40,12 @@ internal sealed class HelpWindow : Window
         ("Loops, after 4", [
             ("L", "Loop 4 bars of the tune or the chosen voice"), ("Shift+Left, Right", "A beat shorter or longer"), ("Alt+Up, Down", "Once more or less"), ("Alt+Del", "Remove the loop")]),
         ("Setlist", [
+            ("Best order", "Compare and hear a proposal, then apply it to the setlist"),
+            ("Target time", "Set a duration in Options. Hover over the estimate to see the difference"),
+            ("Smart transitions", "Let the mixer choose a transition for each pair"),
+            ("Beat grid", "Right-click a setlist tune to check the beat and preview a metronome"),
+            ("Analyse library", "Open Folders to scan a collection in the background"),
+            ("Ctrl+Shift+E", "Open the export queue, pause, resume or retry an export"),
             ("Ctrl+I, Ctrl+M", "Add SID files, make or update the mix"), ("Alt+Up, Down", "Move a tune up or down"), ("Enter, Ctrl+Enter", "Listen, add to the mix"), ("F2", "Set length, pin a position or exclude a tune from Match loudness"), ("Del", "Remove"), ("Right-click", "Choose another song of the tune"),
             ("Coloured dot", "Hover for the transition rating. Green fits, amber needs adjustment, red is difficult, grey is pending"),
             ("≈", "Estimated mix time. Hover for the full source time"),

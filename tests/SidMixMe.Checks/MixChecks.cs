@@ -24,6 +24,7 @@ internal static class MixChecks
             Tempos(NewClip("none", 120));
             TransitionChecks.Run(Check);
             UpdateChecks.Run(Check);
+            PlanChecks.Run(Check);
             Pieces();
             Effects();
             Quality();

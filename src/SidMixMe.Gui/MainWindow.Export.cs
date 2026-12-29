@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using SidMixMe.Audio;
 using SidMixMe.Files;
 
 namespace SidMixMe.Gui;
@@ -10,58 +11,120 @@ internal sealed partial class MainWindow
 {
     internal Task<AudioExportOptions?> ChooseExport(string path)
     {
-        Window dialog = PanelWindow("Audio export", 510);
-        var form = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 14, 0) };
-        TextBox Field(string label, string value = "", int length = 200)
+        Window dialog = PanelWindow("Audio export", 580);
+        string primary = Path.GetExtension(path);
+        string format = primary.TrimStart('.').ToUpperInvariant();
+        var form = new StackPanel { Spacing = 7, Margin = new Thickness(0, 0, 14, 0) };
+        var tags = new Grid { ColumnDefinitions = new("Auto,*,Auto,*"), RowDefinitions = new("Auto,Auto"), RowSpacing = 6, ColumnSpacing = 8 };
+        TextBox Field(string label, int row, int column, string value = "", int length = 200)
         {
-            var box = new TextBox { Name = "Tag" + label, Text = value, MaxLength = length, [Grid.ColumnProperty] = 1 };
-            form.Children.Add(new Grid
+            var box = new TextBox
             {
-                ColumnDefinitions = new ColumnDefinitions("68,*"), Children =
-                {
-                    new TextBlock { Text = label, VerticalAlignment = VerticalAlignment.Center }, box
-                }
+                Name = "Tag" + label, Text = value, MaxLength = length,
+                [Grid.RowProperty] = row, [Grid.ColumnProperty] = column + 1
+            };
+            tags.Children.Add(new TextBlock
+            {
+                Text = label, VerticalAlignment = VerticalAlignment.Center,
+                [Grid.RowProperty] = row, [Grid.ColumnProperty] = column
             });
+            tags.Children.Add(box);
             return box;
         }
-        var title = Field("Title", Path.GetFileNameWithoutExtension(path));
-        var artist = Field("Artist");
-        var album = Field("Album");
-        var year = Field("Year", "", 4);
-        var cue = new CheckBox { Content = "CUE sheet for the mix", Name = "WriteCue" };
-        var times = new CheckBox { Content = "Timestamp list for chapters (.txt)", Name = "WriteTimes" };
-        var tracks = new CheckBox { Content = "Also export each edited tune as a separate file", Name = "WriteTracks" };
+        var title = Field("Title", 0, 0, Path.GetFileNameWithoutExtension(path));
+        var artist = Field("Artist", 0, 2);
+        var album = Field("Album", 1, 0);
+        var year = Field("Year", 1, 2, "", 4);
+        var cue = new CheckBox { Content = $"CUE for {format}", Name = "WriteCue" };
+        var times = new CheckBox { Content = "YouTube chapters (.txt)", Name = "WriteTimes" };
+        var tracks = new CheckBox { Content = "Also write each edited tune as a separate file", Name = "WriteTracks" };
+        var normalise = new CheckBox { Content = "Normalise to", Name = "Normalise" };
+        var target = new TextBox { Text = "-16", Name = "TargetLufs", Width = 60, MaxLength = 3, IsEnabled = false };
+        normalise.IsCheckedChanged += (_, _) => target.IsEnabled = normalise.IsChecked == true;
+        var check = new Button { Content = "Check mix…", Name = "CheckMix" };
+        check.Click += async (_, _) => await CheckMaster(dialog);
         var estimate = new TextBlock { FontWeight = FontWeight.SemiBold };
+        var error = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Bad) };
+        void Warn(string message)
+        {
+            (error.Text, error.IsVisible) = (message, true);
+        }
+        var choices = new Dictionary<AudioFormats, CheckBox>();
+        AudioFormats Selected() => choices.Where(p => p.Value.IsEnabled && p.Value.IsChecked == true)
+            .Aggregate(AudioFormats.None, (flags, entry) => flags | entry.Key);
+        double? available = null;
+        double size = 0;
         void Estimate()
         {
-            string ext = Path.GetExtension(path);
-            double size = AudioExportOptions.EstimatedMiB(_document.Mix, ext, tracks.IsChecked == true);
-            estimate.Text = $"{ext.TrimStart('.').ToUpperInvariant()}   ·   {TimelineView.Clock(_document.Player.Plan.Length, false)}   ·   about {size:N1} MiB";
+            var settings = new AudioExportOptions(Separate: tracks.IsChecked == true, Additional: Selected());
+            size = settings.TotalMiB(_document.Mix, primary);
+            string space = available is double free ? $"   ·   {free:N0} MiB free" : "";
+            estimate.Text = $"{TimelineView.Clock(_document.Player.Plan.Length, false)}   ·   about {size:N1} MiB{space}";
+            error.IsVisible = false;
+        }
+        var formats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 22 };
+        foreach (var flag in new[] { AudioFormats.Wav, AudioFormats.Flac, AudioFormats.Mp3 })
+        {
+            string label = flag.ToString().ToUpperInvariant();
+            var box = new CheckBox { Content = label, IsChecked = label == format, IsEnabled = label != format, Name = "Export" + flag };
+            choices.Add(flag, box);
+            box.IsCheckedChanged += (_, _) => Estimate();
+            formats.Children.Add(box);
         }
         tracks.IsCheckedChanged += (_, _) => Estimate();
         Estimate();
-        form.Children.Add(cue);
-        form.Children.Add(times);
+        dialog.Opened += async (_, _) =>
+        {
+            available = await Task.Run(() => AudioExportOptions.AvailableMiB(path));
+            if (dialog.IsVisible) Estimate();
+        };
+        form.Children.Add(formats);
+        form.Children.Add(tags);
+        form.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20, Children = { cue, times } });
         form.Children.Add(tracks);
+        form.Children.Add(new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 10, Children =
+            {
+                normalise, target,
+                new TextBlock { Text = "LUFS  ·  max −1 dBTP", VerticalAlignment = VerticalAlignment.Center }, check
+            }
+        });
         form.Children.Add(new TextBlock
         {
-            Text = "Separate tunes retain cuts, effects and fades. Companion files use the mix name and never replace existing files.",
+            Text = "Check mix measures the stereo output before encoding. The peak ceiling may limit a boost. Separate tunes retain cuts, effects and fades and are normalised individually if selected. Extra files never overwrite existing ones.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft), FontSize = 12
         });
-        var error = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Bad) };
         year.TextChanged += (_, _) => error.IsVisible = false;
+        target.TextChanged += (_, _) => error.IsVisible = false;
         var start = new Button { Content = "Export", Classes = { "accent" }, IsDefault = true };
         start.Click += (_, _) =>
         {
             string date = year.Text?.Trim() ?? "";
             if (date.Length > 0 && (date.Length != 4 || !date.All(char.IsAsciiDigit)))
             {
-                (error.Text, error.IsVisible) = ("Use four digits for the year or leave it empty.", true);
+                Warn("Use four digits for the year or leave it empty.");
                 year.Focus();
                 return;
             }
-            var tags = new AudioTags(title.Text?.Trim() ?? "", artist.Text?.Trim() ?? "", album.Text?.Trim() ?? "", date);
-            dialog.Close(new AudioExportOptions(tags, cue.IsChecked == true, times.IsChecked == true, tracks.IsChecked == true));
+            double? level = null;
+            if (normalise.IsChecked == true)
+            {
+                if (!int.TryParse(target.Text, out int number) || number is < -35 or > -8)
+                {
+                    Warn("Use a whole number from -35 to -8 LUFS.");
+                    target.Focus();
+                    return;
+                }
+                level = number;
+            }
+            if (available < size + 1)
+            {
+                Warn("Insufficient disk space. Choose fewer formats or a different drive.");
+                return;
+            }
+            var metadata = new AudioTags(title.Text?.Trim() ?? "", artist.Text?.Trim() ?? "", album.Text?.Trim() ?? "", date);
+            dialog.Close(new AudioExportOptions(metadata, cue.IsChecked == true, times.IsChecked == true, tracks.IsChecked == true, Selected(), level));
         };
         dialog.Content = new StackPanel
         {

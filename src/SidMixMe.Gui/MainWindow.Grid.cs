@@ -1,0 +1,175 @@
+using System.Globalization;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using SidMixMe.Audio;
+using SidMixMe.Mixing;
+
+namespace SidMixMe.Gui;
+
+internal sealed record SavedGrid(double Bpm, double FirstBeat)
+{
+    internal static string Key(string hash, int song) => $"{hash}/{song}";
+    internal bool IsValid => Bpm is >= Beats.MinBpm and <= Beats.MaxBpm && double.IsFinite(FirstBeat);
+}
+
+internal sealed partial class MainWindow
+{
+    private async void EditGrid(Clip clip)
+    {
+        if (clip.Analysis is null && !_document.IsAnalysing(clip)) _ = _document.MeasureGrid(clip);
+        var dialog = PanelWindow("Beat grid", 520);
+        var draft = clip.Copy();
+        draft.Mute = false;
+        draft.Speed = 1;
+        draft.Tempo = new Curve();
+        draft.Start = 0;
+        draft.Loop = null;
+        draft.In = 0;
+        draft.Out = draft.Length;
+        draft.FadeIn = draft.FadeOut = null;
+        draft.Volume = new Curve();
+        draft.Transition = null;
+        var mix = new Mix { Clips = [draft] };
+        using var session = new DraftLoop(_document);
+        var wave = new TransitionWave(Colours.Tunes[0], false, hideCue: true) { Height = 68, IsHitTestVisible = false };
+        double start = clip.ToTune(MixDocument.PositionIn(clip, _cursor) ?? clip.In);
+        double from = Math.Clamp(start - 0.25, 0, Math.Max(0, draft.Length - 12));
+        double to = Math.Min(draft.Length, from + 12);
+        var confidence = new TextBlock { TextWrapping = TextWrapping.Wrap, Name = "Confidence" };
+        var bpm = new TextBox { Name = "GridTempo", Width = 104, Text = clip.Bpm?.ToString("0.#####") ?? "" };
+        var phase = new TextBlock { Name = "GridPhase", VerticalAlignment = VerticalAlignment.Center };
+        var remember = new CheckBox { Content = "Remember for future additions of this SID and song" };
+        var click = new CheckBox { Name = "ClickTrack", Content = "Metronome", IsChecked = true };
+        var listen = new Button { Content = "Loop" };
+        var restore = new Button { Content = "Detected" };
+        var apply = new Button { Content = "Apply", IsDefault = true, Classes = { "accent" } };
+        var status = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        session.Status = text => status.Text = text;
+        string? identity = null;
+        bool touched = false, auto = false;
+        void Paint() => wave.Show(draft, _document.Stems.Peek(TimelineView.Plain(draft)).Sound, (from, to));
+        void Play() => session.Start(mix, from, to, click.IsChecked == true ? new BeatClick(draft, from, to) : null);
+        void Update()
+        {
+            bool valid = double.TryParse(bpm.Text?.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double tempo)
+                && tempo is >= Beats.MinBpm and <= Beats.MaxBpm;
+            listen.IsEnabled = apply.IsEnabled = valid;
+            draft.Bpm = valid ? tempo : null;
+            phase.Text = $"Origin {draft.FirstBeat:0.000} s";
+            Paint();
+            if (!valid)
+            {
+                session.Stop();
+                listen.Content = "Loop";
+                status.Text = "Enter a tempo from 20 to 600 BPM.";
+            }
+            else if (session.Active) Play();
+            else status.Text = "Preview at original speed. The click is never exported.";
+        }
+        void ReadAnalysis()
+        {
+            if (clip.Analysis is not { } found)
+            {
+                confidence.Text = _document.IsAnalysing(clip) ? "Measuring beat confidence…" : "Beat confidence unavailable. Set a grid manually.";
+                remember.IsEnabled = restore.IsEnabled = false;
+                return;
+            }
+            confidence.Text = $"Detected beat confidence {found.Confidence:P0}" +
+                (found.Confidence < 0.60 ? "  ·  Check the beat or use a free fade." : "");
+            restore.IsEnabled = found.Bpm.HasValue;
+            if (found.ContentId is { } hash && identity is null)
+            {
+                identity = SavedGrid.Key(hash, clip.Song);
+                remember.IsEnabled = true;
+                remember.IsChecked = _settings.Grids.ContainsKey(identity);
+            }
+            if (!touched && string.IsNullOrWhiteSpace(bpm.Text) && clip.Bpm.HasValue)
+            {
+                draft.FirstBeat = clip.FirstBeat;
+                bpm.Text = clip.Bpm.Value.ToString("0.#####");
+            }
+        }
+        var speedRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
+        var phaseRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        speedRow.Children.Add(new TextBlock { Text = "BPM", VerticalAlignment = VerticalAlignment.Center });
+        speedRow.Children.Add(bpm);
+        foreach (var (label, factor) in new[] { ("÷2", 0.5), ("×2", 2d) })
+        {
+            var button = new Button { Content = label };
+            button.Click += (_, _) =>
+            {
+                if (draft.Bpm is double raw && raw * factor is >= Beats.MinBpm and <= Beats.MaxBpm)
+                    bpm.Text = (raw * factor).ToString("0.#####");
+            };
+            speedRow.Children.Add(button);
+        }
+        speedRow.Children.Add(restore);
+        foreach (int ms in new[] { -10, -1, 1, 10 })
+        {
+            var button = new Button { Content = $"{ms:+0;-0} ms", Padding = new Thickness(7, 4) };
+            button.Click += (_, _) => { touched = true; auto = false; draft.FirstBeat += ms / 1000.0; Update(); };
+            phaseRow.Children.Add(button);
+        }
+        phaseRow.Children.Add(phase);
+        bpm.TextChanged += (_, _) =>
+        {
+            touched = true;
+            auto = auto && bpm.Text == clip.Analysis?.Bpm?.ToString("0.#####");
+            Update();
+        };
+        restore.Click += (_, _) =>
+        {
+            if (clip.Analysis is not { Bpm: double original } analysis) return;
+            draft.FirstBeat = analysis.FirstBeat;
+            bpm.Text = original.ToString("0.#####");
+            remember.IsChecked = false;
+            auto = true;
+            Update();
+        };
+        listen.Click += (_, _) =>
+        {
+            if (session.Active) session.Stop();
+            else Play();
+            listen.Content = session.Active ? "Stop" : "Loop";
+        };
+        click.IsCheckedChanged += (_, _) => { if (session.Active) Play(); };
+        apply.Click += (_, _) =>
+        {
+            Update();
+            if (draft.Bpm is not double tempo || !_document.Mix.Tunes.Contains(clip)) return;
+            if (identity is not null)
+            {
+                if (remember.IsChecked == true) _settings.Grids[identity] = new(tempo, draft.FirstBeat);
+                else _settings.Grids.TryRemove(identity, out _);
+                _factsGrown = true;
+                _settings.Save();
+            }
+            _document.SetGrid(clip, tempo, draft.FirstBeat, !auto);
+            dialog.Close();
+        };
+        dialog.Content = new ScrollViewer
+        {
+            Content = new StackPanel
+            {
+                Margin = new Thickness(16), Spacing = 9,
+                Children =
+                {
+                    new TextBlock { Text = $"{clip.Title}  ·  Song {clip.Song}", FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                    confidence, wave, speedRow, phaseRow, remember,
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { listen, click } },
+                    status, DialogButtons(dialog, "Cancel", apply)
+                }
+            }
+        };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        timer.Tick += (_, _) => { ReadAnalysis(); Paint(); };
+        ReadAnalysis();
+        Update();
+        timer.Start();
+        try { await dialog.ShowDialog(this); }
+        finally { timer.Stop(); }
+    }
+}

@@ -38,8 +38,47 @@ public sealed record AudioTags(string Title, string Artist = "", string Album = 
     }
 }
 
-public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false, bool Tracklist = false, bool Separate = false)
+[Flags]
+public enum AudioFormats { None = 0, Wav = 1, Flac = 2, Mp3 = 4 }
+
+public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false, bool Tracklist = false, bool Separate = false,
+    AudioFormats Additional = AudioFormats.None, double? TargetLufs = null)
 {
+    public IEnumerable<string> Extensions(string primary)
+    {
+        yield return primary;
+        if (Additional.HasFlag(AudioFormats.Wav) && !primary.Equals(".wav", StringComparison.OrdinalIgnoreCase)) yield return ".wav";
+        if (Additional.HasFlag(AudioFormats.Flac) && !primary.Equals(".flac", StringComparison.OrdinalIgnoreCase)) yield return ".flac";
+        if (Additional.HasFlag(AudioFormats.Mp3) && !primary.Equals(".mp3", StringComparison.OrdinalIgnoreCase)) yield return ".mp3";
+    }
+
+    public double TotalMiB(Mix mix, string primary) => Extensions(primary).Sum(ext => EstimatedMiB(mix, ext, Separate));
+
+    public static double? AvailableMiB(string path)
+    {
+        try
+        {
+            string full = Path.GetFullPath(path);
+            var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            var volume = DriveInfo.GetDrives().Where(d => full.StartsWith(
+                Path.TrimEndingDirectorySeparator(d.Name).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, comparison))
+                .MaxBy(d => d.Name.Length);
+            return volume?.AvailableFreeSpace / 1048576d;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+        {
+            // Some network and virtual volumes don't report free space. A failed
+            // write is still cleaned up by the same staging protocol.
+            return null;
+        }
+    }
+
+    internal static void RequireSpace(double needed, double? available)
+    {
+        if (available < needed + 1)
+            throw new IOException($"Insufficient disk space. About {needed:N1} MiB required, {available:N1} MiB available.");
+    }
+
     public static double EstimatedMiB(Mix mix, string extension, bool separate)
     {
         double seconds = mix.Clips.Count == 0 ? 0 : mix.Clips.Max(MixPlan.EndOf);
@@ -60,10 +99,22 @@ internal sealed class ExportFiles : IDisposable
     private readonly string _folder, _destination, _extension;
     private readonly string? _cue, _list, _tracks;
     public string Main { get; }
+    private readonly List<string> _additional = [];
+    internal string[] Outputs(string first) => [first, .. _additional.Select(a => Path.ChangeExtension(first, Path.GetExtension(a)))];
+    internal readonly record struct Stamp(long Length, DateTime Written)
+    {
+        public static Stamp? Read(string path)
+        {
+            var file = new FileInfo(path);
+            return file.Exists ? new(file.Length, file.LastWriteTimeUtc) : null;
+        }
+    }
+    private readonly Stamp? _original;
 
     internal ExportFiles(string path, AudioExportOptions options)
     {
         _destination = Path.GetFullPath(path);
+        _original = Stamp.Read(_destination);
         string parent = Path.GetDirectoryName(_destination)!;
         _extension = Path.GetExtension(path);
         string stem = Path.GetFileNameWithoutExtension(path);
@@ -77,6 +128,8 @@ internal sealed class ExportFiles : IDisposable
         if (options.Cue) _cue = Extra(stem + ".cue");
         if (options.Tracklist) _list = Extra(stem + ".txt");
         if (options.Separate) _tracks = Extra(stem + " tracks");
+        foreach (string extension in options.Extensions(_extension).Skip(1))
+            _additional.Add(Extra(stem + extension));
         _folder = Path.Combine(parent, $".sidmixme-{Guid.NewGuid():N}");
         if (Directory.Exists(_folder)) throw new IOException("Cannot create the temporary export folder.");
         Directory.CreateDirectory(_folder);
@@ -140,17 +193,27 @@ internal sealed class ExportFiles : IDisposable
         if (_cue is not null) File.WriteAllText(cue, CueSheet(order, tags, Path.GetFileName(_destination)));
         if (_list is not null) File.WriteAllText(list, Chapters(order));
         bool cueMoved = false, listMoved = false, tracksMoved = false;
+        var moved = new List<(string Source, string Destination)>();
         string tracks = Path.Combine(_folder, "tracks");
         try
         {
             if (_cue is not null) { File.Move(cue, _cue); cueMoved = true; }
             if (_list is not null) { File.Move(list, _list); listMoved = true; }
             if (_tracks is not null) { Directory.Move(tracks, _tracks); tracksMoved = true; }
+            foreach (string target in _additional)
+            {
+                string source = Path.ChangeExtension(Main, Path.GetExtension(target));
+                File.Move(source, target);
+                moved.Add((source, target));
+            }
             token.ThrowIfCancellationRequested();
-            File.Move(Main, _destination, overwrite: true);
+            if (Stamp.Read(_destination) != _original)
+                throw new IOException("The destination changed during export. Choose a new filename.");
+            File.Move(Main, _destination, overwrite: _original.HasValue);
         }
         catch
         {
+            foreach (var (source, target) in moved) File.Move(target, source);
             if (cueMoved) File.Move(_cue!, cue);
             if (listMoved) File.Move(_list!, list);
             if (tracksMoved) Directory.Move(_tracks!, tracks);

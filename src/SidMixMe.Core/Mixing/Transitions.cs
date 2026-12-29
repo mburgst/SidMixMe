@@ -5,14 +5,15 @@ namespace SidMixMe.Mixing;
 public enum TransitionKind { Matched, Faded, Sequential, Manual, HardCut }
 
 [JsonConverter(typeof(JsonStringEnumConverter<FadeCause>))]
-public enum FadeCause { MissingBeat, TempoLimit, ManualTempo, NoGlideRoom, ByChoice }
+public enum FadeCause { MissingBeat, TempoLimit, ManualTempo, NoGlideRoom, ByChoice, UncertainBeat, LargeGap }
 
 /// <summary>Why a timed fade was drawn. Keep this with the fade when project defaults change.</summary>
 public sealed record TimedFade(FadeCause Cause, int Bars, int MaxTempoPercent)
 {
     [JsonIgnore]
     internal bool IsValid => Enum.IsDefined(Cause) && Bars is > 0 and <= int.MaxValue / 4
-        && MaxTempoPercent is >= 0 and < 100 && (MaxTempoPercent > 0 || Cause is FadeCause.MissingBeat or FadeCause.ByChoice);
+        && MaxTempoPercent is >= 0 and < 100 && (MaxTempoPercent > 0 || Cause is FadeCause.MissingBeat or FadeCause.ByChoice
+            or FadeCause.UncertainBeat or FadeCause.LargeGap);
 }
 
 /// <summary>One transition as it currently stands on the timeline.</summary>
@@ -83,6 +84,8 @@ public static partial class Blend
         FadeCause.TempoLimit => $"No common tempo within ±{fade.MaxTempoPercent}% of both original tempos.",
         FadeCause.ManualTempo => $"The manual tempo lies outside ±{fade.MaxTempoPercent}%.",
         FadeCause.NoGlideRoom => $"Too little room to glide within ±{fade.MaxTempoPercent}%.",
+        FadeCause.UncertainBeat => "Uncertain beat grid. Check the beat before synchronising.",
+        FadeCause.LargeGap => "Widely different tempos. A short free fade keeps both speeds.",
         _ => MissingBeat(old, next) ?? "No steady beat when this fade was made. Try blending again."
     };
 }

@@ -728,6 +728,7 @@ internal static partial class GuiChecks
         SmallScreen(timeline, document);
         EditorFeatures(timeline, document);
         CompactFeatures(document);
+        PlanFeatures(document);
         string before = document.Mix.ToJson();
         using var cancel = new CancellationTokenSource();
         Task stopped = document.MakeMix((_, _) => cancel.Cancel(), cancel.Token);

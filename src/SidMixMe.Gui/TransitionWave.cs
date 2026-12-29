@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
 using Avalonia.Media;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
@@ -7,15 +8,61 @@ using SidMixMe.Mixing;
 namespace SidMixMe.Gui;
 
 /// <summary>One of two aligned lanes in the transition editor. The playhead moves independently.</summary>
-internal sealed class TransitionWave(Colours.Tune colour) : Control
+internal sealed class TransitionWave(Colours.Tune colour, bool incoming, bool hideCue = false) : Control
 {
     private static readonly Pen Bar = new(Brush.Parse("#777D8A9B"), 1);
     private static readonly Pen Beat = new(Brush.Parse("#3C7D8A9B"), 1);
     private static readonly Pen Volume = new(new SolidColorBrush(Colours.OfMode(EditMode.Volume)), 1.8);
     private static readonly Pen Bass = new(new SolidColorBrush(Colours.OfMode(EditMode.Bass)), 1.6);
+    private static readonly Pen Marker = new(Brushes.White, 2);
+    private static readonly Pen[] Voices = [new(Brushes.Cyan, 1.5), new(Brushes.LimeGreen, 1.5), new(Brushes.HotPink, 1.5)];
     private Clip? _clip;
     private StemSet? _sound;
     private double _from, _to;
+    private Func<double, double>? _drag;
+    public event Action<double, bool>? PointChanged;
+
+    protected override void OnPointerPressed(PointerPressedEventArgs e)
+    {
+        base.OnPointerPressed(e);
+        if (_clip is not { } clip || Bounds.Width <= 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        // Moving the in point changes the timeline's origin. Freeze the inverse
+        // mapping for this drag so the second move does not apply the offset twice.
+        var time = new TimeMap(clip.Speed, clip.Tempo);
+        double origin = _from - clip.Start + time.ToHeard(clip.In);
+        double step = (_to - _from) / Bounds.Width;
+        _drag = x => time.ToArranged(origin + x * step);
+        e.Pointer.Capture(this);
+        Drag(e);
+    }
+
+    protected override void OnPointerMoved(PointerEventArgs e)
+    {
+        base.OnPointerMoved(e);
+        Drag(e);
+    }
+
+    private void Drag(PointerEventArgs e)
+    {
+        if (_drag is null) return;
+        PointChanged?.Invoke(_drag(e.GetPosition(this).X), e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        e.Handled = true;
+    }
+
+    protected override void OnPointerReleased(PointerReleasedEventArgs e)
+    {
+        base.OnPointerReleased(e);
+        if (_drag is null) return;
+        _drag = null;
+        e.Pointer.Capture(null);
+        e.Handled = true;
+    }
+
+    protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+    {
+        _drag = null;
+        base.OnPointerCaptureLost(e);
+    }
 
     public void Show(Clip clip, StemSet? sound, (double From, double To) range)
     {
@@ -34,7 +81,7 @@ internal sealed class TransitionWave(Colours.Tune colour) : Control
         context.FillRectangle(Brush.Parse(Colours.Panel), new Rect(Bounds.Size));
         if (right <= left) return;
         var area = new Rect(left, 0, right - left, Bounds.Height);
-        using var limit = context.PushClip(area);
+        using var limit = context.PushClip(new Rect(Bounds.Size));
         context.FillRectangle(colour.Back, area);
         foreach (var (at, number) in Beats.Lines(clip, At(left), At(right)))
         {
@@ -65,9 +112,9 @@ internal sealed class TransitionWave(Colours.Tune colour) : Control
             }
             context.DrawGeometry(clip.Mute ? colour.Off : colour.Wave, null, wave);
         }
-        void Envelope(Curve curve, Pen pen)
+        void Envelope(Func<double, double> value, Pen pen)
         {
-            Point PointAt(double x) => new(x, area.Height - 3 - Math.Clamp(curve.At(At(x)), 0, 1) * (area.Height - 6));
+            Point PointAt(double x) => new(x, area.Height - 3 - Math.Clamp(value(At(x)), 0, 1) * (area.Height - 6));
             var trace = new StreamGeometry();
             using (var path = trace.Open())
             {
@@ -79,7 +126,21 @@ internal sealed class TransitionWave(Colours.Tune colour) : Control
             }
             context.DrawGeometry(null, pen, trace);
         }
-        Envelope(clip.Volume, Volume);
-        if (!clip.Bass.Curve.IsEmpty) Envelope(clip.Bass.Curve, Bass);
+        BlendMark? fade = incoming ? clip.FadeIn : clip.FadeOut;
+        if (fade?.Voice is { PerVoice: true } voice)
+        {
+            int first = (voice.Voice - 1) / 3 * SidMixMe.Mixing.Clip.TracksPerChip;
+            for (int i = 0; i < Voices.Length; i++)
+                Envelope(at => clip.Volume.At(at) * voice.Gain(first + i, at, fade, incoming), Voices[i]);
+        }
+        else Envelope(at => clip.Volume.At(at), Volume);
+        if (fade?.Voice?.Mode == VoiceTransition.FilterSweep)
+            Envelope(at => Math.Abs(VoiceFade.Filter(clip, at)), Voices[0]);
+        if (!clip.Bass.Curve.IsEmpty) Envelope(at => clip.Bass.Curve.At(at), Bass);
+        if (hideCue) return;
+        double marker = X(fade?.From ?? (incoming ? clip.In : clip.Out));
+        marker = Math.Clamp(marker, 1, Math.Max(1, Bounds.Width - 1));
+        context.DrawLine(Marker, new Point(marker, 0), new Point(marker, area.Height));
+        context.FillRectangle(Brushes.White, new Rect(marker - 5, 0, 10, 7), 2);
     }
 }

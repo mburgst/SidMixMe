@@ -63,7 +63,7 @@ internal sealed partial class MainWindow : Window
         Timeline.SizeChanged += (_, _) => ShowScroll();
         Timeline.SeekRequested += Seek;
         Timeline.MenuRequested += ShowMenu;
-        _browser.Grown += () => Dispatcher.UIThread.Post(Search);
+        _browser.Grown += () => Dispatcher.UIThread.Post(() => Search(false, _page));
 
         WireTools();
         WireProjects();
@@ -106,6 +106,7 @@ internal sealed partial class MainWindow : Window
             _autosave.Stop();
             ClearRecovery();
             _export?.Cancel();
+            if (_audioQueue is not null) _ = _audioQueue.CancelAll();
             _browser.Dispose();
             _document.Dispose();
             _settings.Save();
@@ -146,7 +147,12 @@ internal sealed partial class MainWindow : Window
         HelpButton.Click += (_, _) => _ = new HelpWindow(ClientSize).ShowDialog(this);
         OpenButton.Click += async (_, _) => await Open();
         SaveButton.Click += async (_, _) => await Save(false);
-        ExportButton.Click += async (_, _) => await Export();
+        ExportButton.Click += async (_, _) =>
+        {
+            if (_audioQueue?.Active == true) ShowQueue();
+            else await Export();
+        };
+        ExportButton.ContextRequested += (_, e) => { ShowQueue(); e.Handled = true; };
         CancelButton.Click += (_, _) => _export?.Cancel();
         WireSlider(MasterSlider, 1, value => _document.Mix.Gain = value);
         HorizontalBar.Scroll += (_, _) => Timeline.OffsetX = HorizontalBar.Value;
@@ -246,9 +252,12 @@ internal sealed partial class MainWindow : Window
             ShowRenderStatus();
         }
         if (_ticks % 15 == 0)
+        {
+            RefreshScan();
             RefreshFacts();
+        }
         if (_ticks % 60 == 0 && _browser.IsBusy)
-            Search();
+            Search(false, _page);
     }
 
     private void ShowScroll()
@@ -282,6 +291,7 @@ internal sealed partial class MainWindow : Window
             Key.O when control && !alt => () => _ = Open(),
             Key.T when control && !alt => ShowTransitions,
             Key.I when control && !alt => () => _ = PickSids(),
+            Key.E when control && shift && !alt => ShowQueue,
             Key.E when control && !alt => () => _ = Export(),
             Key.N when control && !alt => () => _ = New(),
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
@@ -488,6 +498,12 @@ internal sealed partial class MainWindow : Window
 
     private void WireBrowser()
     {
+        PreviousHits.Click += (_, _) => Search(false, Math.Max(0, _page - 1));
+        NextHits.Click += (_, _) => Search(false, _page + 1);
+        MoreFacts.Click += (_, _) => Search(false, _page, more: true);
+        LibraryScanButton.Click += (_, _) => ShowLibraryScan();
+        if (_settings.BackgroundScan is { Valid: true } scan)
+            _document.Facts.Scanner.Start(scan);
         _typing.Tick += (_, _) => { _typing.Stop(); Search(); };
         SearchBox.Text = _settings.LastSearch;
         SearchBox.TextChanged += (_, _) => { _settings.LastSearch = SearchBox.Text ?? ""; _typing.Stop(); _typing.Start(); };
@@ -583,15 +599,24 @@ internal sealed partial class MainWindow : Window
         (TuneList.ContainerFromIndex(index) ?? TuneList).Focus();
     }
 
-    private void Search() => Search(refresh: false);
+    private int _page, _finding;
+    private readonly HashSet<string> _attempted = [];
+    private void Search() => Search(false, 0);
 
-    private async void Search(bool refresh)
+    private async void Search(bool refresh, int page, bool more = false)
     {
-        int turn = ++_search;
+        if (_closing) return;
+        if (_finding != 0 && refresh)
+        {
+            _factsGrown = true;
+            return;
+        }
+        int turn = _finding = ++_search;
         string query = SearchBox.Text ?? "";
         try
         {
-            var request = new LibrarySearch(_settings, _document.Facts);
+            if (!refresh && !more) _attempted.Clear();
+            var request = new LibrarySearch(_settings, _document.Facts, page, _attempted.Count == 0 ? null : new(_attempted));
             var criteria = request.Criteria;
             FilterButton.Content = criteria.View switch { 1 => "Stars", 2 => "Recent", _ => criteria.HasFilter ? "Filter •" : "Filter" };
             FilterButton.Classes.Set("accent", criteria.View != 0 || criteria.HasFilter);
@@ -601,12 +626,23 @@ internal sealed partial class MainWindow : Window
             EmptyLibrary.IsVisible = criteria.View == 0 && _settings.HvscFolder is null && _settings.Folders.Count == 0;
             SearchStatus.Text = EmptyLibrary.IsVisible ? "0 tunes" : status;
             ToolTip.SetTip(SearchStatus, status);
+            bool moved = _page != request.Page;
+            _page = request.Page;
+            int pages = (request.Total + LibrarySearch.PageSize - 1) / LibrarySearch.PageSize;
+            PreviousHits.IsVisible = NextHits.IsVisible = pages > 1;
+            PreviousHits.IsEnabled = _page > 0;
+            NextHits.IsEnabled = _page + 1 < pages;
+            HitPage.Text = pages > 1 ? $"{_page + 1}/{pages}" : $"{request.Unknown:N0} unknown";
+            ToolTip.SetTip(HitPage, status);
+            MoreFacts.IsVisible = request.Pending.Count > 0;
+            TunePages.IsVisible = pages > 1 || MoreFacts.IsVisible;
             // Not for the list nobody has asked for, which is the whole collection.
             if (!refresh)
             {
                 _analysed = query.Trim().Length > 0 || criteria.View != 0 || criteria.HasFilter
                     ? [.. request.Pending.Concat(items.Select(i => i.File)).Distinct().Take(MaxAnalysed)] : [];
                 _document.Facts.Want(_analysed, request.Songs);
+                _attempted.UnionWith(request.Pending);
                 _firstShown = null;
             }
             ShowFacts(items);
@@ -622,6 +658,7 @@ internal sealed partial class MainWindow : Window
                 bool walking = TuneList.IsKeyboardFocusWithin;
                 TuneList.ItemsSource = items;
                 TuneList.SelectedItem = items.FirstOrDefault(i => i.File == marked);
+                if (moved && items.Count > 0) TuneList.ScrollIntoView(0);
                 if (walking && items.Count > 0)
                     FocusMarked();
             }
@@ -631,9 +668,10 @@ internal sealed partial class MainWindow : Window
             EmptyLibrary.IsVisible = false;
             SearchStatus.Text = e.Message;
         }
+        finally { if (_finding == turn) _finding = 0; }
     }
 
-    private const int MaxAnalysed = 200;
+    private const int MaxAnalysed = LibrarySearch.BatchSize;
     private volatile bool _factsGrown;
     private string? _fitsFor, _firstShown;
     private IReadOnlyList<string> _analysed = [];
@@ -657,6 +695,7 @@ internal sealed partial class MainWindow : Window
     /// <summary>Twice a second, when something is new.</summary>
     private void RefreshFacts()
     {
+        MoreFacts.IsEnabled = !_document.Facts.BrowserBusy && _finding == 0;
         if (TuneList.ItemsSource is not List<TuneItem> items)
             return;
         // The rows on the screen come before the others.
@@ -672,7 +711,7 @@ internal sealed partial class MainWindow : Window
         ShowFacts(items);
         if ((grown && _settings.Library.HasMusic) ||
             (_settings.FittingFirst && (grown || before != _fitsFor) && !items.Zip(items.Skip(1)).All(p => p.First.Rank <= p.Second.Rank)))
-            Search(refresh: true);
+            Search(true, _page);
     }
 
     /// <param name="straight">To the end of the mix instead of into the setlist.</param>
@@ -867,8 +906,9 @@ internal sealed partial class MainWindow : Window
         TapButton.Click += (_, _) => OnClip(Tap);
         _tapped.Tick += (_, _) => TakeTaps();
         MatchButton.Click += (_, _) => OnClip(_document.MatchLeader);
-        HalfButton.Click += (_, _) => OnClip(c => { if (c.Bpm >= 2 * Beats.MinBpm) _document.Edit(() => c.Bpm /= 2); });
-        DoubleButton.Click += (_, _) => OnClip(c => { if (c.Bpm <= Beats.MaxBpm / 2) _document.Edit(() => c.Bpm *= 2); });
+        HalfButton.Click += (_, _) => OnClip(c => { if (c.Bpm >= 2 * Beats.MinBpm) _document.SetGrid(c, c.Bpm.Value / 2, c.FirstBeat); });
+        DoubleButton.Click += (_, _) => OnClip(c => { if (c.Bpm <= Beats.MaxBpm / 2) _document.SetGrid(c, c.Bpm.Value * 2, c.FirstBeat); });
+        GridButton.Click += (_, _) => OnClip(EditGrid);
         SoundButton.Click += (_, _) => OnClip(ShowSound);
         DuplicateButton.Click += (_, _) => OnClip(_document.Duplicate);
         RemoveButton.Click += (_, _) => OnClip(_document.Remove);
@@ -931,7 +971,7 @@ internal sealed partial class MainWindow : Window
         _tapped.Stop();
         if (_document.Mix.Clips.FirstOrDefault(c => c.Id == _tapFor) is { } clip && MixDocument.FromTaps(_taps) is { } found)
         {
-            _document.Edit(() => (clip.Bpm, clip.FirstBeat) = (found.Bpm, found.FirstBeat));
+            _document.SetGrid(clip, found.Bpm, found.FirstBeat);
             Say($"{clip.Title}: {found.Bpm:F1} BPM from {_taps.Count} taps.");
         }
         _taps.Clear();
@@ -1010,6 +1050,7 @@ internal sealed partial class MainWindow : Window
         BlendButton.IsEnabled = before is not null;
         MatchKeyButton.IsEnabled = before is not null && clip.Key is not null && before.Key is not null;
         BarButton.IsEnabled = clip.Bpm is not null;
+        GridButton.Content = clip.Analysis is { } analysis ? $"Grid {analysis.Confidence:P0}…" : "Beat grid…";
         HalfButton.IsEnabled = clip.Bpm >= 2 * Beats.MinBpm;
         DoubleButton.IsEnabled = clip.Bpm <= Beats.MaxBpm / 2;
 
@@ -1147,7 +1188,19 @@ internal sealed partial class MainWindow : Window
         }
 
         if (ProjectPackage.IsPackage(path)) await ExportProject(path);
-        else if (await ChooseExport(path) is { } options) await ExportProject(path, options);
+        else if (await ChooseExport(path) is { } options)
+        {
+            try
+            {
+                var job = AudioQueue.Enqueue(path, _document.Snapshot, options);
+                NotifyExport(job);
+                ShowQueue();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+            {
+                Say($"Could not queue the export. {ex.Message}");
+            }
+        }
     }
 
     /// <summary>Asks about unsaved changes; true when the mix may go.</summary>
@@ -1180,12 +1233,13 @@ internal sealed partial class MainWindow : Window
 
     private async void OnClosing(object? sender, WindowClosingEventArgs e)
     {
-        if (_closing || (!_document.IsModified && _fileWork is null))
+        if (_closing || (!_document.IsModified && _fileWork is null && _audioQueue?.Active != true))
         {
             _closing = true;
             return;
         }
         e.Cancel = true;
+        if (_audioQueue?.Active == true && !await AllowCancelQueue()) return;
         if (_fileWork is { } running)
         {
             _export?.Cancel();
@@ -1194,6 +1248,7 @@ internal sealed partial class MainWindow : Window
         if (await MayDiscard())
         {
             _closing = true;
+            if (_audioQueue is not null) await _audioQueue.CancelAll();
             Close();
         }
     }

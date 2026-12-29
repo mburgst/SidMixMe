@@ -81,7 +81,7 @@ internal sealed partial class MainWindow
         var max = new TextBox { PlaceholderText = "Max BPM", Text = current.Maximum?.ToString(), Width = 130 };
         var note = new TextBlock
         {
-            Text = "Tempo and key use analysed songs. Up to 200 matches are scanned per search. Narrow your search to analyse more.",
+            Text = "Tempo and key use analysed songs. Choose Analyse more for another 200 matches, or Folders → Analyse library for a complete scan.",
             TextWrapping = TextWrapping.Wrap
         };
         var reset = new Button { Content = "Reset" };

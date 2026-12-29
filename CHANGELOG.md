@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.5 (unreleased)
+
+- Drag Mix-in and Mix-out on the transition waveforms. Snap to beats or bars, shift by milliseconds or ask for suggested points.
+- Check the beat grid with a preview-only metronome. See the confidence of the detected beat, halve or double BPM, adjust the grid and remember corrections per SID and song.
+- Shape the handover with **Bass First**, **Drums Only**, **Melody Swap**, **Voice by Voice**, **Breakdown** or **Filter Sweep**. Voice suggestions can be changed by hand.
+- Plan a set to a target duration. The estimate includes tempo, trims and overlaps. Explicit limits, protected tunes and manual edits can prevent an exact fit.
+- Compare and audition orders, updates and rebuilds before applying them in one undo step. The first automatic mix still takes a single click.
+- **Smart transitions** chooses a preset for each pair. A less certain beat or a tempo limit can favour a short free fade.
+- Analyse a folder or the collection in the background. Pause and resume scanning, limit its CPU budget, page through hits and analyse more results on demand.
+- Setlist ordering and duration estimates run in the background. Timeline drawing uses cached render information and waveform peaks at several resolutions.
+- Check the completed mix for loudness, true peak, limiting, level changes and silence. Audition flagged passages or normalise the export.
+- Queue exports, pause or retry them, and write several formats from the same rendering. Follow progress, free space and processing times in the export queue.
+
 ## 0.5.4 (2026-12-29)
 
 - Open **Transitions** (Ctrl+T) and choose **Edit** to see both waveforms. Change the length, fade, beat matching and bass swap while the transition loops. Compare A and B, then apply the edit in one undo step or discard it.

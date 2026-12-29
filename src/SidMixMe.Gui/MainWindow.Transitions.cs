@@ -57,6 +57,10 @@ internal sealed partial class MainWindow
             };
             if (clip.Transition is { Shape: not TransitionShape.HardCut } local)
                 type += $"  ·  {TransitionWindow.ShapeName(local.Shape)}";
+            if (clip.FadeIn?.Automatic is { } automatic)
+                type += $"  ·  Auto {Blend.AutoName(automatic)}";
+            if (clip.FadeIn?.Voice is { } voice)
+                type += $"  ·  {TransitionWindow.VoiceName(voice.Mode)}";
             var title = new TextBlock
             {
                 Text = $"{TimelineView.Clock(clip.Start, false)}    {pair.From.Title}  →  {clip.Title}",
