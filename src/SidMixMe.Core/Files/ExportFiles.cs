@@ -42,7 +42,7 @@ public sealed record AudioTags(string Title, string Artist = "", string Album = 
 public enum AudioFormats { None = 0, Wav = 1, Flac = 2, Mp3 = 4 }
 
 public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false, bool Tracklist = false, bool Separate = false,
-    AudioFormats Additional = AudioFormats.None, double? TargetLufs = null)
+    AudioFormats Additional = AudioFormats.None, double? TargetLufs = null, MixRange? Range = null, bool MarkerChapters = false)
 {
     public IEnumerable<string> Extensions(string primary)
     {
@@ -52,7 +52,7 @@ public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false
         if (Additional.HasFlag(AudioFormats.Mp3) && !primary.Equals(".mp3", StringComparison.OrdinalIgnoreCase)) yield return ".mp3";
     }
 
-    public double TotalMiB(Mix mix, string primary) => Extensions(primary).Sum(ext => EstimatedMiB(mix, ext, Separate));
+    public double TotalMiB(Mix mix, string primary) => Extensions(primary).Sum(ext => EstimatedMiB(mix, ext, Separate, Range));
 
     public static double? AvailableMiB(string path)
     {
@@ -79,9 +79,10 @@ public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false
             throw new IOException($"Insufficient disk space. About {needed:N1} MiB required, {available:N1} MiB available.");
     }
 
-    public static double EstimatedMiB(Mix mix, string extension, bool separate)
+    public static double EstimatedMiB(Mix mix, string extension, bool separate, MixRange? range = null)
     {
         double seconds = mix.Clips.Count == 0 ? 0 : mix.Clips.Max(MixPlan.EndOf);
+        if (range is not null) seconds = Math.Max(0, Math.Min(seconds, range.To) - range.From);
         if (separate) seconds += mix.Clips.Sum(c => MixPlan.EndOf(c) - c.Start);
         double bytes = extension.ToLowerInvariant() switch
         {
@@ -100,7 +101,18 @@ internal sealed class ExportFiles : IDisposable
     private readonly string? _cue, _list, _tracks;
     public string Main { get; }
     private readonly List<string> _additional = [];
-    internal string[] Outputs(string first) => [first, .. _additional.Select(a => Path.ChangeExtension(first, Path.GetExtension(a)))];
+    private readonly Dictionary<string, Stamp> _kept = [];
+    private readonly Action<Dictionary<string, Stamp>>? _ready;
+    internal bool NeedTracks => _tracks is not null && !_kept.ContainsKey(_tracks);
+    internal string[] Outputs(string first)
+    {
+        var all = new List<string>();
+        if (first != Main || !_kept.ContainsKey(_destination)) all.Add(first);
+        foreach (string target in _additional)
+            if (first != Main || !_kept.ContainsKey(target))
+                all.Add(Path.ChangeExtension(first, Path.GetExtension(target)));
+        return [.. all];
+    }
     internal readonly record struct Stamp(long Length, DateTime Written)
     {
         public static Stamp? Read(string path)
@@ -108,20 +120,34 @@ internal sealed class ExportFiles : IDisposable
             var file = new FileInfo(path);
             return file.Exists ? new(file.Length, file.LastWriteTimeUtc) : null;
         }
+
+        public static Stamp? OfOutput(string path) => Directory.Exists(path)
+            ? new(new DirectoryInfo(path).EnumerateFiles().Sum(f => f.Length), Directory.GetLastWriteTimeUtc(path))
+            : Read(path);
     }
     private readonly Stamp? _original;
 
-    internal ExportFiles(string path, AudioExportOptions options)
+    internal ExportFiles(string path, AudioExportOptions options, IReadOnlyDictionary<string, Stamp>? previous = null,
+        Action<Dictionary<string, Stamp>>? ready = null)
     {
+        _ready = ready;
         _destination = Path.GetFullPath(path);
         _original = Stamp.Read(_destination);
+        bool Completed(string target)
+        {
+            if (previous is null || !previous.TryGetValue(target, out Stamp saved) || Stamp.OfOutput(target) != saved)
+                return false;
+            _kept[target] = saved;
+            return true;
+        }
+        Completed(_destination);
         string parent = Path.GetDirectoryName(_destination)!;
         _extension = Path.GetExtension(path);
         string stem = Path.GetFileNameWithoutExtension(path);
         string Extra(string name)
         {
             string target = Path.Combine(parent, name);
-            if (File.Exists(target) || Directory.Exists(target))
+            if ((File.Exists(target) || Directory.Exists(target)) && !Completed(target))
                 throw new IOException($"{name} already exists. Choose another name for the mix.");
             return target;
         }
@@ -145,6 +171,30 @@ internal sealed class ExportFiles : IDisposable
     }
 
     private static string Line(string input) => input.Replace('\n', ' ').Replace('\r', ' ').Replace('"', '\'').Trim();
+
+    // Both sidecar formats count from the start of the exported audio. When a
+    // range starts within a crossfade the incoming tune labels the first frame.
+    internal static Clip[] ChaptersOf(Mix mix, AudioExportOptions options, double length)
+    {
+        double from = options.Range?.From ?? 0, to = Math.Min(length, options.Range?.To ?? length);
+        if (options.MarkerChapters)
+        {
+            var marks = mix.Markers.Where(m => m.At >= from && m.At < to).OrderBy(m => m.At)
+                .Select(m => new Clip { Title = m.Name, Start = m.At - from }).ToList();
+            if (marks.Count == 0 || marks[0].Start >= 1)
+                marks.Insert(0, new Clip { Title = options.Tags?.Title is { Length: > 0 } title ? title : "Intro" });
+            return [.. marks];
+        }
+        var order = mix.Clips.OrderBy(c => c.Start).ToArray();
+        if (options.Range is null) return order;
+        var chapters = order.Where(c => c.Start >= from && c.Start < to)
+            .Select(c => new Clip { Title = c.Title, Author = c.Author, Start = c.Start - from }).ToList();
+        if ((chapters.Count == 0 || chapters[0].Start >= 1.0 / 75) &&
+            order.LastOrDefault(c => c.Start < from && MixPlan.EndOf(c) > from) is { } playing)
+            chapters.Insert(0, new Clip { Title = playing.Title, Author = playing.Author });
+        if (chapters.Count == 0) chapters.Add(new Clip { Title = "Range" });
+        return [.. chapters];
+    }
 
     internal static string Chapters(Clip[] order)
     {
@@ -190,33 +240,51 @@ internal sealed class ExportFiles : IDisposable
     {
         token.ThrowIfCancellationRequested();
         string cue = Path.Combine(_folder, "chapters.cue"), list = Path.Combine(_folder, "chapters.txt");
-        if (_cue is not null) File.WriteAllText(cue, CueSheet(order, tags, Path.GetFileName(_destination)));
-        if (_list is not null) File.WriteAllText(list, Chapters(order));
-        bool cueMoved = false, listMoved = false, tracksMoved = false;
-        var moved = new List<(string Source, string Destination)>();
+        var publish = new List<(string Source, string Destination)>();
+        if (_cue is not null && !_kept.ContainsKey(_cue))
+        {
+            File.WriteAllText(cue, CueSheet(order, tags, Path.GetFileName(_destination)));
+            publish.Add((cue, _cue));
+        }
+        if (_list is not null && !_kept.ContainsKey(_list))
+        {
+            File.WriteAllText(list, Chapters(order));
+            publish.Add((list, _list));
+        }
         string tracks = Path.Combine(_folder, "tracks");
+        if (NeedTracks) publish.Add((tracks, _tracks!));
+        foreach (string target in _additional)
+            if (!_kept.ContainsKey(target))
+                publish.Add((Path.ChangeExtension(Main, Path.GetExtension(target)), target));
+        // All encoders are closed. Journal the stamps before the first move.
+        // After a crash only exact matches in the final locations count as done.
+        if (_ready is not null)
+        {
+            var outputs = new Dictionary<string, Stamp>(_kept);
+            foreach (var (source, target) in publish.Append((Main, _destination)))
+                if (!outputs.ContainsKey(target))
+                    outputs[target] = Stamp.OfOutput(source) ?? throw new IOException("An export file is missing.");
+            _ready(outputs);
+        }
+        var moved = new List<(string Source, string Destination)>();
         try
         {
-            if (_cue is not null) { File.Move(cue, _cue); cueMoved = true; }
-            if (_list is not null) { File.Move(list, _list); listMoved = true; }
-            if (_tracks is not null) { Directory.Move(tracks, _tracks); tracksMoved = true; }
-            foreach (string target in _additional)
+            foreach (var (source, target) in publish)
             {
-                string source = Path.ChangeExtension(Main, Path.GetExtension(target));
-                File.Move(source, target);
+                if (target == _tracks) Directory.Move(source, target);
+                else File.Move(source, target);
                 moved.Add((source, target));
             }
             token.ThrowIfCancellationRequested();
-            if (Stamp.Read(_destination) != _original)
+            if (Stamp.Read(_destination) != _original || _kept.Any(p => Stamp.OfOutput(p.Key) != p.Value))
                 throw new IOException("The destination changed during export. Choose a new filename.");
-            File.Move(Main, _destination, overwrite: _original.HasValue);
+            if (!_kept.ContainsKey(_destination)) File.Move(Main, _destination, overwrite: _original.HasValue);
         }
         catch
         {
-            foreach (var (source, target) in moved) File.Move(target, source);
-            if (cueMoved) File.Move(_cue!, cue);
-            if (listMoved) File.Move(_list!, list);
-            if (tracksMoved) Directory.Move(_tracks!, tracks);
+            foreach (var (source, target) in moved)
+                if (target == _tracks) Directory.Move(target, source);
+                else File.Move(target, source);
             throw;
         }
     }

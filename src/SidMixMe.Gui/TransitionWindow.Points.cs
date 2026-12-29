@@ -117,7 +117,10 @@ internal sealed partial class TransitionWindow
         void Select(ComboBox box, Clip clip, int number)
         {
             int voices = Math.Clamp(clip.Tracks.Count / SidMixMe.Mixing.Clip.TracksPerChip * 3, 3, 9);
-            int suggestion = Math.Clamp(VoiceFade.Suggested(clip, settings.Voices), 1, voices);
+            var rendered = (_draft ?? _original).Clips[box == _inVoice ? _toIndex : _fromIndex];
+            var fade = box == _inVoice ? rendered.FadeIn : rendered.FadeOut;
+            double? at = fade is null ? null : (fade.From + fade.To) / 2;
+            int suggestion = Math.Clamp(VoiceFade.Suggested(clip, settings.Voices, at), 1, voices);
             string label = clip.Analysis?.Roles is not null ? "Auto" : "Default";
             box.ItemsSource = Enumerable.Range(1, voices).Select(v => voices == 3 ? $"Voice {v}" : $"SID {(v - 1) / 3 + 1} · {(v - 1) % 3 + 1}")
                 .Prepend($"{label} · {suggestion}").ToArray();
@@ -133,6 +136,7 @@ internal sealed partial class TransitionWindow
         _sync = true;
         var mix = _draft ?? _original;
         Clip a = mix.Clips[_fromIndex], b = mix.Clips[_toIndex];
+        ShowPoints(Current, Current.Shape == TransitionShape.HardCut);
         _mixOut.Value = (decimal)Math.Round(_choice?.MixOut ?? a.FadeOut?.From ?? a.Out, 3);
         _mixIn.Value = (decimal)Math.Round(_choice?.MixIn ?? b.FadeIn?.From ?? b.In, 3);
         _sync = false;

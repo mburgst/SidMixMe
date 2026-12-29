@@ -4,6 +4,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using SidMixMe.Audio;
 using SidMixMe.Files;
+using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
 
@@ -37,12 +38,23 @@ internal sealed partial class MainWindow
         var year = Field("Year", 1, 2, "", 4);
         var cue = new CheckBox { Content = $"CUE for {format}", Name = "WriteCue" };
         var times = new CheckBox { Content = "YouTube chapters (.txt)", Name = "WriteTimes" };
+        var saved = _document.Mix.Range?.Within(_document.Player.Plan.Length);
+        var range = new CheckBox
+        {
+            Name = "WriteRange", IsVisible = saved is not null,
+            Content = saved is null ? "" : $"Only selected range   {TimelineView.Clock(saved.From, true)} – {TimelineView.Clock(saved.To, true)}"
+        };
+        MixRange? Selection() => range.IsChecked == true ? saved : null;
+        var chapters = new CheckBox { Content = "Use markers", Name = "UseMarkers", IsVisible = _document.Mix.Markers.Count > 0, IsEnabled = false };
+        void OfferMarkers() => chapters.IsEnabled = cue.IsChecked == true || times.IsChecked == true;
+        cue.IsCheckedChanged += (_, _) => OfferMarkers();
+        times.IsCheckedChanged += (_, _) => OfferMarkers();
         var tracks = new CheckBox { Content = "Also write each edited tune as a separate file", Name = "WriteTracks" };
         var normalise = new CheckBox { Content = "Normalise to", Name = "Normalise" };
         var target = new TextBox { Text = "-16", Name = "TargetLufs", Width = 60, MaxLength = 3, IsEnabled = false };
         normalise.IsCheckedChanged += (_, _) => target.IsEnabled = normalise.IsChecked == true;
         var check = new Button { Content = "Check mix…", Name = "CheckMix" };
-        check.Click += async (_, _) => await CheckMaster(dialog);
+        check.Click += async (_, _) => await CheckMaster(dialog, Selection());
         var estimate = new TextBlock { FontWeight = FontWeight.SemiBold };
         var error = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Bad) };
         void Warn(string message)
@@ -56,10 +68,11 @@ internal sealed partial class MainWindow
         double size = 0;
         void Estimate()
         {
-            var settings = new AudioExportOptions(Separate: tracks.IsChecked == true, Additional: Selected());
+            var settings = new AudioExportOptions(Separate: tracks.IsChecked == true, Additional: Selected(), Range: Selection());
             size = settings.TotalMiB(_document.Mix, primary);
             string space = available is double free ? $"   ·   {free:N0} MiB free" : "";
-            estimate.Text = $"{TimelineView.Clock(_document.Player.Plan.Length, false)}   ·   about {size:N1} MiB{space}";
+            double duration = Selection() is { } selected ? selected.To - selected.From : _document.Player.Plan.Length;
+            estimate.Text = $"{TimelineView.Clock(duration, true)}   ·   about {size:N1} MiB{space}";
             error.IsVisible = false;
         }
         var formats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 22 };
@@ -72,6 +85,12 @@ internal sealed partial class MainWindow
             formats.Children.Add(box);
         }
         tracks.IsCheckedChanged += (_, _) => Estimate();
+        range.IsCheckedChanged += (_, _) =>
+        {
+            tracks.IsEnabled = Selection() is null;
+            if (!tracks.IsEnabled) tracks.IsChecked = false;
+            Estimate();
+        };
         Estimate();
         dialog.Opened += async (_, _) =>
         {
@@ -79,8 +98,9 @@ internal sealed partial class MainWindow
             if (dialog.IsVisible) Estimate();
         };
         form.Children.Add(formats);
+        form.Children.Add(range);
         form.Children.Add(tags);
-        form.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 20, Children = { cue, times } });
+        form.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { cue, times, chapters } });
         form.Children.Add(tracks);
         form.Children.Add(new StackPanel
         {
@@ -124,7 +144,8 @@ internal sealed partial class MainWindow
                 return;
             }
             var metadata = new AudioTags(title.Text?.Trim() ?? "", artist.Text?.Trim() ?? "", album.Text?.Trim() ?? "", date);
-            dialog.Close(new AudioExportOptions(metadata, cue.IsChecked == true, times.IsChecked == true, tracks.IsChecked == true, Selected(), level));
+            dialog.Close(new AudioExportOptions(metadata, cue.IsChecked == true, times.IsChecked == true, tracks.IsChecked == true, Selected(), level,
+                Selection(), chapters.IsVisible && chapters.IsEnabled && chapters.IsChecked == true));
         };
         dialog.Content = new StackPanel
         {

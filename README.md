@@ -19,7 +19,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.5**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.6**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -105,6 +105,23 @@ scan rechecks the folder, retaining a paused state. The file counter starts over
 but matching measurements are reused from the content cache. A new scan also
 picks up changes, including replacements with the same file size and timestamp.
 
+### Find a tune between two others
+
+Select the **second** tune in a setlist pair and press **F3**, or right-click
+and choose **Find bridge before…**. SidMixMe looks across your personal folders
+and HVSC, including results outside the visible search page. It uses your
+subtune choices and remembered beat grids. The shortlist considers tempo, key
+and the tempo limit on both sides. For example, 106 BPM might bridge the gap
+from 94 to 120 BPM under a ±10% limit.
+
+The two scores show how well each suggestion mixes in and out. The stronger
+suggestions have two good transitions. The preview builds an automatic
+arrangement with the setlist options, including the target duration, and
+checks the actual fades, keys and loudness differences. **Hear first** and
+**Hear second** loop the two handovers. **Find more** tries another batch.
+For wider coverage run **Analyse library…** first. **Insert** adds one entry
+to the setlist. Apply **Update mix…** when you're ready to change the timeline.
+
 ### Plan the setlist
 
 The dot beside each tune rates the transition **into** it. Green means a good fit,
@@ -139,6 +156,18 @@ or raise the per-tune limit. If it is too long, check individual overrides and l
 
 ### Update an existing mix
 
+The symbol next to the row number compares this occurrence with the timeline.
+**✓** means it is present, **+** means it is new, **Δ** marks a change of settings,
+**↕** a change of order and **!** a transition warning. A padlock indicates a
+protected tune or pair. Hover over the row for details. Double-click to reveal
+the corresponding tune at its start, even if the same SID occurs more than
+once. For a new tune, double-click adds it. **Add to mix** still adds a copy.
+
+The setlist time shows **Δ** if changes are pending. Its tooltip includes
+removed entries and changes to the project options. If you export audio now,
+choose **Export timeline** to keep the current arrangement, or **Update mix…**
+to review your changes first. Export again after applying the update.
+
 **Best order** previews the current and proposed setlist as two automatic arrangements.
 The first entry, pins and the positions of linked protected pairs stay in place.
 Choose an entry and use **Hear current** or **Hear proposal** to loop its entrance.
@@ -157,6 +186,11 @@ tune. Unlock them from the same menu before editing the protected transition or
 using **Rebuild all**.
 
 ### Small screens
+
+The coloured strip below the timeline shows the entire mix, including the
+playhead, markers and red ticks at transition warnings. Click to seek. Drag
+the outlined view or use the wheel over the strip to scroll without moving
+the playhead. **F** brings the whole timeline back into view.
 
 On a 1024 × 768 desktop the window leaves room for the taskbar or dock. Drag the divider
 below the tempo controls to give the timeline or the lists more room.
@@ -210,6 +244,28 @@ its linked setlist entry. Check **Remember** to reuse the correction for future
 additions of this file content and song. Uncheck it and apply to forget the local
 default. Existing projects retain the grids saved in them.
 
+After detailed analysis, **Sections** shows how the pulse and SID voices
+change over the recording. Pick a 12-second section to jump to it. Each row
+shows the local tempo, confidence and estimated oscillator numbers for bass,
+drums and lead. A question mark flags an uncertain beat. The metronome stays
+on the editable grid so you can hear where it drifts.
+
+Automatic transitions look for a steady passage near each trim or cue. They
+can use a different tempo at the end of one tune and the beginning of the
+next. A break without a reliable pulse calls for a free fade. A hand-set
+grid takes priority. Automatic voice choices use the roles near the middle
+of the overlap. You can still select a voice yourself.
+
+### Listen through the transitions
+
+Choose **Transitions → Guided check…**. Select **Warnings only** to focus on
+trouble spots, or **Hide checked** to resume where you left off. Set the time
+before and after each handover, then choose **Play through**. Playback advances
+on its own. **Skip** moves on without marking a pair, **Mark checked** saves your
+approval in the project and **Reopen** clears it. **Edit…** opens the transition
+editor and the review shows the new rating when you return. Changing either
+tune invalidates the check. Ctrl+Z can undo a confirmation.
+
 ### Edit one transition
 
 Open **Transitions** (Ctrl+T) and choose **Edit** beside a pair. The two waveforms share
@@ -258,10 +314,30 @@ pair. The mix stores the settings themselves, so the transition travels with the
 project. **Blend all** keeps individual choices. Choose **Project defaults** in the
 editor and apply it to follow the mix settings again.
 
+### Markers and time ranges
+
+Shift-drag the time ruler in either direction to select a passage. Press **Ctrl+L**
+to repeat it and **Space** to stop. Right-click the ruler or press **Ctrl+Shift+M**
+to set both times numerically. Enter minutes and seconds such as `1:24.500` or
+enter seconds alone. Choose **Clear range** and **Apply** to remove the selection.
+
+In the same dialog, enter a name, choose a colour and use **Add**. Choose a marker
+to **Update** its name, colour or time, **Go to** it or use its position as a range
+boundary. **Apply** stores all changes in one undo step. Markers stay at absolute
+mix times as you rearrange tunes. Clip cues travel with their tunes. Jump to the
+previous or next marker with Ctrl+comma and Ctrl+period.
+
 ### Save and export
 
 Choose **Export…** (Ctrl+E), pick the main audio format and filename, then select
 any extra formats. WAV, FLAC and MP3 share one pass through the stereo mix.
+When a range exists, tick **Only selected range** to export that passage. The
+export processes the earlier audio to preserve the sound of the EQ, filter and
+limiter at the cut. Level checks and normalisation then use only the selected
+passage. Separate tune files are available for full mixes.
+Enable CUE or text chapters and choose **Use markers** to label chapters with
+marker names instead of tune titles. Times count from the beginning of the
+exported passage and the marker at its exact end is excluded.
 Check the estimated size and free space, then optionally enter a title, artist,
 album and four-digit year. You can also write these alongside the finished mix.
 
@@ -290,7 +366,18 @@ The measurements are taken before encoding. A lossy MP3 decoder can change peaks
 progress, estimated time left and stage timings. **Pause** and **Resume** keep
 the current export in memory. Rendering shared with playback may continue.
 **Retry** uses the original snapshot after a failed or cancelled export. Keep the
-source files in place. Quitting the program cancels unfinished jobs after confirmation.
+source files in place. Choose **Save queue and quit** to keep unfinished jobs.
+On the next start, including after an interruption, choose **Restore** for one job
+or **Restore all**. Closing the queue leaves interrupted jobs for later.
+An interrupted file is encoded again from the beginning. Formats already published
+by the job with matching size and timestamp are kept. If a target has changed,
+choose another filename. The queue remembers up to 50 completed jobs with their
+active time, combined size and result. **Clear finished** removes finished entries
+from the list and keeps the files.
+
+One open window at a time owns the queue file in the application data directory.
+If another instance owns it or writing fails, the queue shows a warning and
+**Save queue and quit** is unavailable.
 
 Project saves and audio exports finish writing temporary files before replacing the
 chosen destination. Additional formats, companion files and track folders never
@@ -304,6 +391,22 @@ You can also export a setlist before building the timeline. Both project formats
 the setlist order, length limit, tempo mode, transition length and bass swap. Older projects
 without these settings use your local defaults. The tunes belong to their authors, so
 mind whom you pass them to.
+
+**Repairing a project.** Saved projects include a content fingerprint for
+personal SIDs as well as HVSC tunes. On opening a project, SidMixMe checks
+the files and searches your configured folders for missing or changed tunes.
+You can run the check again under **Recent → Repair project…**. Identical
+files can be linked automatically, even after renaming. When there are
+unresolved entries, inspect the suggested paths, **Listen** and choose
+**Use file** to accept a different version. The replacement needs to
+contain all subtunes used by the project.
+
+**Search folder…** checks an additional folder and its subfolders.
+**Map folder…** changes the selected tune's old folder and keeps relative
+paths underneath it. This also helps older projects without fingerprints.
+**Choose SID…** lets you locate a file directly. Applying the repairs
+updates all affected occurrences in the setlist and timeline in one undo
+step. Save to keep those changes. The SID files themselves stay untouched.
 
 **Recent** (Ctrl+Shift+O) lists the last ten projects. An imported package opens from
 its unpacked folder the next time. Package import and export run in the background.
@@ -355,9 +458,10 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   you have them, put `kernal-901227-03.bin`, `basic-901226-01.bin` and
   `chargen-901225-01.bin` into the folder `roms` in SidMixMe's application data; the
   README in the package names it for your system.
-- **Preview.** A tune can be played while it is still being rendered. After a change of
-  tempo a stretched preview plays until the exact rendering is ready. The export always
-  waits for the exact one.
+- **Preview.** After a tempo change you can listen to a stretched preview.
+  When the exact rendering is ready, playback blends it in at the same position
+  over 8 ms. This also works while you loop the same range in a preview window.
+  Export waits for the exact audio.
 - **Audio output.** Click the audio status at the bottom right to follow the system
   default or choose a specific device. If it disconnects, reconnect it or choose
   another output. Playback resumes when an output is available. The panel counts
@@ -373,6 +477,9 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   exceed the limit. The cache lives in `SidMixMe/cache` below the local application data.
   The variable `SIDMIXME_DIR` moves that folder. Zooming out on a long mix uses
   lower-resolution peaks for the visible waveforms. The audio itself is unchanged.
+  Render workers prioritise the current and next tunes and auditions, then
+  look ahead 30 seconds. On longer timelines the renderer uses a time index
+  to find the clips and echoes audible in each block.
   Export rechecks the source files before rendering, even if the date and size match.
 - **Rights.** The music belongs to its composers. Ask them before you publish a mix.
 

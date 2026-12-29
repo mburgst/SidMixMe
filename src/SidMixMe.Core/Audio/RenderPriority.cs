@@ -33,7 +33,11 @@ internal sealed class RenderPriority
             return (1, 0);
         if (slot.File == Audition && (Song == 0 || slot.Song == Song))
             return (2, 0);
-        int rank = slot.Start < VisibleTo && slot.End > VisibleFrom ? 3 : 4;
+        // After the immediate successor, pre-roll the rest of the coming
+        // half-minute in playback order, even while looking elsewhere.
+        if (slot.Audible && slot.Start > Position && slot.Start - Position <= 30)
+            return (3, slot.Start - Position);
+        int rank = slot.Start < VisibleTo && slot.End > VisibleFrom ? 4 : 5;
         return (rank, Math.Abs(slot.Start - Position));
     }
 }

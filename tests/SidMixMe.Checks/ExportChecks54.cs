@@ -139,7 +139,11 @@ internal static class ExportChecks54
         File.WriteAllText(project, "replace");
         MixFile.Save(project, mix, null);
         string saved = File.ReadAllText(project);
-        check("saving replaces only the selected mix file", Intact() && MixFile.Load(project, null).ToJson() == mix.ToJson());
+        var expected = Mix.FromJson(mix.ToJson());
+        foreach (Clip entry in expected.Tunes)
+            entry.Md5 ??= MixFile.Md5Of(File.ReadAllBytes(entry.File));
+        check("saving replaces only the selected mix file and fingerprints personal SIDs",
+            Intact() && MixFile.Load(project, null).ToJson() == expected.ToJson());
         var broken = Mix.FromJson(mix.ToJson());
         broken.Clips[0].Out = 0;
         failed = false;

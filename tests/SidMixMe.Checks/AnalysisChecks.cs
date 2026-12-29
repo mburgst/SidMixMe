@@ -9,6 +9,7 @@ internal static class AnalysisChecks
     internal static async Task Run(Action<string, bool> check, string folder, StemService stems)
     {
         await LibraryScanChecks.Run(check, folder, stems);
+        SectionChecks56.Run(check);
         const int rate = LoudnessMeter.Rate;
         static short[] Tone(double amplitude, int hz, int silent = 0)
         {
@@ -94,7 +95,8 @@ internal static class AnalysisChecks
         {
             var both = await Task.WhenAll(facts.Analyse(file, 1, 12, sound), facts.Analyse(file, 1, 12, sound));
             initial = both[0];
-            check("one detailed analysis shared by duplicate requests", ReferenceEquals(initial, both[1])
+            check("one detailed analysis including sections shared by duplicate requests", ReferenceEquals(initial, both[1])
+                && initial.Sections?.At(5) is { Stable: true }
                 && initial is { Bpm: > 120 and < 130, Peak: > 0, Loudness: not null, Confidence: > 0.8 }
                 && initial.Entry < initial.Exit && initial.Exit <= initial.MusicEnd && initial.MusicEnd <= 12.1);
             facts.Want(file, 2);

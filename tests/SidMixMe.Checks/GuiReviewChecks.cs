@@ -1,0 +1,78 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.VisualTree;
+using SidMixMe.Gui;
+using SidMixMe.Mixing;
+
+internal static partial class GuiChecks
+{
+    private static void ReviewFeatures(TimelineView timeline, MixDocument document)
+    {
+        static T Part<T>(Window window, string name) where T : Control =>
+            window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+
+        var nav = Named<MixNavigator>("Navigator");
+        var list = Named<ListBox>("SetlistBox");
+        string initial = document.Snapshot;
+        timeline.ZoomToFit();
+        timeline.Zoom(4, 0);
+        Wait(0.1);
+        Point OnMap(double fraction) => nav.TranslatePoint(new Point(nav.Bounds.Width * fraction, 7), _window)!.Value;
+        _window.MouseMove(OnMap(0.7));
+        _window.MouseDown(OnMap(0.7), MouseButton.Left);
+        _window.MouseUp(OnMap(0.7), MouseButton.Left);
+        Wait(0.1);
+        double after = timeline.OffsetX;
+        Check("a click in the overview centres a later part of the set", after > 0 &&
+            Math.Abs(timeline.Playhead - AutoMix.Duration(document.Mix.Clips) * 0.7) < 1);
+        _window.MouseDown(OnMap(0.7), MouseButton.Left);
+        _window.MouseMove(OnMap(0.35), RawInputModifiers.LeftMouseButton);
+        _window.MouseUp(OnMap(0.35), MouseButton.Left);
+        Check("dragging the navigator scrolls without modifying the project", timeline.OffsetX < after && document.Snapshot == initial);
+        Picture("51-navigator");
+        timeline.ZoomToFit();
+        int count = document.Mix.Clips.Count;
+        var last = document.Mix.Setlist[^1];
+        _window.RevealListed(last.Id);
+        Check("the correct duplicate is revealed without appending another clip", document.Mix.Clips.Count == count &&
+            document.Selected?.SourceId == last.Id && document.Snapshot == initial);
+        document.Edit(() => last.MaxSeconds = 12);
+        Check("a new per-tune limit shows up in the setlist", list.Items[^1] is SetlistRow { State: "Δ" });
+        var reminder = _window.ConfirmTimelineExport();
+        var warn = Dialog("Setlist changes");
+        Activate(warn, "Cancel");
+        Check("the audio export reminder can be dismissed without rebuilding", WaitFor(() => reminder.IsCompleted, 3) && !reminder.Result);
+        document.Undo();
+        Check("undo also restores the setlist and timeline link", document.Snapshot == initial);
+        timeline.Focus();
+        Key(PhysicalKey.T, RawInputModifiers.Control);
+        Activate(Dialog("Transitions"), "Guided check…");
+        var review = Dialog("Guided check");
+        var pairs = Part<ComboBox>(review, "ReviewPair");
+        var warnings = Part<CheckBox>(review, "ReviewWarnings");
+        warnings.IsChecked = true;
+        Check("review can focus on warnings alone", pairs.ItemCount == Blend.Transitions(document.Mix).Count(p => p.HasIssue));
+        warnings.IsChecked = false;
+        Part<ComboBox>(review, "ReviewBefore").SelectedIndex = 0;
+        Part<ComboBox>(review, "ReviewAfter").SelectedIndex = 0;
+        if (!_setlist)
+        {
+            Activate(review, "Play through");
+            Check("play through advances after an audible pass", WaitFor(() => pairs.SelectedIndex == 1, 90));
+            if (Part<Button>(review, "ReviewPlay").Content as string == "Stop") Activate(review, "Stop");
+            pairs.SelectedIndex = 0;
+        }
+        Activate(review, "Mark checked");
+        Check("checking a transition records it and moves to the next", pairs.SelectedIndex == 1 &&
+            TransitionReview.Approved(document.Mix, Blend.Transitions(document.Mix)[0]));
+        Part<CheckBox>(review, "HideChecked").IsChecked = true;
+        Check("checked transitions can be hidden", pairs.ItemCount == 1);
+        Picture("52-guided", review);
+        Activate(review, "Close");
+        document.Undo();
+        Check("a check is one undo step and hearing leaves all curves intact", document.Snapshot == initial);
+    }
+}

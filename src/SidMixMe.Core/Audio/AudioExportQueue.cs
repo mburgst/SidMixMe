@@ -1,10 +1,15 @@
 using System.Diagnostics;
+using System.Text.Json;
 using SidMixMe.Files;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
 
-internal enum ExportState { Queued, Running, Paused, Complete, Cancelled, Failed }
+internal enum ExportState { Queued, Running, Paused, Complete, Cancelled, Failed, Interrupted }
+
+internal sealed record SavedExport(string Path, string Snapshot, AudioExportOptions Options, ExportFiles.Stamp? Original,
+    ExportState State, DateTime Queued, TimeSpan Active, long Bytes, string? Error, Dictionary<string, ExportFiles.Stamp>? Outputs,
+    Dictionary<string, string>? Sources = null);
 
 internal sealed record ExportStatus(ExportState State, string Stage, double Fraction, TimeSpan Active, TimeSpan? Remaining,
     string Timings, MasterReport? Report, string? Error)
@@ -13,26 +18,68 @@ internal sealed record ExportStatus(ExportState State, string Stage, double Frac
 }
 
 /// <summary>One snapshot of the editor. Pause and resume preserve encoder state and partial files.</summary>
-internal sealed class AudioExportJob(string path, string snapshot, AudioExportOptions options, ExportFiles.Stamp? destination)
+internal sealed class AudioExportJob(SavedExport saved, Action persist)
 {
     private readonly Lock _gate = new();
     private readonly ManualResetEventSlim _run = new(true);
     private readonly CancellationTokenSource _stop = new();
     private readonly Stopwatch _clock = new();
     private readonly Dictionary<string, TimeSpan> _phases = [];
-    private ExportState _state = ExportState.Queued;
-    private double _fraction;
-    private string _stage = "Waiting";
+    private ExportState _state = saved.State;
+    private double _fraction = saved.State == ExportState.Complete ? 1 : 0;
+    private string _stage = saved.State == ExportState.Complete ? "Export complete" : "Waiting";
     private TimeSpan _phaseStart;
     private MasterReport? _report;
-    private string? _error;
-    private bool _started;
+    private string? _error = saved.Error;
+    private bool _started, _suspend;
 
-    public string Path => path;
-    public AudioExportOptions Options => options;
-    internal string Snapshot => snapshot;
-    internal ExportFiles.Stamp? Original => destination;
+    public string Path => saved.Path;
+    public AudioExportOptions Options => saved.Options;
+    public DateTime Queued => saved.Queued;
+    public long Bytes { get; private set; } = saved.Bytes;
+    internal string Snapshot => saved.Snapshot;
+    internal Dictionary<string, ExportFiles.Stamp>? Outputs { get; private set; } = saved.Outputs;
+    internal Dictionary<string, string>? Sources { get; private set; } = saved.Sources;
     internal Task Completion { get; set; } = Task.CompletedTask;
+
+    internal SavedExport Save()
+    {
+        lock (_gate)
+            return saved with
+            {
+                State = _state, Active = saved.Active + _clock.Elapsed, Error = _error, Bytes = Bytes,
+                Snapshot = _state == ExportState.Complete ? "" : Snapshot,
+                Outputs = _state == ExportState.Complete ? null : Outputs,
+                Sources = _state == ExportState.Complete ? null : Sources
+            };
+    }
+
+    // A resumed FLAC must come from the same SIDs as an already published WAV.
+    // Reuse the identities from stem verification without reading the files again.
+    internal void VerifySources(Dictionary<string, string> current)
+    {
+        if (Sources is { } known)
+        {
+            if (known.Count != current.Count || current.Any(pair => known.GetValueOrDefault(pair.Key) != pair.Value))
+                throw new IOException("A SID changed since the first export attempt. Restore the original or queue a new export.");
+            return;
+        }
+        lock (_gate) Sources = current;
+        persist();
+    }
+
+    internal void Ready(Dictionary<string, ExportFiles.Stamp> outputs)
+    {
+        lock (_gate) Outputs = outputs;
+        persist();
+    }
+
+    internal void VerifyDestination()
+    {
+        var current = ExportFiles.Stamp.Read(Path);
+        if (current != saved.Original && !(Outputs?.TryGetValue(Path, out var done) == true && current == done))
+            throw new IOException("The destination changed after you queued this mix. Export with a new filename.");
+    }
 
     public ExportStatus Status
     {
@@ -44,7 +91,7 @@ internal sealed class AudioExportJob(string path, string snapshot, AudioExportOp
                 TimeSpan? remaining = _fraction is > 0 and < 1 && elapsed > 0.1
                     ? TimeSpan.FromSeconds(Math.Min(1e8, elapsed * (1 - _fraction) / _fraction)) : null;
                 string timings = string.Join("  ·  ", _phases.Select(phase => $"{phase.Key} {phase.Value.TotalSeconds:N1} s"));
-                return new(_state, _stage, _fraction, _clock.Elapsed, remaining, timings, _report, _error);
+                return new(_state, _stage, _fraction, saved.Active + _clock.Elapsed, remaining, timings, _report, _error);
             }
         }
     }
@@ -71,13 +118,14 @@ internal sealed class AudioExportJob(string path, string snapshot, AudioExportOp
         }
     }
 
-    public void Cancel()
+    public void Cancel(bool suspend = false)
     {
         lock (_gate)
         {
             if (_state is not (ExportState.Queued or ExportState.Running or ExportState.Paused)) return;
+            _suspend = suspend;
             _stop.Cancel();
-            if (!_started) _state = ExportState.Cancelled;
+            if (!_started) _state = suspend ? ExportState.Interrupted : ExportState.Cancelled;
             _run.Set();
         }
     }
@@ -121,15 +169,15 @@ internal sealed class AudioExportJob(string path, string snapshot, AudioExportOp
             void Wait() => _run.Wait(cancel);
             Wait();
             cancel.ThrowIfCancellationRequested();
-            if (ExportFiles.Stamp.Read(path) != destination)
-                throw new IOException("The destination changed after you queued this mix. Export with a new filename.");
+            VerifyDestination();
             if (retry) stems.RetryFailed();
-            Mix copy = Mix.FromJson(snapshot);
-            _report = await MixExport.Write(copy, stems, path, options, Progress, Wait, cancel).ConfigureAwait(false);
+            Mix copy = Mix.FromJson(Snapshot);
+            _report = await MixExport.Write(copy, stems, Path, Options, Progress, Wait, cancel, this).ConfigureAwait(false);
+            Bytes = Outputs?.Values.Sum(stamp => stamp.Length) ?? 0;
         }
         catch (OperationCanceledException) when (_stop.IsCancellationRequested)
         {
-            end = ExportState.Cancelled;
+            end = _suspend ? ExportState.Interrupted : ExportState.Cancelled;
         }
         catch (Exception e)
         {
@@ -142,55 +190,157 @@ internal sealed class AudioExportJob(string path, string snapshot, AudioExportOp
             {
                 _clock.Stop();
                 EndPhase();
+                if (end == ExportState.Complete) _stage = "Export complete";
                 _state = end;
                 _run.Dispose();
                 _stop.Dispose();
             }
+            persist();
         }
     }
 }
 
 /// <summary>One writer across all queued mixes, independent of the current timeline or project.</summary>
-internal sealed class AudioExportQueue(StemService stems)
+internal sealed class AudioExportQueue : IDisposable
 {
-    // Commands are serialised by the window. Only status and progress cross threads.
+    private readonly StemService _stems;
+    private readonly Lock _journal = new();
+    private readonly string? _path;
+    private FileStream? _lease;
+    private volatile string? _warning;
     private readonly List<AudioExportJob> _jobs = [];
     private Task _tail = Task.CompletedTask;
     public IReadOnlyList<AudioExportJob> Jobs => _jobs;
     public bool Active => _jobs.Any(j => j.Status.Pending);
+    public bool CanRestore => _lease is not null && _warning is null;
+    public string? Warning => _warning;
+
+    public AudioExportQueue(StemService stems, string? path = null)
+    {
+        _stems = stems;
+        if (path is null) return;
+        _path = Path.GetFullPath(path);
+        try
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
+            // A second instance must never restart another window's running jobs.
+            _lease = File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            if (!File.Exists(_path)) return;
+            var entries = JsonSerializer.Deserialize<SavedExport[]>(File.ReadAllText(_path), Mix.Json)
+                ?? throw new InvalidDataException("Invalid queue.");
+            foreach (var e in entries)
+            {
+                if (e is null || !Path.IsPathFullyQualified(e.Path) || !Enum.IsDefined(e.State)
+                    || e.Active < TimeSpan.Zero || e.Active.TotalDays > 3650 || e.Bytes < 0
+                    || e.Options is null || e.Options.Range is { IsValid: false } ||
+                    Path.GetExtension(e.Path).ToLowerInvariant() is not (".wav" or ".flac" or ".mp3"))
+                    throw new InvalidDataException("Invalid saved job.");
+                bool open = e.State is ExportState.Running or ExportState.Paused or ExportState.Queued;
+                _jobs.Add(new(open ? e with { State = ExportState.Interrupted } : e, Save));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)
+        {
+            _jobs.Clear();
+            _lease?.Dispose();
+            _lease = null;
+            _warning = $"Queue recovery unavailable. {ex.Message}";
+        }
+    }
+
+    private void Save()
+    {
+        lock (_journal)
+        {
+            if (_lease is null || _path is null) return;
+            string temporary = _path + $".{Guid.NewGuid():N}.tmp";
+            try
+            {
+                var entries = _jobs.Select(j => j.Save()).ToArray();
+                var history = entries.Where(e => e.State == ExportState.Complete).TakeLast(50).ToHashSet();
+                using (var file = File.Open(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                {
+                    JsonSerializer.Serialize(file, entries.Where(e => e.State != ExportState.Complete || history.Contains(e)), Mix.Json);
+                    file.Flush(true);
+                }
+                File.Move(temporary, _path, overwrite: true);
+                _warning = null;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+            {
+                _warning = $"Could not save export queue. {ex.Message}";
+            }
+            finally
+            {
+                try { File.Delete(temporary); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
 
     public AudioExportJob Enqueue(string path, string snapshot, AudioExportOptions options, bool paused = false)
     {
-        var job = new AudioExportJob(Path.GetFullPath(path), snapshot, options, ExportFiles.Stamp.Read(path));
+        var job = new AudioExportJob(new(Path.GetFullPath(path), snapshot, options, ExportFiles.Stamp.Read(path),
+            ExportState.Queued, DateTime.UtcNow, default, 0, null, null), Save);
         if (paused) job.Pause();
         return Start(job, false);
     }
 
     public AudioExportJob Retry(AudioExportJob failed)
     {
-        if (failed.Status.State is not (ExportState.Failed or ExportState.Cancelled))
-            throw new InvalidOperationException("Only a failed or cancelled export can be retried.");
-        _jobs.Remove(failed);
-        return Start(new(failed.Path, failed.Snapshot, failed.Options, failed.Original), true);
+        if (failed.Status.State is not (ExportState.Failed or ExportState.Cancelled or ExportState.Interrupted))
+            throw new InvalidOperationException("Only interrupted, failed or cancelled exports can be retried.");
+        lock (_journal)
+        {
+            if (!_jobs.Remove(failed)) throw new InvalidOperationException("This job is no longer in the queue.");
+            return Start(new(failed.Save() with { State = ExportState.Queued, Error = null }, Save), true);
+        }
     }
 
     private AudioExportJob Start(AudioExportJob job, bool retry)
     {
         Task previous = _tail;
-        _jobs.Add(job);
+        lock (_journal)
+        {
+            _jobs.Add(job);
+            Save();
+        }
         job.Completion = _tail = Task.Run(async () =>
         {
             await previous.ConfigureAwait(false);
-            await job.Run(stems, retry).ConfigureAwait(false);
+            await job.Run(_stems, retry).ConfigureAwait(false);
         });
         return job;
     }
 
-    public void ClearFinished() => _jobs.RemoveAll(j => !j.Status.Pending);
-
-    public Task CancelAll()
+    public void ClearFinished()
     {
-        foreach (var job in _jobs) job.Cancel();
+        lock (_journal)
+        {
+            _jobs.RemoveAll(j => !j.Status.Pending && j.Status.State != ExportState.Interrupted);
+            Save();
+        }
+    }
+
+    public void Forget(AudioExportJob job)
+    {
+        if (job.Status.State != ExportState.Interrupted) return;
+        lock (_journal) { _jobs.Remove(job); Save(); }
+    }
+
+    public Task CancelAll(bool suspend = false)
+    {
+        foreach (var job in _jobs) job.Cancel(suspend);
         return _tail;
+    }
+
+    public void Dispose()
+    {
+        CancelAll(suspend: true).GetAwaiter().GetResult();
+        lock (_journal)
+        {
+            _lease?.Dispose();
+            _lease = null;
+        }
     }
 }

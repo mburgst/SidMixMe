@@ -137,6 +137,7 @@ internal sealed partial class MainWindow
             if (keep) _recovery = session;
             ShowProject();
             await Autosave();
+            await RepairProject(automatic: true);
             return true;
         }
         catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
@@ -172,6 +173,9 @@ internal sealed partial class MainWindow
             menu.Items.Add(new Separator());
             menu.Items.Add(clear);
         }
+        var repair = new MenuItem { Header = "Repair project…", IsEnabled = _document.Mix.Tunes.Any() };
+        repair.Click += async (_, _) => await RepairProject();
+        menu.Items.Add(repair);
         var backups = new MenuItem { Header = "Recover an autosave…" };
         backups.Click += async (_, _) =>
         {
@@ -194,6 +198,7 @@ internal sealed partial class MainWindow
         long revision = _document.Revision;
         string? hvsc = _settings.HvscFolder;
         bool package = ProjectPackage.IsPackage(path);
+        Mix? opened = null;
         await FileWork(package ? "Import" : "Open", async (report, cancel) =>
         {
             string file = package ? await ProjectPackage.ImportAsync(path, report, cancel) : path;
@@ -203,9 +208,11 @@ internal sealed partial class MainWindow
                 throw new InvalidOperationException("The project changed. Your edits have been kept." + (package ? $" Open the imported copy at {file}" : ""));
             Say($"Opened: {file}");
             _document.OpenLoaded(mix, file, package);
+            opened = mix;
             ShowProject();
             return null;
         });
+        if (opened == _document.Mix) await RepairProject(automatic: true);
     }
 
     internal async Task ExportProject(string path, AudioExportOptions? options = null)

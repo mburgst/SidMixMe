@@ -10,7 +10,7 @@ public sealed record VoiceRoles(int Bass, int Drums, int Melody);
 /// <param name="FirstBeat">Seconds from the start of the tune to the beat of its first note, which may lie just before the start.</param>
 /// <param name="Key">Such as "Am" or "F#", null when no key stands out.</param>
 /// <param name="Tuning">Semitones from concert pitch, between -0.5 and 0.5.</param>
-public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, double Tuning)
+public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, double Tuning)
 {
     /// <summary>Integrated, gated loudness in LUFS. Null for silence or a register-only scan.</summary>
     public double? Loudness { get; init; }
@@ -23,6 +23,7 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
     public double Confidence { get; init; }
     public string? ContentId { get; init; }
     public VoiceRoles? Roles { get; init; }
+    public TuneSections? Sections { get; init; }
     public double? RhythmStart { get; init; }
     public double? RhythmEnd { get; init; }
     internal const double GridSeconds = 90;
@@ -93,15 +94,23 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             pitches[(((int)Math.Round(semitone - tuning) % 12) + 12) % 12] += weight;
 
         (double? bpm, double beat, double confidence) = Grid(onsets);
+        return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3))
+        {
+            Confidence = confidence, Roles = DetectRoles(noise, strikes, played, pitch)
+        };
+    }
+
+    private static VoiceRoles? DetectRoles(int[] noise, int[] strikes, double[] played, double[] pitch)
+    {
+        int voices = noise.Length;
         // Noise bursts and frequent gates suggest percussion. Duration-weighted
         // note heights separate a bass from a lead without counting vibrato writes.
         int[] pitched = [.. Enumerable.Range(0, voices).Where(i => played[i] > 0.01)];
         double Height(int i) => pitch[i] / played[i];
-        var roles = voices == 0 ? null : new VoiceRoles(
+        return voices == 0 ? null : new VoiceRoles(
             pitched.Length == 0 ? 1 : 1 + pitched.MinBy(Height),
             1 + Enumerable.Range(0, voices).MaxBy(i => 8.0 * noise[i] + strikes[i] / (played[i] + 1)),
             pitched.Length == 0 ? 2 : 1 + pitched.MaxBy(Height));
-        return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3)) { Confidence = confidence, Roles = roles };
     }
 
     /// <summary>
@@ -138,7 +147,8 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
         return grid with
         {
             Loudness = loudness, Peak = peak, MusicEnd = end, Entry = entry >= exit ? first : entry, Exit = exit,
-            RhythmStart = rhythmStart, RhythmEnd = rhythmEnd
+            RhythmStart = rhythmStart, RhythmEnd = rhythmEnd,
+            Sections = AnalyseSections(recording, grid.FirstBeat - FirstBeat, cancel)
         };
     }
 
@@ -222,9 +232,9 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
         return (bpm, beat);
     }
 
-    private static (double? Bpm, double FirstBeat, double Confidence) Grid(List<double> onsets)
+    private static (double? Bpm, double FirstBeat, double Confidence) Grid(List<double> onsets, int minimum = 16)
     {
-        if (onsets.Count < 16)
+        if (onsets.Count < minimum)
             return (null, 0, 0);
 
         // How well the onsets fall on a grid of beats, halves and quarters.

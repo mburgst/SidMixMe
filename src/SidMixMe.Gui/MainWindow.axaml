@@ -151,14 +151,16 @@
           </StackPanel>
         </StackPanel>
         <ScrollBar x:Name="VerticalBar" Grid.Column="1" Orientation="Vertical" AllowAutoHide="False" />
-        <ScrollBar x:Name="HorizontalBar" Grid.Row="1" Orientation="Horizontal" AllowAutoHide="False" />
-        <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="10,3" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
+        <gui:MixNavigator x:Name="Navigator" Grid.Row="1" Height="17" ClipToBounds="True" Cursor="Hand"
+                          ToolTip.Tip="Whole mix · Click to seek, drag or scroll to pan. Red ticks show transition warnings." />
+        <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="10,2" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
           <TextBlock x:Name="MixLength" Classes="step" ToolTip.Tip="Total playing time of the timeline" />
           <TextBlock x:Name="LiveTempo" Grid.Column="1" Width="92" Foreground="#5CE1FF" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip.Tip="Tempo at the playhead, including curves and transitions" />
           <TextBlock Grid.Column="2" Text="Mix tempo" VerticalAlignment="Center" />
           <ComboBox x:Name="TempoChoice" Grid.Column="3" Width="140" ToolTip.Tip="Used by Make the mix and Blend all. R resets one tune, Shift+R resets all." />
           <DockPanel Grid.Column="4">
             <Button x:Name="TransitionsButton" Classes="tool" Content="Transitions" DockPanel.Dock="Right" ToolTip.Tip="Review transitions and loop a preview (Ctrl+T)" />
+            <Button x:Name="RangeButton" Classes="tool" Content="Range…" DockPanel.Dock="Right" Margin="0,0,6,0" ToolTip.Tip="Markers and range (Ctrl+Shift+M). Shift-drag the timeline ruler to select a range." />
             <TextBlock x:Name="TempoHint" Classes="soft" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,6,0" />
           </DockPanel>
           <Button x:Name="BlendAllButton" Grid.Column="5" Classes="tool" Content="Blend all" ToolTip.Tip="Apply the transition and tempo settings to the current timeline. Manually set speeds are kept." />
@@ -274,6 +276,9 @@
                     <StackPanel Orientation="Horizontal" Spacing="3">
                       <Ellipse Width="7" Height="7" VerticalAlignment="Center" Fill="{Binding Rating}" />
                       <TextBlock Text="{Binding Number}" Classes="soft" VerticalAlignment="Center" />
+                      <TextBlock Text="{Binding State}" Foreground="{Binding StateColour}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                      <PathIcon Width="9" Height="11" Foreground="#A3ACBB" IsVisible="{Binding Locked}"
+                                Data="M2,5 V3 A3,3 0 0 1 8,3 V5 H10 V12 H0 V5 Z M3.5,5 H6.5 V3 A1.5,1.5 0 0 0 3.5,3 Z" />
                     </StackPanel>
                     <TextBlock Grid.Column="1" Text="{Binding Title}" TextTrimming="CharacterEllipsis" />
                     <TextBlock Grid.Column="2" Text="{Binding Facts}" Classes="soft" VerticalAlignment="Center" />

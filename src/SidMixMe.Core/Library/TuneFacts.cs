@@ -90,6 +90,8 @@ public sealed class TuneFacts : IDisposable
     internal Task<TuneAnalysis> Analyse(string file, int song, double length, ChipSound? sound) =>
         Read(file, song, length, sound?.Reduced, false)!;
 
+    internal Task<TuneAnalysis> GridFor(string file, int song) => Read(file, song, null, null, false)!;
+
     private Task<TuneAnalysis>? Read(string file, int song, double? length, ChipSound? sound, bool cachedOnly,
         byte[]? provided = null, Action? scanned = null)
     {

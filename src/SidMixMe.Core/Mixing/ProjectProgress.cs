@@ -1,0 +1,121 @@
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace SidMixMe.Mixing;
+
+public sealed partial class Mix
+{
+    // Optional on older projects. These describe the last build, never a playback instruction.
+    public SetlistState? AppliedSetlist { get; set; }
+    public Dictionary<string, string>? ReviewedTransitions { get; set; }
+}
+
+/// <summary>Remember the inputs, since the timeline may have been trimmed, split or edited independently.</summary>
+public sealed record SetlistState(AutoMixOptions? Options, Dictionary<string, SetlistChoice> Choices)
+{
+    internal static SetlistState Capture(Mix mix)
+    {
+        Dictionary<string, SetlistChoice> choices = [];
+        foreach (Clip c in mix.Setlist) choices[c.Id] = SetlistChoice.Of(c);
+        return new(mix.Options, choices);
+    }
+}
+
+public sealed record SetlistChoice(int Song, double Length, int? Limit, bool SkipLeveling, double? ManualTempo, double Origin)
+{
+    internal static SetlistChoice Of(Clip c) => new(c.Song, c.Length, c.MaxSeconds, c.SkipLeveling,
+        c.GridByHand ? c.Bpm : null, c.GridByHand ? c.FirstBeat : 0);
+}
+
+internal sealed record EntryLink(Clip? First, bool Moved, bool Changed, bool Locked, string? Warning)
+{
+    internal bool Pending => First is null || Moved || Changed;
+    internal string Status => First is null ? "+" : Changed ? "Δ" : Moved ? "↕" : Warning is not null ? "!" : "✓";
+    internal string Explain => First is null ? "Not on the timeline yet." :
+        $"Timeline {TimeSpan.FromSeconds(Math.Clamp(First.Start, 0, 1e9)):hh\\:mm\\:ss}. Double-click to reveal." +
+        (Moved ? " Order differs." : "") + (Changed ? " Settings differ." : "") +
+        (Locked ? " Protected on the timeline." : "") + (Warning is not null ? $" {Warning}" : "");
+}
+
+internal sealed record SetlistLinks(Dictionary<string, EntryLink> Entries, int Removed, bool OptionsChanged)
+{
+    public int Pending => Entries.Values.Count(e => e.Pending) + Removed;
+    public bool NeedsUpdate => OptionsChanged || Pending > 0;
+    public string Summary => string.Join(" · ", new[]
+    {
+        Count(Entries.Values.Count(e => e.First is null), "new"),
+        Count(Entries.Values.Count(e => e.Changed), "changed"),
+        Count(Entries.Values.Count(e => e.Moved), "reordered"),
+        Count(Removed, "removed"),
+        OptionsChanged ? "project settings changed" : ""
+    }.Where(s => s.Length > 0));
+
+    private static string Count(int n, string text) => n > 0 ? $"{n} {text}" : "";
+
+    internal static SetlistLinks Of(Mix mix, IReadOnlyList<TransitionInfo> pairs)
+    {
+        var issues = pairs.Where(p => p.HasIssue).ToDictionary(p => p.To, p => p.Reason);
+        var locked = Blend.Protected(mix);
+        var ordered = mix.Clips.OrderBy(c => c.Start).ToList();
+        var byId = ordered.Where(c => c.SourceId is not null).ToLookup(c => c.SourceId!);
+        // As in MixUpdate, use one legacy occurrence per row. A repeated filename alone
+        // is not enough to merge explicitly linked occurrences.
+        var legacy = ordered.Where(c => c.SourceId is null).GroupBy(c => (c.File, c.Song))
+            .ToDictionary(g => g.Key, g => new Queue<Clip>(g));
+        var input = mix.AppliedSetlist;
+        var ids = mix.Setlist.Select(c => c.Id).ToHashSet();
+        int removed = ordered.Select(c => c.SourceId).OfType<string>()
+            .Where(id => !ids.Contains(id) && (input is null || input.Choices.ContainsKey(id))).Distinct().Count();
+        Dictionary<string, EntryLink> links = [];
+        Dictionary<Clip, string> owners = [];
+        foreach (var c in mix.Setlist)
+        {
+            var linked = byId[c.Id];
+            var first = linked.FirstOrDefault();
+            if (first is null && legacy.TryGetValue((c.File, c.Song), out var candidates))
+                candidates.TryDequeue(out first);
+            if (first is not null) owners[first] = c.Id;
+            bool changed = first is not null && (first.Song != c.Song || first.File != c.File ||
+                (input?.Choices.GetValueOrDefault(c.Id) is { } choice && SetlistChoice.Of(c) != choice));
+            links[c.Id] = new(first, false, changed, first is not null && (locked.Contains(first) || linked.Any(locked.Contains)),
+                first is null ? null : issues.GetValueOrDefault(first));
+        }
+        // Compare only common occurrences. Inserting a row does not move all later titles.
+        var common = ordered.Where(owners.ContainsKey).Select(c => owners[c]).ToArray();
+        int n = 0;
+        foreach (var c in mix.Setlist)
+            if (links[c.Id].First is not null && (n >= common.Length || c.Id != common[n++]))
+                links[c.Id] = links[c.Id] with { Moved = true };
+        return new(links, removed, input is not null && input.Options != mix.Options && mix.Setlist.Count != 0);
+    }
+}
+
+/// <summary>Approve the actual pair. Edits invalidate only the affected approvals. Undo restores them.</summary>
+internal static class TransitionReview
+{
+    private static string Signature(TransitionInfo pair)
+    {
+        static Clip Source(Clip clip)
+        {
+            var copy = clip.Copy();
+            copy.File = "";
+            copy.Colour = null;
+            copy.Locked = copy.LockTransition = false;
+            copy.BuiltStart = null;
+            copy.BuiltStamp = null;
+            return copy;
+        }
+        var data = new[] { Source(pair.From), Source(pair.To) };
+        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data, Mix.Json)));
+    }
+
+    public static bool Approved(Mix mix, TransitionInfo pair) =>
+        mix.ReviewedTransitions?.TryGetValue(pair.To.Id, out var stamp) == true && stamp == Signature(pair);
+
+    public static void Set(Mix mix, TransitionInfo pair, bool approve)
+    {
+        if (approve) (mix.ReviewedTransitions ??= [])[pair.To.Id] = Signature(pair);
+        else mix.ReviewedTransitions?.Remove(pair.To.Id);
+        if (mix.ReviewedTransitions?.Count == 0) mix.ReviewedTransitions = null;
+    }
+}

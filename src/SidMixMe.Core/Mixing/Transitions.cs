@@ -58,6 +58,10 @@ public static partial class Blend
             return new(old, next, TransitionKind.Manual, "The fades no longer line up. Blend again to realign them.");
         if ((right.Timed ?? left.Timed) is { } timed)
             return new(old, next, TransitionKind.Faded, timed.Cause == FadeCause.ByChoice ? null : Reason(old, next, timed));
+        // Automatic matching can use steady local sections even when there
+        // is no single tempo for the whole tune. This survives a cache miss.
+        if (right.Automatic is { Tempo: TransitionTempo.Match })
+            return new(old, next, TransitionKind.Matched, null);
         return missing is null ? new(old, next, TransitionKind.Matched, null) : new(old, next, TransitionKind.Faded, missing);
     }
 

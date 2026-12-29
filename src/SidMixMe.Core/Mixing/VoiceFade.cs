@@ -12,22 +12,26 @@ public sealed record VoiceFade(VoiceTransition Mode, int Voice, TransitionShape 
     internal bool PerVoice => Mode != VoiceTransition.FilterSweep;
 
     /// <summary>An auto assignment is resolved on application so playback never requires the analyser.</summary>
-    internal static VoiceFade? Resolve(Clip clip, TransitionSettings? settings, bool incoming)
+    internal static VoiceFade? Resolve(Clip clip, TransitionSettings? settings, bool incoming, double at)
     {
         if (settings is null || settings.Voices == VoiceTransition.Off) return null;
         int voice = incoming ? settings.InVoice : settings.OutVoice;
         int count = Math.Clamp(clip.Tracks.Count / Clip.TracksPerChip * 3, 3, 9);
-        if (voice <= 0 || voice > count) voice = Suggested(clip, settings.Voices);
+        if (voice <= 0 || voice > count) voice = Suggested(clip, settings.Voices, at);
         return new(settings.Voices, Math.Clamp(voice, 1, count), settings.Shape);
     }
 
-    public static int Suggested(Clip clip, VoiceTransition mode) => mode switch
+    public static int Suggested(Clip clip, VoiceTransition mode, double? at = null)
     {
-        VoiceTransition.BassFirst => clip.Analysis?.Roles?.Bass ?? 1,
-        VoiceTransition.DrumsOnly => clip.Analysis?.Roles?.Drums ?? 3,
-        VoiceTransition.MelodySwap => clip.Analysis?.Roles?.Melody ?? 2,
-        _ => 1
-    };
+        var roles = (at.HasValue ? clip.Analysis?.Sections?.At(clip.ToTune(at.Value))?.Roles : null) ?? clip.Analysis?.Roles;
+        return mode switch
+        {
+            VoiceTransition.BassFirst => roles?.Bass ?? 1,
+            VoiceTransition.DrumsOnly => roles?.Drums ?? 3,
+            VoiceTransition.MelodySwap => roles?.Melody ?? 2,
+            _ => 1
+        };
+    }
 
     internal static double Gain(Clip clip, int track, double at)
     {

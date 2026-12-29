@@ -33,7 +33,11 @@ internal sealed class TimelineView : Control
         CuePen = new(Cue, 1.2), CurveEdge = new(Brush.Parse("#C0101217"), 4.5), PointEdge = new(Brush.Parse("#101217"), 1.5);
     private static readonly Typeface Face = new("Inter, $Default");
 
-    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead, Pan }
+    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead, Pan, Range }
+    private MixRange? _previewRange;
+    private string? _rulerHint;
+    private static readonly IBrush RangeFill = Brush.Parse("#254CB8FF");
+    public event Action<double>? RangeRequested;
 
     /// <param name="Track">-1 for the header.</param>
     private readonly record struct Hit(Clip Clip, int Track, Rect Strip);
@@ -318,6 +322,16 @@ internal sealed class TimelineView : Control
     private void DrawRuler(DrawingContext context)
     {
         context.FillRectangle(Dark, new Rect(0, 0, Bounds.Width, RulerHeight));
+        if ((_previewRange ?? _document!.Mix.Range)?.Within(_document!.Player.Plan.Length) is { } range)
+        {
+            double left = ToX(range.From), right = ToX(range.To);
+            if (right > 0 && left < Bounds.Width)
+            {
+                var span = new Rect(Math.Max(0, left), 0, Math.Min(Bounds.Width, right) - Math.Max(0, left), Bounds.Height);
+                context.FillRectangle(RangeFill, span);
+                context.FillRectangle(Accent, new Rect(span.X, 0, span.Width, 2));
+            }
+        }
         double[] steps = [0.1, 0.2, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600];
         double step = steps.FirstOrDefault(s => s * _scale >= 70, 1200);
         for (double at = Math.Floor(_offsetX / step) * step; ToX(at) < Bounds.Width; at += step)
@@ -329,6 +343,14 @@ internal sealed class TimelineView : Control
                 context.DrawText(label, new Point(x + 4, 5));
         }
         context.DrawLine(Line, new Point(0, RulerHeight), new Point(Bounds.Width, RulerHeight));
+        foreach (var marker in _document!.Mix.Markers)
+        {
+            double x = ToX(marker.At);
+            if (x < -5 || x > Bounds.Width + 5) continue;
+            var ink = Colours.Tunes[marker.Colour].Wave;
+            context.FillRectangle(ink, new Rect(x - 0.5, 0, 1, RulerHeight));
+            context.FillRectangle(ink, new Rect(x - 4, RulerHeight - 5, 8, 5));
+        }
     }
 
     public static string Clock(double seconds, bool tenths)
@@ -626,7 +648,15 @@ internal sealed class TimelineView : Control
         _pressed = at;
         if (at.Y < RulerHeight)
         {
-            if (buttons.IsLeftButtonPressed)
+            double position = Math.Clamp(ToSeconds(at.X), 0, _document.Player.Plan.Length);
+            if (buttons.IsRightButtonPressed)
+                RangeRequested?.Invoke(position);
+            else if (buttons.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Shift))
+            {
+                _anchor = position;
+                Capture(e, Drag.Range);
+            }
+            else if (buttons.IsLeftButtonPressed)
             {
                 Capture(e, Drag.Playhead);
                 SeekRequested?.Invoke(Math.Max(0, ToSeconds(at.X)));
@@ -693,7 +723,7 @@ internal sealed class TimelineView : Control
     {
         _drag = drag;
         _pointer = e.GetPosition(this);
-        if (drag is not (Drag.Playhead or Drag.Pan))
+        if (drag is not (Drag.Playhead or Drag.Pan or Drag.Range))
             _document!.Begin();
         e.Pointer.Capture(this);
         if (drag != Drag.Pan)
@@ -761,6 +791,16 @@ internal sealed class TimelineView : Control
         Point at = e.GetPosition(this);
         if (_drag == Drag.None || _document is null)
         {
+            if (at.Y < RulerHeight && _document is not null)
+            {
+                var mark = _document.Mix.Markers.FirstOrDefault(m => Math.Abs(ToX(m.At) - at.X) <= 5);
+                string hint = mark is null
+                    ? "Shift-drag the ruler to select a range. Right-click for markers."
+                    : $"{Clock(mark.At, true)}   ·   {mark.Name}   ·   Right-click to edit";
+                if (_rulerHint != hint) Hint?.Invoke(hint);
+                _rulerHint = hint;
+            }
+            else _rulerHint = null;
             Cursor = CursorAt(at);
             return;
         }
@@ -863,7 +903,9 @@ internal sealed class TimelineView : Control
     {
         if (_drag == Drag.None)
             return false;
-        bool edits = _drag is not (Drag.Playhead or Drag.Pan);
+        bool edits = _drag is not (Drag.Playhead or Drag.Pan or Drag.Range);
+        _previewRange = null;
+        InvalidateVisual();
         (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
         _edge.Stop();
         if (edits)
@@ -874,6 +916,15 @@ internal sealed class TimelineView : Control
     private void DragTo(Point at)
     {
         bool snap = SnapToBeat && !_free;
+        if (_drag == Drag.Range)
+        {
+            double other = Math.Clamp(ToSeconds(at.X), 0, _document!.Player.Plan.Length);
+            _previewRange = Math.Abs(_anchor - other) < 0.001 ? null : new(Math.Min(_anchor, other), Math.Max(_anchor, other));
+            if (_previewRange is { } selection)
+                Hint?.Invoke($"Range   {Clock(selection.From, true)} – {Clock(selection.To, true)}   ·   Ctrl+L to loop   ·   Ctrl+Shift+M for markers");
+            InvalidateVisual();
+            return;
+        }
         if (_drag == Drag.Pan)
         {
             OffsetX = _panned.X - (at.X - _pressed.X) / _scale;
@@ -1069,7 +1120,14 @@ internal sealed class TimelineView : Control
         Drag done = _drag;
         (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
         _edge.Stop();
-        if (done is not (Drag.Playhead or Drag.Pan))
+        if (done == Drag.Range)
+        {
+            if (_previewRange is { } range && _document is { } document)
+                document.Edit(() => document.Mix.Range = range);
+            _previewRange = null;
+            InvalidateVisual();
+        }
+        else if (done is not (Drag.Playhead or Drag.Pan))
             _document!.End();
     }
 

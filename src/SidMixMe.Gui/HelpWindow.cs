@@ -12,6 +12,9 @@ internal sealed class HelpWindow : Window
     private static readonly (string Title, (string Keys, string What)[] Rows)[] Left =
     [
         ("Play", [
+            ("Mix overview", "Click the coloured strip to seek or drag to pan. Red ticks flag warnings"),
+            ("Ctrl+Shift+M", "Markers and range. Shift-drag the ruler to select a range"),
+            ("Ctrl+L", "Loop the selected range. Ctrl+, and Ctrl+. jump between markers"),
             ("Space", "Play and stop"), ("Home, End", "To the start, to the end"), ("Ctrl+Left, Right", "Playhead a beat back or on, with Shift a bar"),
             (", and .", "To the cue before, to the next one"), ("P, Shift+P", "Hear the transition once or repeat it"), ("Ctrl+T", "Review transitions, loop or edit a pair")]),
         ("The chosen tune", [
@@ -23,12 +26,14 @@ internal sealed class HelpWindow : Window
             ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
             ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")]),
         ("Transitions", [
+            ("Guided check", "Play through all pairs or warnings only. Mark checked, skip or edit"),
             ("Edit, Loop", "Watch both waveforms and adjust the length, fade, tempo and bass swap as they play"),
             ("A, B buttons", "Compare the original and the edit"),
             ("Preset", "Pick one of seven styles or name your settings and choose Save preset"),
             ("Apply, Cancel", "Keep the edit as one undo step or discard it"),
             ("Right-click a tune", "Lock the tune or its incoming transition against automatic changes")]),
         ("Audio and export", [
+            ("Recent → Repair", "Find missing or changed SID files and review replacements"),
             ("Audio status", "Choose the output, check restarts and underruns. Increase the buffer for dropouts"),
             ("Device missing", "Reconnect it or select another to resume"),
             ("Ctrl+E", "Choose an audio file to see its estimated size, add tags and export chapters or separate tunes"),
@@ -40,6 +45,8 @@ internal sealed class HelpWindow : Window
         ("Loops, after 4", [
             ("L", "Loop 4 bars of the tune or the chosen voice"), ("Shift+Left, Right", "A beat shorter or longer"), ("Alt+Up, Down", "Once more or less"), ("Alt+Del", "Remove the loop")]),
         ("Setlist", [
+            ("F3", "Find a bridge before the selected tune. Preview both transitions"),
+            ("Double-click", "Reveal the linked timeline tune or add it if it is new"),
             ("Best order", "Compare and hear a proposal, then apply it to the setlist"),
             ("Target time", "Set a duration in Options. Hover over the estimate to see the difference"),
             ("Smart transitions", "Let the mixer choose a transition for each pair"),

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.6 (unreleased)
+
+- Press F3 in the setlist to find a tune that bridges two neighbours. Compare both ratings and audition both transitions before inserting it.
+- Click or drag the overview strip below the timeline to navigate the whole mix. See the playhead, warnings, markers and the visible area.
+- Use **Guided check** to play through all transitions or just the warnings. Set the lead-in and tail, check, skip or edit each pair.
+- Setlist symbols identify new, changed, moved and protected tunes. Double-click a linked entry to reveal it. Audio export warns about pending changes.
+- Add named colour markers and select a range on the ruler. Loop or export that section and optionally use marker names as chapters.
+- Inspect local beat confidence, tempo and SID voice roles in different sections of a tune. Smart transitions can use stable sections near the handover.
+- Preview loops can switch to the exact rendering in place. Playback and upcoming material receive priority.
+- The mixer indexes clip and echo intervals to reduce work for long sets.
+- **Recent → Repair project…** identifies moved and changed SID files, including those from personal folders. Review replacements and fix multiple links in one edit.
+- The export queue remembers history and unfinished tasks. Restore interrupted jobs, check destinations and skip completed formats.
+
 ## 0.5.5 (2026-12-29)
 
 - Drag Mix-in and Mix-out on the transition waveforms. Snap to beats or bars, shift by milliseconds or ask for suggested points.

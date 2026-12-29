@@ -34,6 +34,11 @@ internal static partial class GuiChecks
         double oldBeat = selected.FirstBeat;
         Press("GridButton");
         var grid = Dialog("Beat grid");
+        var sections = grid.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "GridSections");
+        Check("beat grid lists the detected sections with local tempo and voice roles",
+            WaitFor(() => sections.IsVisible && sections.ItemCount > 2, 60) &&
+            sections.Items[1] is string details && details.Contains("BPM") && details.Contains("Bass"));
+        sections.SelectedIndex = 2;
         Activate(grid, "+10 ms");
         Activate(grid, "×2");
         if (!_setlist)

@@ -61,9 +61,10 @@ internal sealed partial class MainWindow
                 type += $"  ·  Auto {Blend.AutoName(automatic)}";
             if (clip.FadeIn?.Voice is { } voice)
                 type += $"  ·  {TransitionWindow.VoiceName(voice.Mode)}";
+            string reviewed = TransitionReview.Approved(_document.Mix, pair) ? "✓  " : "";
             var title = new TextBlock
             {
-                Text = $"{TimelineView.Clock(clip.Start, false)}    {pair.From.Title}  →  {clip.Title}",
+                Text = $"{reviewed}{TimelineView.Clock(clip.Start, false)}    {pair.From.Title}  →  {clip.Title}",
                 TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeight.SemiBold
             };
             ToolTip.SetTip(title, title.Text);
@@ -95,13 +96,15 @@ internal sealed partial class MainWindow
                 }
             });
         }
+        var guide = new Button { Content = "Guided check…", Classes = { "accent" } };
+        guide.Click += (_, _) => { dialog.Close(); GuidedCheck(); };
         dialog.Content = new StackPanel
         {
             Margin = new Thickness(16), Spacing = 12, Children =
             {
                 new TextBlock { Text = $"{pairs.Count} transitions  ·  {pairs.Count(p => p.HasIssue)} to review  ·  Original tempos shown" },
                 new ScrollViewer { Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Min(460, ClientSize.Height - 175) },
-                DialogButtons(dialog, "Close")
+                DialogButtons(dialog, "Close", guide)
             }
         };
         _ = dialog.ShowDialog(this);

@@ -40,9 +40,13 @@ internal sealed partial class MainWindow
         if (!_document.IsEditing && !ReferenceEquals(_reviewedSnapshot, _document.Snapshot))
         {
             _reviewedSnapshot = _document.Snapshot;
-            _issues = Blend.Transitions(_document.Mix).Count(t => t.HasIssue);
+            var transitions = Blend.Transitions(_document.Mix);
+            _issues = transitions.Count(t => t.HasIssue);
+            Navigator.ShowMix(_document.Mix, transitions);
+            _links = SetlistLinks.Of(_document.Mix, transitions);
         }
         TransitionsButton.IsVisible = _document.Mix.Clips.Count > 1;
+        RangeButton.IsVisible = _document.Mix.Clips.Count > 0;
         TransitionsButton.Content = _issues == 0 ? "Transitions" : $"Transitions · {_issues} !";
         TransitionsButton.Foreground = Brush.Parse(_issues == 0 ? Colours.Text : Colours.Warning);
         string limit = options.MaxTempoPercent > 0 ? $"±{options.MaxTempoPercent}%  ·  " : "";

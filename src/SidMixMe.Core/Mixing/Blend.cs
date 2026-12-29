@@ -464,8 +464,8 @@ public static partial class Blend
         double middle = (start + end) / 2, nextMiddle = (anchor + nextEnd) / 2;
         // The new one is up when the old one begins to go.
         TransitionShape shape = next.Transition?.Shape ?? TransitionShape.Mixer;
-        VoiceFade? leaving = VoiceFade.Resolve(old, next.Transition, false);
-        VoiceFade? entering = VoiceFade.Resolve(next, next.Transition, true);
+        VoiceFade? leaving = VoiceFade.Resolve(old, next.Transition, false, middle);
+        VoiceFade? entering = VoiceFade.Resolve(next, next.Transition, true, nextMiddle);
         // Per-voice envelopes run before the master curve and leave manual automation intact.
         if (leaving is not { PerVoice: true } && shape == TransitionShape.Mixer)
         {

@@ -1,4 +1,5 @@
 using System.Numerics;
+using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
 namespace SidMixMe.Audio;
@@ -30,23 +31,25 @@ internal sealed class MasterCheck
     private double _power, _peak, _samplePeak, _reduction;
     private long _peakAt;
 
-    public static MasterReport Measure(MixPlan plan, Action<double>? progress, CancellationToken token)
+    public static MasterReport Measure(MixPlan plan, Action<double>? progress, CancellationToken token, MixRange? range = null)
     {
-        long frames = (long)Math.Ceiling(plan.Length * Player.SampleRate);
-        if (frames == 0) throw new InvalidOperationException("Make the mix before checking its levels.");
+        var window = ExportWindow.Of(plan.Length, range);
         var inspector = new MasterCheck();
         var renderer = new MixRenderer(Player.SampleRate);
         var block = new float[4096 * 2];
-        for (long at = 0; at < frames; at += 4096)
+        for (long at = 0; at < window.End; at += 4096)
         {
             token.ThrowIfCancellationRequested();
-            Span<float> stereo = block.AsSpan(0, (int)Math.Min(4096, frames - at) * 2);
-            renderer.Render(plan, at, stereo);
-            inspector.Add(stereo, renderer.TakeMinimumGain());
-            if (at % (4096 * 4) == 0) progress?.Invoke((double)at / frames);
+            Span<float> stereo = window.Read(plan, renderer, block, at);
+            float gain = renderer.TakeMinimumGain();
+            if (!stereo.IsEmpty) inspector.Add(stereo, gain);
+            if (at % (4096 * 4) == 0) progress?.Invoke((double)at / window.End);
         }
         progress?.Invoke(1);
-        return inspector.Finish();
+        MasterReport report = inspector.Finish();
+        if (window.Start == 0) return report;
+        double from = (double)window.Start / Player.SampleRate;
+        return report with { Issues = [.. report.Issues.Select(i => i with { At = i.At + from })] };
     }
 
     private static double Db(double amplitude) => 20 * Math.Log10(amplitude);

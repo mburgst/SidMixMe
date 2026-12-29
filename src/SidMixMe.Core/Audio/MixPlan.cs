@@ -1,4 +1,5 @@
 using SidMixMe.Mixing;
+using SidMixMe.Sid;
 
 namespace SidMixMe.Audio;
 
@@ -47,12 +48,18 @@ public sealed class MixPlan
     public static readonly MixPlan Empty = new([], 1, 0);
 
     internal ClipPlan[] Clips { get; }
+    internal PlaybackIndex? Index { get; }
     internal double Gain { get; }
 
     /// <summary>Seconds until the last clip ends.</summary>
     public double Length { get; }
 
-    private MixPlan(ClipPlan[] clips, double gain, double length) => (Clips, Gain, Length) = (clips, gain, length);
+    private MixPlan(ClipPlan[] clips, double gain, double length)
+    {
+        (Clips, Gain, Length) = (clips, gain, length);
+        // A straight pass is cheaper for a single transition.
+        if (clips.Length >= 8) Index = new PlaybackIndex(clips);
+    }
 
     /// <summary>
     /// The tempo at the playhead. During a crossfade follow the highest audible
@@ -66,9 +73,14 @@ public sealed class MixPlan
         double? bpm = null;
         foreach (ClipPlan plan in Clips)
         {
-            if (seconds < plan.Clip.Start || seconds >= plan.End || plan.Clip.Bpm is not double own)
+            if (seconds < plan.Clip.Start || seconds >= plan.End)
                 continue;
             double arranged = plan.Time.ToArranged(plan.HeardIn + seconds - plan.Clip.Start);
+            double? own = plan.Clip.Bpm;
+            if (!plan.Clip.GridByHand && plan.Clip.Analysis?.Sections?.At(plan.Clip.ToTune(arranged)) is { Stable: true, Bpm: double local }
+                && (own is null || !TuneSections.SameTempo(own.Value, local)))
+                own = local;
+            if (own is null) continue;
             double gain = 0;
             foreach (TrackPlan track in plan.Tracks)
                 gain = Math.Max(gain, plan.GainAt(track, arranged));

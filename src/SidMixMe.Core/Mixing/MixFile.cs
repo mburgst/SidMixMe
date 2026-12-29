@@ -35,12 +35,19 @@ public static class MixFile
     {
         Mix copy = Mix.FromJson(mix.ToJson());
         string packed = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TunesFolder);
+        var known = new Dictionary<string, string?>();
         foreach (Clip clip in copy.Tunes)
         {
+            // Fingerprint personal files too. Don't accept an unexpected
+            // replacement just because the user saved an unrelated edit.
+            if (string.IsNullOrEmpty(clip.Md5))
+            {
+                if (!known.TryGetValue(clip.File, out string? sum))
+                    known[clip.File] = sum = Md5Of(clip.File);
+                clip.Md5 = sum;
+            }
             if ((WithinHvsc(clip.File, hvsc) ?? Below(packed, clip.File)) is not { } within)
                 continue;
-            // What cannot be read keeps the sum it came with.
-            clip.Md5 = Md5Of(clip.File) ?? clip.Md5;
             clip.File = Prefix + within;
         }
         string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".sidmixme-{Guid.NewGuid():N}.tmp");
@@ -73,14 +80,20 @@ public static class MixFile
         {
             string? there = hvsc is null ? null : FileIn(hvsc, within), packed = folder is null ? null : FileIn(Path.Combine(folder, TunesFolder), within);
             // Another release of the collection may have another version of the tune, or have it elsewhere.
-            bool IsIt(string? file) => file is not null && (clip.Md5 is null || Md5Of(file) == clip.Md5);
-            found = IsIt(there) ? there : (hvsc is not null && clip.Md5 is { } md5 ? MovedTo(hvsc, md5) : null) ?? (IsIt(packed) ? packed : null) ?? there ?? packed;
+            string? Verified(string? file) => file is not null && (clip.Md5 is null ||
+                string.Equals(Md5Of(file), clip.Md5, StringComparison.OrdinalIgnoreCase)) ? file : null;
+            found = Verified(there) ?? (hvsc is not null && clip.Md5 is { } md5 ? Verified(MovedTo(hvsc, md5)) : null) ?? Verified(packed);
         }
         if (found is null && folder is not null)
         {
             // Tunes from elsewhere: in a package, or beside a mix with which they were moved.
             string name = Path.GetFileName(old.Replace('\\', '/'));
-            found = FileIn(Path.Combine(folder, OwnFolder), name) ?? FileIn(folder, name);
+            foreach (string? file in new[] { FileIn(Path.Combine(folder, OwnFolder), name), FileIn(folder, name) })
+                if (file is not null && (clip.Md5 is null || string.Equals(Md5Of(file), clip.Md5, StringComparison.OrdinalIgnoreCase)))
+                {
+                    found = file;
+                    break;
+                }
         }
         if (found is null)
             return false;
@@ -138,9 +151,11 @@ public static class MixFile
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
     }
 
-    private static string? Md5Of(string file)
+    internal static string Md5Of(byte[] data) => Convert.ToHexStringLower(MD5.HashData(data));
+
+    internal static string? Md5Of(string file)
     {
-        try { return File.Exists(file) ? Convert.ToHexString(MD5.HashData(Audio.StemService.ReadSid(file))).ToLowerInvariant() : null; }
+        try { return File.Exists(file) ? Md5Of(Audio.StemService.ReadSid(file)) : null; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return null; }
     }
 }

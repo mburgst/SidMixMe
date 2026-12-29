@@ -70,6 +70,17 @@ internal static class DeviceChecks
                     Wait(() => device.Starts > starts && player.IsLooping) && AtPosition());
                 player.PlayLoop(0.5, 0.75, plan);
                 check("an isolated preview outside the new loop starts at its new beginning", Wait(() => player.Position == 0.5));
+
+                int baseline = device.Starts;
+                var pass = player.Preview(null, from, to, plan, null);
+                bool ready = Wait(() => device.Starts > baseline && player.IsLooping);
+                baseline = device.Starts;
+                var buffered = device.Snapshot();
+                var updated = player.Preview(pass, from, to, plan, null);
+                device.Read(consumed);
+                check("a live preview update neither restarts the device nor discards buffered frames and reports the first audible wrap",
+                    ready && updated == pass && Wait(() => updated.Wrapped && AtPosition() && device.Queued >= Player.SampleRate / 10)
+                    && device.Starts == baseline && device.Snapshot().AsSpan().StartsWith(buffered.AsSpan(consumed * 2)));
             }
             if (mode == "mix")
             {

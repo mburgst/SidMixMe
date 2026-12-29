@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Runtime.CompilerServices;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
@@ -12,10 +13,18 @@ public sealed class MixRenderer(int sampleRate)
     private const int Hop = 1024;               // of the stretching
     private const int SearchStep = 4, SearchRange = 110, SearchLength = 256;
 
+    // At most three chips with four tracks each, including the shared filter track.
+    [InlineArray(3 * Clip.TracksPerChip)]
+    private struct TrackGains
+    {
+        private float _first;
+    }
+
     private sealed class ClipState
     {
         public long NextFrame = -1;
-        public float[] Gains = [];
+        public TrackGains Gains;
+        public int Tracks;
         public long Grain = -2;
         public double Offset, PreviousOffset;
         public ClipEffects? Effects;
@@ -23,6 +32,8 @@ public sealed class MixRenderer(int sampleRate)
     }
 
     private readonly Dictionary<(string Id, int Tap), ClipState> _states = [];
+    private int[] _active = new int[16];
+    internal bool UseIndex { get; init; } = true;
     private readonly float[] _track = new float[Block], _other = new float[Block], _grain = new float[Block], _clip = new float[Block * 2];
     private readonly float[] _window = new float[Block];
     private readonly float[] _reference = new float[SearchLength], _candidates = new float[SearchLength + 2 * SearchRange], _sum = new float[SearchLength + 2 * SearchRange];
@@ -31,6 +42,14 @@ public sealed class MixRenderer(int sampleRate)
     internal float TakeMinimumGain() => _limiter.TakeMinimumGain();
     private readonly float[] _ahead = new float[Limiter.Delay * 2];
     private long _next = -1;
+
+    internal void Invalidate()
+    {
+        _next = -1;
+        // Retain track buffers for live edits, but cap the number of obsolete IDs.
+        if (_states.Count > 256) _states.Clear();
+        else foreach (ClipState state in _states.Values) state.NextFrame = -1;
+    }
 
     /// <summary>Fills the interleaved stereo target from a frame of the timeline on.</summary>
     public void Render(MixPlan plan, long frame, Span<float> target)
@@ -53,26 +72,35 @@ public sealed class MixRenderer(int sampleRate)
     {
         target.Clear();
         int frames = target.Length / 2;
-        foreach (ClipPlan clip in plan.Clips)
+        if (UseIndex && plan.Index is { } index)
         {
-            // Read each repeat at its own source time, so seeking into the tail or
-            // wrapping the preview loop never depends on a stale delay buffer.
+            int count = index.Active(frame, frames, sampleRate, ref _active);
+            for (int i = 0; i < count; i++)
+                AddTap(plan.Clips[_active[i] / 4], _active[i] % 4, frame, target);
+        }
+        else foreach (ClipPlan clip in plan.Clips)
+        {
             int repeats = clip.EchoDelay > 0 ? 3 : 0;
             for (int tap = 0; tap <= repeats; tap++)
-            {
-                long read = frame - tap * (long)Math.Round(clip.EchoDelay * sampleRate);
-                double start = tap == 0 ? clip.Clip.Start : Math.Max(clip.Clip.Start, clip.EchoFrom);
-                long from = Math.Max(read, (long)Math.Ceiling(start * sampleRate));
-                long to = Math.Min(read + frames, (long)Math.Ceiling(clip.End * sampleRate));
-                while (from < to)
-                {
-                    int count = (int)Math.Min(to - from, Block);
-                    from += RenderClip(clip, tap, from, target.Slice((int)(from - read) * 2, count * 2));
-                }
-            }
+                AddTap(clip, tap, frame, target);
         }
         for (int i = 0; i < target.Length; i++)
             target[i] = (float)(target[i] * plan.Gain);
+    }
+
+    // Read each echo at its own source time. Seeking into a tail or wrapping
+    // a preview loop never depends on a stale delay buffer.
+    private void AddTap(ClipPlan clip, int tap, long frame, Span<float> target)
+    {
+        long read = frame - tap * (long)Math.Round(clip.EchoDelay * sampleRate);
+        double start = tap == 0 ? clip.Clip.Start : Math.Max(clip.Clip.Start, clip.EchoFrom);
+        long from = Math.Max(read, (long)Math.Ceiling(start * sampleRate));
+        long to = Math.Min(read + target.Length / 2, (long)Math.Ceiling(clip.End * sampleRate));
+        while (from < to)
+        {
+            int count = (int)Math.Min(to - from, Block);
+            from += RenderClip(clip, tap, from, target.Slice((int)(from - read) * 2, count * 2));
+        }
     }
 
     private int RenderClip(ClipPlan clip, int tap, long frame, Span<float> target)
@@ -80,9 +108,8 @@ public sealed class MixRenderer(int sampleRate)
         int count = target.Length / 2;
         if (!_states.TryGetValue((clip.Clip.Id, tap), out ClipState? state))
             _states[(clip.Clip.Id, tap)] = state = new ClipState();
-        bool goesOn = state.NextFrame == frame && state.Gains.Length == clip.Tracks.Length;
-        if (state.Gains.Length != clip.Tracks.Length)
-            state.Gains = new float[clip.Tracks.Length];
+        bool goesOn = state.NextFrame == frame && state.Tracks == clip.Tracks.Length;
+        state.Tracks = clip.Tracks.Length;
 
         double heard = clip.HeardIn + (double)frame / sampleRate - clip.Clip.Start;
         double current = 0, previous = 0;

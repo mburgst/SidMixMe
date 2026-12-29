@@ -6,6 +6,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
+using SidMixMe.Sid;
 
 namespace SidMixMe.Gui;
 
@@ -39,6 +40,9 @@ internal sealed partial class MainWindow
         double from = Math.Clamp(start - 0.25, 0, Math.Max(0, draft.Length - 12));
         double to = Math.Min(draft.Length, from + 12);
         var confidence = new TextBlock { TextWrapping = TextWrapping.Wrap, Name = "Confidence" };
+        var sections = new ComboBox { Name = "GridSections", HorizontalAlignment = HorizontalAlignment.Stretch, IsVisible = false };
+        TuneSections? shown = null;
+        ToolTip.SetTip(sections, "Jump to a source section. Bass, drums and lead use oscillator numbers. The metronome keeps your editable grid.");
         var bpm = new TextBox { Name = "GridTempo", Width = 104, Text = clip.Bpm?.ToString("0.#####") ?? "" };
         var phase = new TextBlock { Name = "GridPhase", VerticalAlignment = VerticalAlignment.Center };
         var remember = new CheckBox { Content = "Remember for future additions of this SID and song" };
@@ -52,6 +56,15 @@ internal sealed partial class MainWindow
         bool touched = false, auto = false;
         void Paint() => wave.Show(draft, _document.Stems.Peek(TimelineView.Plain(draft)).Sound, (from, to));
         void Play() => session.Start(mix, from, to, click.IsChecked == true ? new BeatClick(draft, from, to) : null);
+        sections.SelectionChanged += (_, _) =>
+        {
+            if (shown is null || sections.SelectedIndex <= 0) return;
+            var part = shown.Items[sections.SelectedIndex - 1];
+            from = part.From;
+            to = Math.Min(draft.Length, part.To);
+            Paint();
+            if (session.Active) Play();
+        };
         void Update()
         {
             bool valid = double.TryParse(bpm.Text?.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double tempo)
@@ -79,6 +92,20 @@ internal sealed partial class MainWindow
             }
             confidence.Text = $"Detected beat confidence {found.Confidence:P0}" +
                 (found.Confidence < 0.60 ? "  ·  Check the beat or use a free fade." : "");
+            if (found.Sections is { Items.Length: > 0 } map && !ReferenceEquals(map, shown))
+            {
+                shown = map;
+                string Label(TuneSection part)
+                {
+                    string grid = part.Bpm is double tempo ? $"{tempo:0.#} BPM {part.Confidence:P0}" : "no beat";
+                    string roles = part.Roles is { } v ? $"Bass {v.Bass}  Drums {v.Drums}  Lead {v.Melody}" : "No roles";
+                    return $"{TimelineView.Clock(part.From, false)}  ·  {(part.Stable ? "" : "? ")}{grid}  ·  {roles}";
+                }
+                sections.ItemsSource = map.Items.Select(Label).Prepend(
+                    $"Sections {map.Items.Length}  ·  Tempo changes {map.Changes()}  ·  Uncertain {map.Items.Count(p => !p.Stable)}").ToArray();
+                sections.SelectedIndex = 0;
+                sections.IsVisible = true;
+            }
             restore.IsEnabled = found.Bpm.HasValue;
             if (found.ContentId is { } hash && identity is null)
             {
@@ -158,7 +185,7 @@ internal sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = $"{clip.Title}  ·  Song {clip.Song}", FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                    confidence, wave, speedRow, phaseRow, remember,
+                    confidence, sections, wave, speedRow, phaseRow, remember,
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { listen, click } },
                     status, DialogButtons(dialog, "Cancel", apply)
                 }

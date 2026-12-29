@@ -68,6 +68,7 @@ internal sealed partial class MainWindow : Window
         WireTools();
         WireProjects();
         WireAudio();
+        HookRanges();
         WireBrowser();
         WireSetlist();
         WireInspector();
@@ -96,6 +97,7 @@ internal sealed partial class MainWindow : Window
                 else await OpenProject(file);
             }
             else await OfferRecovery();
+            OfferExports();
         };
         Closing += OnClosing;
         Closed += (_, _) =>
@@ -106,7 +108,7 @@ internal sealed partial class MainWindow : Window
             _autosave.Stop();
             ClearRecovery();
             _export?.Cancel();
-            if (_audioQueue is not null) _ = _audioQueue.CancelAll();
+            _audioQueue?.Dispose();
             _browser.Dispose();
             _document.Dispose();
             _settings.Save();
@@ -155,7 +157,9 @@ internal sealed partial class MainWindow : Window
         ExportButton.ContextRequested += (_, e) => { ShowQueue(); e.Handled = true; };
         CancelButton.Click += (_, _) => _export?.Cancel();
         WireSlider(MasterSlider, 1, value => _document.Mix.Gain = value);
-        HorizontalBar.Scroll += (_, _) => Timeline.OffsetX = HorizontalBar.Value;
+        RangeButton.Click += (_, _) => ShowRanges();
+        Navigator.ScrollTo += seconds => Timeline.OffsetX = seconds;
+        Navigator.JumpTo += seconds => { Seek(seconds); Timeline.Focus(); };
         VerticalBar.Scroll += (_, _) => Timeline.OffsetY = VerticalBar.Value;
     }
 
@@ -237,6 +241,7 @@ internal sealed partial class MainWindow : Window
                 ShowCursor();
         }
         Timeline.Playhead = _cursor;
+        Navigator.MoveTo(_cursor);
         PlayheadLine.MoveTo(Timeline.ToX(_cursor));
         PlayButton.Content = player.IsPlaying || player.IsAuditioning ? "Stop" : "Play";
         ListenButton.Content = player.IsAuditioning ? "Stop" : "Listen";
@@ -263,11 +268,7 @@ internal sealed partial class MainWindow : Window
     private void ShowScroll()
     {
         double width = Timeline.Bounds.Width / Timeline.Scale;
-        double length = _document.Player.Plan.Length + width / 2;
-        HorizontalBar.Maximum = Math.Max(Timeline.OffsetX, length - width);
-        HorizontalBar.ViewportSize = width;
-        HorizontalBar.LargeChange = width * 0.8;
-        HorizontalBar.Value = Timeline.OffsetX;
+        Navigator.View(Timeline.OffsetX, width);
         VerticalBar.Maximum = Math.Max(0, Timeline.ContentHeight - Timeline.Bounds.Height);
         if (Timeline.OffsetY > VerticalBar.Maximum)
             Timeline.OffsetY = VerticalBar.Maximum;
@@ -297,6 +298,10 @@ internal sealed partial class MainWindow : Window
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
             Key.F1 => () => _ = new HelpWindow(ClientSize).ShowDialog(this),
             Key.Enter when control && browsing => () => AddMarked(straight: shift),
+            Key.M when control && shift && !alt => ShowRanges,
+            Key.L when control && !alt => LoopRange,
+            Key.OemComma when control && !alt => () => JumpMarker(-1),
+            Key.OemPeriod when control && !alt => () => JumpMarker(1),
             Key.M when control && !alt => () => _ = MakeMix(),
             Key.Escape when Timeline.CancelDrag() => () => Say("Put back."),
             Key.Escape when !Timeline.IsFocused => () => Timeline.Focus(),
@@ -476,6 +481,7 @@ internal sealed partial class MainWindow : Window
         else
         {
             Item("Whole mix", Timeline.ZoomToFit, "F");
+            Item("Markers & range…", ShowRanges, "Ctrl+Shift+M");
             Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
             Item("Original tempo for all", () => _document.ResetTempo(null), "Shift+R", AllTemposButton.IsEnabled);
             Item("Make the mix from the setlist", () => _ = MakeMix(), "Ctrl+M", _document.Mix.Setlist.Count > 0);
@@ -1007,8 +1013,8 @@ internal sealed partial class MainWindow : Window
             Sections.IsVisible = _compact && clip is not null;
             if (clip is not null)
                 ShowClip(clip);
-            ShowSetlist();
             ShowOverview();
+            ShowSetlist();
         }
         finally
         {
@@ -1188,7 +1194,7 @@ internal sealed partial class MainWindow : Window
         }
 
         if (ProjectPackage.IsPackage(path)) await ExportProject(path);
-        else if (await ChooseExport(path) is { } options)
+        else if (await ConfirmTimelineExport() && await ChooseExport(path) is { } options)
         {
             try
             {
@@ -1248,7 +1254,7 @@ internal sealed partial class MainWindow : Window
         if (await MayDiscard())
         {
             _closing = true;
-            if (_audioQueue is not null) await _audioQueue.CancelAll();
+        if (_audioQueue is not null) await _audioQueue.CancelAll(_keepExports);
             Close();
         }
     }

@@ -39,6 +39,7 @@ public sealed class StemService : IDisposable
     private readonly Task?[] _workers = new Task?[2];
     private readonly RenderPriority _priority = new();
     private readonly Dictionary<string, int> _exports = [];
+    private readonly Dictionary<object, HashSet<string>> _previews = [];
     private HashSet<string>? _wanted;
     private RenderSlot[] _timeline = [];
 
@@ -239,6 +240,33 @@ public sealed class StemService : IDisposable
         }
     }
 
+    // A settled timeline can evict a draft while its exact stems are still
+    // rendering. Keep only the overlapping sounds until the editor releases them.
+    internal void HoldPreview(object owner, IReadOnlyList<Clip>? clips)
+    {
+        HashSet<string> keys = [];
+        if (clips is not null)
+            foreach (var clip in clips)
+            {
+                var pair = KeysOf(clip);
+                keys.Add(pair.Original);
+                keys.Add(pair.Requested);
+            }
+        lock (_gate)
+        {
+            if (clips is null) _previews.Remove(owner);
+            else _previews[owner] = keys;
+            DropUnused();
+        }
+    }
+
+    private bool InPreview(string key)
+    {
+        foreach (var keys in _previews.Values)
+            if (keys.Contains(key)) return true;
+        return false;
+    }
+
     private void DropUnused()
     {
         if (_wanted is null)
@@ -246,7 +274,7 @@ public sealed class StemService : IDisposable
         bool removed = false;
         foreach ((string key, Job job) in _jobs)
         {
-            if (_wanted.Contains(key) || _exports.ContainsKey(key))
+            if (_wanted.Contains(key) || _exports.ContainsKey(key) || InPreview(key))
                 continue;
             job.Running?.Cancel();
             _jobs.Remove(key);
@@ -262,7 +290,8 @@ public sealed class StemService : IDisposable
         FinalSounds(clips, progress, cancel);
 
     /// <summary>Capture the exact sounds while they are protected against concurrent edits.</summary>
-    internal async Task<ClipSound[]> FinalSounds(IReadOnlyList<Clip> clips, Action<double>? progress, CancellationToken cancel)
+    internal async Task<ClipSound[]> FinalSounds(IReadOnlyList<Clip> clips, Action<double>? progress, CancellationToken cancel,
+        Action<Dictionary<string, string>>? verified = null)
     {
         cancel.ThrowIfCancellationRequested();
         // Pin already prepared jobs synchronously. A concurrent edit can now release
@@ -284,11 +313,14 @@ public sealed class StemService : IDisposable
             // size. This also keeps slow storage off the caller's thread.
             Keys[] keys = await Task.Run(() =>
             {
+                var sources = verified is null ? null : new Dictionary<string, string>();
                 foreach (string path in clips.Select(c => c.File).Distinct())
                 {
                     cancel.ThrowIfCancellationRequested();
-                    Identify(path, ReadSid(path));
+                    string hash = Identify(path, ReadSid(path));
+                    sources?.Add(path, hash);
                 }
+                if (sources is not null) verified!(sources);
                 return clips.Select(KeysOf).ToArray();
             }, cancel).ConfigureAwait(false);
             lock (_gate)
@@ -355,6 +387,7 @@ public sealed class StemService : IDisposable
         {
             if (job.Original is { Result: null, Error: null })
                 continue;
+            if (InPreview(job.Key)) return job;
             if (job.Places.Count == 0)
                 job.Places.Add(new RenderSlot(job.Source!, false));
             foreach (RenderSlot slot in job.Places)

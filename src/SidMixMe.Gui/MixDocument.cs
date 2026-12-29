@@ -199,7 +199,7 @@ internal sealed class MixDocument : IDisposable
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return DefaultSeconds; }
     }
 
-    private Clip NewClip(string file, int song = 0)
+    internal Clip NewClip(string file, int song = 0)
     {
         byte[] data = StemService.ReadSid(file);
         SidFile info = SidFile.Parse(data);
@@ -207,7 +207,7 @@ internal sealed class MixDocument : IDisposable
         double length = SongLength(_settings, data, song);
         return new Clip
         {
-            File = file, Song = song, Length = length, Out = length, Author = info.Author,
+            File = file, Md5 = MixFile.Md5Of(data), Song = song, Length = length, Out = length, Author = info.Author,
             Title = info.Title.Length > 0 ? info.Title : Path.GetFileNameWithoutExtension(file),
             Sound = _settings.NewTunes, Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
         };
@@ -354,7 +354,11 @@ internal sealed class MixDocument : IDisposable
         }
         var clips = proposal.After.Clips;
         Player.Stop();
-        Edit(() => Mix.Clips = clips);
+        Edit(() =>
+        {
+            Mix.Clips = clips;
+            Mix.AppliedSetlist = SetlistState.Capture(Mix);
+        });
         Select(null);
         int blended = Blend.Transitions(Mix).Count(t => t.Kind is TransitionKind.Matched or TransitionKind.Faded);
         string transitions = clips.Count > 1 ? $"  ·  {blended} of {clips.Count - 1} transitions blended" : "";
@@ -378,10 +382,10 @@ internal sealed class MixDocument : IDisposable
         });
     });
 
-    private readonly record struct Source(string File, int Song, double Length, ChipSound? Sound);
+    private readonly record struct Source(string File, int Song, double Length, ChipSound? Sound, string? Md5);
     private readonly Dictionary<Source, Task<TuneAnalysis>> _analysis = [];
     private readonly SemaphoreSlim _analysisSlots = new(2);
-    private static Source AnalysisKey(Clip clip) => new(clip.File, clip.Song, clip.Length, clip.Sound?.Reduced);
+    private static Source AnalysisKey(Clip clip) => new(clip.File, clip.Song, clip.Length, clip.Sound?.Reduced, clip.Md5);
 
     public bool IsAnalysing(Clip clip) => clip.Analysis is null && _analysis.ContainsKey(AnalysisKey(clip));
 
@@ -782,7 +786,7 @@ internal sealed class MixDocument : IDisposable
     {
         string[] missing = [.. Mix.Tunes.Where(c => !File.Exists(c.File)).Select(c => c.Title).Distinct()];
         if (missing.Length > 0)
-            Failed?.Invoke($"Not found: {string.Join(", ", missing)}. " + (_settings.HvscFolder is null ? "Choose the folder of the collection under Folders…" : "Are they in this HVSC?"));
+            Failed?.Invoke($"Not found: {string.Join(", ", missing)}. Choose Recent → Repair project… to find them.");
     }
 
     /// <summary>Looks again for tunes that were missing, after another folder was chosen for the collection.</summary>

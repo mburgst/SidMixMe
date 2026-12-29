@@ -105,7 +105,7 @@ public sealed class Clip
     public bool LockTransition { get; set; }
     public string File { get; set; } = "";
 
-    /// <summary>The sum of the file as the mix was saved, for tunes of the HVSC. See <see cref="MixFile"/>.</summary>
+    /// <summary>Fingerprint of the expected SID, including files outside the HVSC. See <see cref="MixFile"/>.</summary>
     public string? Md5 { get; set; }
 
     public string Title { get; set; } = "";
@@ -267,7 +267,7 @@ public sealed class Clip
     }
 }
 
-public sealed class Mix
+public sealed partial class Mix
 {
     public static readonly JsonSerializerOptions Json = new()
     {
@@ -281,6 +281,8 @@ public sealed class Mix
     /// <summary>Choices for rebuilding this setlist. Older projects use the local defaults.</summary>
     public AutoMixOptions? Options { get; set; }
     public List<Clip> Clips { get; set; } = [];
+    public List<MixMarker> Markers { get; set; } = [];
+    public MixRange? Range { get; set; }
 
     /// <summary>Tunes chosen for the mix, in their order. They need not be in it yet.</summary>
     public List<Clip> Setlist { get; set; } = [];
@@ -298,6 +300,8 @@ public sealed class Mix
             throw new InvalidDataException("The mix was saved by a newer version of SidMixMe.");
         if (mix.Options is { IsValid: false })
             throw new InvalidDataException("The mix has unknown transition or length settings.");
+        if (mix.Range is { IsValid: false } || mix.Markers.Exists(m => m is null || !m.IsValid))
+            throw new InvalidDataException("The mix has an invalid time range or marker.");
         foreach (Clip clip in mix.Tunes)
         {
             if (clip is null || clip.Tracks.Exists(t => t is null))

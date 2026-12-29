@@ -4,6 +4,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
+using Avalonia.VisualTree;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
@@ -11,7 +12,8 @@ using SidMixMe.Sid;
 namespace SidMixMe.Gui;
 
 /// <summary>A tune in the setlist as it is shown.</summary>
-internal sealed record SetlistRow(string Id, string Number, string Title, string Facts, string Tip, IBrush Rating);
+internal sealed record SetlistRow(string Id, string Number, string Title, string Facts, string Tip, IBrush Rating,
+    string State, IBrush StateColour, bool Locked);
 internal sealed record MixRow(Clip Clip, string Time, string Title, string Tempo, IBrush Colour);
 
 internal sealed partial class MainWindow
@@ -23,6 +25,7 @@ internal sealed partial class MainWindow
         [(0, "Whole"), (240, "4 minutes at most"), (180, "3 minutes at most"), (120, "2 minutes at most"), (90, "1:30 at most"), (60, "1 minute at most")];
 
     private Clip? Listed => SetlistBox.SelectedItem is SetlistRow row ? _document.Mix.Setlist.Find(c => c.Id == row.Id) : null;
+    private SetlistLinks _links = new([], 0, false);
 
     private void WireSetlist()
     {
@@ -53,7 +56,13 @@ internal sealed partial class MainWindow
         };
         ToMixButton.Click += (_, _) => PutListed();
         DropButton.Click += (_, _) => DropListed();
-        SetlistBox.DoubleTapped += (_, _) => PutListed();
+        SetlistBox.DoubleTapped += (_, e) =>
+        {
+            if (e.Source is not Control { DataContext: SetlistRow row } control || control is Button ||
+                control.FindAncestorOfType<Button>() is not null) return;
+            RevealListed(row.Id);
+            e.Handled = true;
+        };
         SetlistBox.SelectionChanged += (_, _) => ShowSetlistButtons();
         SetlistBox.AddHandler(PointerPressedEvent, (_, e) =>
         {
@@ -199,6 +208,7 @@ internal sealed partial class MainWindow
         Key.Enter when control => PutListed,
         Key.Enter => ListenToListed,
         Key.F2 when Listed is { } tune => () => EditListed(tune),
+        Key.F3 when Listed is { } tune => () => FindBridge(tune),
         Key.Delete or Key.Back => DropListed,
         Key.Up or Key.Down when alt && Listed is { } clip => () => _document.MoveInSetlist(clip.Id, _document.Mix.Setlist.IndexOf(clip) + (key == Key.Up ? -1 : 1)),
         _ => null
@@ -223,6 +233,41 @@ internal sealed partial class MainWindow
     private void PutListed()
     {
         if (Listed is { } clip) PutFromSetlist(clip.Id, null, null);
+    }
+
+    internal void RevealListed(string id)
+    {
+        if (_links.Entries.GetValueOrDefault(id)?.First is not { } clip)
+        {
+            PutFromSetlist(id, null, null);
+            return;
+        }
+        _document.Select(clip);
+        Timeline.Reveal(clip);
+        Timeline.Focus();
+        Seek(clip.Start);
+    }
+
+    internal async Task<bool> ConfirmTimelineExport()
+    {
+        if (!_links.NeedsUpdate || _document.Mix.Clips.Count == 0) return true;
+        var dialog = PanelWindow("Setlist changes", 506);
+        var use = new Button { Content = "Export timeline" };
+        var update = new Button { Content = "Update mix…", Classes = { "accent" }, IsEnabled = _document.Mix.Setlist.Count > 0 };
+        use.Click += (_, _) => dialog.Close(true);
+        update.Click += (_, _) => dialog.Close(false);
+        dialog.Content = new StackPanel
+        {
+            Margin = new Avalonia.Thickness(16), Spacing = 12, Children =
+            {
+                new TextBlock { Text = _links.Summary, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Warning) },
+                new TextBlock { Text = "Audio export uses the current timeline. You can review your changes first and export again after applying them.", TextWrapping = TextWrapping.Wrap },
+                DialogButtons(dialog, "Cancel", use, update)
+            }
+        };
+        var decision = await dialog.ShowDialog<bool?>(this);
+        if (decision == false) await MakeMix();
+        return decision == true;
     }
 
     private void PutFromSetlist(string id, double? start, int? lane)
@@ -324,6 +369,8 @@ internal sealed partial class MainWindow
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
         Item(menu, _document.Player.IsAuditioning ? "Stop" : "Listen", ListenToListed);
         Item(menu, "Add to mix", PutListed);
+        Item(menu, "Show on timeline", () => RevealListed(clip.Id), _links.Entries.GetValueOrDefault(clip.Id)?.First is not null);
+        Item(menu, "Find bridge before…", () => FindBridge(clip), index > 0);
         Item(menu, "Play time and position…", () => EditListed(clip));
         Item(menu, "Beat grid…", () => EditGrid(clip));
         Item(menu, clip.Pinned ? "Unpin position" : "Pin position", () => _document.Edit(() => clip.Pinned = !clip.Pinned));
@@ -396,10 +443,14 @@ internal sealed partial class MainWindow
         bool Waiting(int i) => _estimate.Transitions.Length < i || _document.IsAnalysing(setlist[i]) || _document.IsAnalysing(setlist[i - 1]);
         int Rating(int i) => i == 0 ? 0 : Waiting(i) ? 1 : _estimate.Transitions[i - 1].Score switch { >= 75 => 4, >= 45 => 3, _ => 2 };
         string Reason(int i) => i == 0 ? "Start of the setlist" : Waiting(i) ? "Analysing this transition…" : _estimate.Transitions[i - 1].Reason;
+        EntryLink Link(Clip c) => _links.Entries.GetValueOrDefault(c.Id) ?? new(null, false, false, false, null);
+        bool built = _document.Mix.Clips.Count != 0;
         List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", c.Title,
             string.Join("  ", new[] { c.Bpm is double bpm ? $"{bpm:F0} BPM" : _document.IsAnalysing(c) ? "…" : "no beat", c.Key,
                 c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
-            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit play time, level and position.\n{c.File}", RatingColours[Rating(i)]))];
+            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{Link(c).Explain}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
+            RatingColours[Rating(i)], built ? Link(c).Status : "",
+            RatingColours[Link(c).Pending ? 3 : Link(c).Warning is not null ? 2 : 4], Link(c).Locked))];
         if (SetlistBox.ItemsSource is not List<SetlistRow> old || !old.SequenceEqual(rows))
         {
             string? marked = (SetlistBox.SelectedItem as SetlistRow)?.Id;
@@ -418,7 +469,11 @@ internal sealed partial class MainWindow
         string source = TimelineView.Clock(setlist.Sum(c => c.Length), false);
         SetlistFacts.Text = rows.Count == 0 ? "" : pending > 0 ? $"Analysing {pending}…" : _compact ? $"{rows.Count} · ≈{duration}" : $"{source} → ≈{duration}";
         var target = _estimate.Seconds > 0 ? TargetDifference(_estimate.Seconds, _document.Options) : "";
-        ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}{target}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.");
+        bool changed = built && _links.NeedsUpdate;
+        if (changed) SetlistFacts.Text = "Δ " + SetlistFacts.Text;
+        SetlistFacts.Foreground = RatingColours[changed ? 3 : 1];
+        string changes = changed ? $"\n{_links.Summary}" : "";
+        ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}{target}{changes}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.\n✓ On timeline   + New   Δ Changed   ↕ Moved   ! Check transition");
         ShowSetlistButtons();
     }
 

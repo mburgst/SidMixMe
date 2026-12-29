@@ -118,6 +118,27 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         }
     }
 
+    /// <summary>Bridge selection considers the entire indexed library, independent of the current search page.</summary>
+    internal IEnumerable<string> BridgeFiles(CancellationToken cancel)
+    {
+        HvscSearch? hvsc;
+        TuneIndex[] folders;
+        lock (_gate)
+        {
+            hvsc = _hvsc;
+            folders = [.. _folders.OfType<TuneIndex>()];
+        }
+        var matches = new TuneIndex.Matches("", int.MaxValue);
+        foreach (var index in folders) matches.Search(index);
+        if (hvsc?.Index is { } collection) matches.Search(collection, hvsc.Root);
+        else if (hvsc is not null) matches.AddPaths(hvsc.Paths, hvsc.Root);
+        foreach (var (tune, root) in matches.Shown)
+        {
+            cancel.ThrowIfCancellationRequested();
+            yield return LibrarySearch.FullPath(tune, root);
+        }
+    }
+
     /// <summary>May take a moment; call it on a background thread.</summary>
     public (List<TuneItem> Items, string Status) Find(string query, LibrarySearch? filter = null)
     {

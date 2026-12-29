@@ -15,6 +15,7 @@ namespace SidMixMe.Gui;
 internal sealed partial class TransitionWindow : Window
 {
     private readonly MixDocument _document;
+    private readonly DraftLoop _session;
     private readonly TransitionInfo _pair;
     private readonly Mix _original;
     private readonly int _fromIndex, _toIndex;
@@ -60,6 +61,13 @@ internal sealed partial class TransitionWindow : Window
 
     public TransitionWindow(MixDocument document, TransitionInfo pair, Size available)
     {
+        _session = new DraftLoop(document);
+        _session.Status = text =>
+        {
+            if (!_playing || _session.Active || text.Length == 0) return;
+            ShowStopped();
+            Notice(text, true);
+        };
         (_document, _pair, _snapshot, _defaults) = (document, pair, document.Snapshot, document.Options.Blend);
         _original = Copy(document.Mix);
         _fromIndex = document.Mix.Clips.IndexOf(pair.From);
@@ -178,6 +186,7 @@ internal sealed partial class TransitionWindow : Window
             _document.Changed -= RefreshAudio;
             _document.Player.Stopped -= Stopped;
             if (_playing) Stop();
+            _session.Dispose();
         };
         ShowVersion(original: true);
     }
@@ -285,6 +294,7 @@ internal sealed partial class TransitionWindow : Window
             ? Colours.Warning : Colours.Text);
         ToolTip.SetTip(_summary, _summary.Text);
         RefreshAudio();
+        if (_playing) _session.Start(Active, _range.From, _range.To);
     }
 
     private void RefreshAudio()
@@ -302,10 +312,6 @@ internal sealed partial class TransitionWindow : Window
         }
         Lane(_upper, _outTitle, mix.Clips[_fromIndex], "OUT");
         Lane(_lower, _inTitle, mix.Clips[_toIndex], "IN");
-        if (!_playing) return;
-        _document.Stems.Audition(null);
-        _document.Stems.Prioritize(_range.From, _range.From, _range.To);
-        _document.Player.PlayLoop(_range.From, _range.To, MixPlan.Create(mix, _document.Stems.Peek));
     }
 
     private void Toggle()
@@ -316,12 +322,13 @@ internal sealed partial class TransitionWindow : Window
         _play.Content = "Stop";
         _timer.Start();
         RefreshAudio();
+        _session.Start(Active, _range.From, _range.To);
     }
 
     private void Stopped(string? error) => Dispatcher.UIThread.Post(() =>
     {
-        if (!_playing || _document.Player.IsLooping) return;
-        ShowStopped();
+        if (!_playing || _document.Player.IsLooping || (_session.Active && !_session.Ready)) return;
+        Stop();
         if (error is not null) Notice(error, true);
     });
 
@@ -336,7 +343,7 @@ internal sealed partial class TransitionWindow : Window
     private void Stop()
     {
         ShowStopped();
-        _document.Player.Stop();
+        _session.Stop();
     }
 
     private void Apply()

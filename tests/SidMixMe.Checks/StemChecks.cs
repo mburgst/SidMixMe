@@ -7,6 +7,7 @@ internal static class StemChecks
     public static async Task Run(Action<string, bool> check, string folder)
     {
         Priority(check);
+        PlaybackChecks56.Run(check);
         Pruning(check, Path.Combine(folder, "eviction"));
         string file = Path.Combine(folder, "queue.sid");
         File.WriteAllBytes(file, MixChecks.Tune(beat: false));

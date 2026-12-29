@@ -22,6 +22,8 @@ internal static class MixChecks
             TransitionChecks.Run(Check);
             UpdateChecks.Run(Check);
             PlanChecks.Run(Check);
+            ReviewChecks.Run(Check);
+            BridgeRepairChecks.Run(Check);
             Pieces();
             Effects();
             Quality();

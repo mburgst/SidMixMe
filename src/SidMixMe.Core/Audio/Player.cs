@@ -21,7 +21,7 @@ public sealed unsafe class Player : IDisposable
     internal static int RingFrames => SampleRate * BufferSizes[^1] / 1000 + ChunkFrames;
 
     private abstract record Request;
-    private sealed record PlayMix(double From, PlaybackLoop? Loop = null, MixPlan? Preview = null, BeatClick? Click = null) : Request;
+    private sealed record PlayMix(double From, PlaybackLoop? Loop = null, PreviewPass? Preview = null, BeatClick? Click = null) : Request;
     private sealed record PlayTune(byte[] Sid, int Song, C64Roms Roms, ChipSound? Sound) : Request;
     private sealed record StopAll : Request;
 
@@ -34,7 +34,7 @@ public sealed unsafe class Player : IDisposable
     private volatile bool _waiting;
     private volatile int _underruns, _reopened;
     private readonly AutoResetEvent _wake = new(false);
-    private readonly MixRenderer _renderer = new(SampleRate);
+    private readonly PlaybackBuffer _buffer = new(ChunkFrames);
     private Request? _request;
     private volatile MixPlan _plan = MixPlan.Empty;
     private volatile bool _closing, _playing, _auditioning, _looping;
@@ -107,7 +107,33 @@ public sealed unsafe class Player : IDisposable
     {
         if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to - from < 0.05 || to > long.MaxValue / SampleRate)
             throw new ArgumentOutOfRangeException(nameof(to));
-        Ask(new PlayMix(from, new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate)), plan, click));
+        var loop = new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate));
+        Ask(new PlayMix(from, loop, plan is null ? null : new PreviewPass(loop, plan, click), click));
+    }
+
+    // Updating rendered stems or faders doesn't flush the output ring or start
+    // another loop. A handle cannot affect a different preview or the main plan.
+    internal sealed class PreviewPass(PlaybackLoop range, MixPlan plan, BeatClick? click)
+    {
+        internal PlaybackLoop Range { get; } = range;
+        internal volatile MixPlan Plan = plan;
+        internal volatile BeatClick? Click = click;
+        internal volatile bool Wrapped;
+    }
+
+    internal PreviewPass Preview(PreviewPass? pass, double from, double to, MixPlan plan, BeatClick? click)
+    {
+        var range = new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate));
+        if (from < 0 || range.End <= range.Start) throw new ArgumentOutOfRangeException(nameof(to));
+        if (pass is not null && pass.Range == range)
+        {
+            pass.Click = click;
+            pass.Plan = plan;
+            return pass;
+        }
+        var next = new PreviewPass(range, plan, click);
+        Ask(new PlayMix(from, range, next));
+        return next;
     }
     public void Audition(byte[] sid, int song, C64Roms roms, ChipSound? sound = null) => Ask(new PlayTune(sid, song, roms, sound?.Reduced));
     public void Stop() => Ask(new StopAll());
@@ -124,7 +150,7 @@ public sealed unsafe class Player : IDisposable
         nint tune = 0;
         long next = 0;
         PlaybackLoop? loop = null;
-        MixPlan? preview = null;
+        PreviewPass? preview = null;
         BeatClick? click = null;
         long lastHeard = -1, movedAt = 0, scanAt = 0, idleAt = 0;
         bool attached = false, start = false, reconnect = false;
@@ -141,6 +167,7 @@ public sealed unsafe class Player : IDisposable
                     // Stop atomically freezes consumption and reports the exact
                     // unplayed tail. A refreshed A/B preview can keep its place.
                     int discarded = audio.Stop();
+                    _buffer.Reset(seek: _playing);
                     long resume = preview is not null && _playing && loop is { } previous
                         ? previous.At(next - discarded) : -1;
                     CloseTune();
@@ -241,9 +268,11 @@ public sealed unsafe class Player : IDisposable
                 _underruns = audio.Underruns;
                 if (_playing)
                 {
-                    if (UpdatePosition() >= (preview ?? _plan).Length * SampleRate)
+                    if (UpdatePosition() >= (preview?.Plan ?? _plan).Length * SampleRate)
                     {
                         audio.Stop();
+                        preview = null;
+                        _buffer.Reset(false);
                         _playing = false;
                         idleAt = Environment.TickCount64;
                         Stopped?.Invoke(null);
@@ -254,6 +283,8 @@ public sealed unsafe class Player : IDisposable
             catch (Exception e)
             {
                 audio.Stop();
+                preview = null;
+                _buffer.Reset(false);
                 CloseTune();
                 idleAt = Environment.TickCount64;
                 (_playing, _auditioning, _waiting) = (false, false, false);
@@ -266,6 +297,7 @@ public sealed unsafe class Player : IDisposable
         {
             long frame = next - audio.Queued;
             long at = loop?.At(frame) ?? frame;
+            if (preview is not null && frame >= preview.Range.End) preview.Wrapped = true;
             Interlocked.Exchange(ref _heardFrame, at);
             return at;
         }
@@ -287,13 +319,9 @@ public sealed unsafe class Player : IDisposable
                 }
                 else
                 {
+                    _buffer.Fill(preview?.Plan ?? _plan, loop, next, stereo);
                     if (loop is { } range)
-                    {
-                        range.Render(_renderer, preview ?? _plan, next, stereo);
-                        click?.Add(range, next, stereo);
-                    }
-                    else
-                        _renderer.Render(_plan, next, stereo);
+                        (preview is null ? click : preview.Click)?.Add(range, next, stereo);
                 }
 
                 audio.Write(stereo);
