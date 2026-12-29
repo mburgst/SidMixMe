@@ -22,7 +22,7 @@ public sealed class MixRenderer(int sampleRate)
         public EffectSettings Settings;
     }
 
-    private readonly Dictionary<string, ClipState> _states = [];
+    private readonly Dictionary<(string Id, int Tap), ClipState> _states = [];
     private readonly float[] _track = new float[Block], _other = new float[Block], _grain = new float[Block], _clip = new float[Block * 2];
     private readonly float[] _window = new float[Block];
     private readonly float[] _reference = new float[SearchLength], _candidates = new float[SearchLength + 2 * SearchRange], _sum = new float[SearchLength + 2 * SearchRange];
@@ -54,23 +54,31 @@ public sealed class MixRenderer(int sampleRate)
         int frames = target.Length / 2;
         foreach (ClipPlan clip in plan.Clips)
         {
-            long from = Math.Max(frame, (long)Math.Ceiling(clip.Clip.Start * sampleRate));
-            long to = Math.Min(frame + frames, (long)Math.Ceiling(clip.End * sampleRate));
-            while (from < to)
+            // Read each repeat at its own source time, so seeking into the tail or
+            // wrapping the preview loop never depends on a stale delay buffer.
+            int repeats = clip.EchoDelay > 0 ? 3 : 0;
+            for (int tap = 0; tap <= repeats; tap++)
             {
-                int count = (int)Math.Min(to - from, Block);
-                from += RenderClip(clip, from, target.Slice((int)(from - frame) * 2, count * 2));
+                long read = frame - tap * (long)Math.Round(clip.EchoDelay * sampleRate);
+                double start = tap == 0 ? clip.Clip.Start : Math.Max(clip.Clip.Start, clip.EchoFrom);
+                long from = Math.Max(read, (long)Math.Ceiling(start * sampleRate));
+                long to = Math.Min(read + frames, (long)Math.Ceiling(clip.End * sampleRate));
+                while (from < to)
+                {
+                    int count = (int)Math.Min(to - from, Block);
+                    from += RenderClip(clip, tap, from, target.Slice((int)(from - read) * 2, count * 2));
+                }
             }
         }
         for (int i = 0; i < target.Length; i++)
             target[i] = (float)(target[i] * plan.Gain);
     }
 
-    private int RenderClip(ClipPlan clip, long frame, Span<float> target)
+    private int RenderClip(ClipPlan clip, int tap, long frame, Span<float> target)
     {
         int count = target.Length / 2;
-        if (!_states.TryGetValue(clip.Clip.Id, out ClipState? state))
-            _states[clip.Clip.Id] = state = new ClipState();
+        if (!_states.TryGetValue((clip.Clip.Id, tap), out ClipState? state))
+            _states[(clip.Clip.Id, tap)] = state = new ClipState();
         bool goesOn = state.NextFrame == frame && state.Gains.Length == clip.Tracks.Length;
         if (state.Gains.Length != clip.Tracks.Length)
             state.Gains = new float[clip.Tracks.Length];
@@ -132,6 +140,11 @@ public sealed class MixRenderer(int sampleRate)
         {
             double fromStart = (double)(frame + i) / sampleRate - clip.Clip.Start, toEnd = clip.End - (double)(frame + i) / sampleRate;
             float edge = (float)Math.Clamp(Math.Min(fromStart, toEnd) / EdgeSeconds, 0, 1);
+            if (tap != 0)
+            {
+                float send = (float)Math.Clamp(((double)(frame + i) / sampleRate - clip.EchoFrom) / 0.04, 0, 1);
+                edge *= send * (tap == 1 ? 0.42f : tap == 2 ? 0.21f : 0.105f);
+            }
             target[i * 2] += mixed[i * 2] * edge;
             target[i * 2 + 1] += mixed[i * 2 + 1] * edge;
         }

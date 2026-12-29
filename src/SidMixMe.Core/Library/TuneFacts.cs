@@ -1,129 +1,166 @@
 using System.Collections.Concurrent;
-using System.Globalization;
+using SidMixMe.Audio;
+using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
 namespace SidMixMe.Library;
 
 public sealed record TuneFact(double? Bpm, string? Key);
 
-/// <summary>
-/// Tempo and key of tunes that are only looked at in the browser. One quiet thread finds
-/// them, in the order of the list, and a file remembers them.
-/// </summary>
+/// <summary>Background browser scans and full setlist analysis share a persistent
+/// cache. Looking up browser results, even for an entire library, involves no I/O.</summary>
 public sealed class TuneFacts : IDisposable
 {
-    private const string FileName = "tempo-and-key-1.tsv";
+    private sealed class Songs(string content, int start)
+    {
+        public readonly string Content = content;
+        public readonly int Start = start;
+        public readonly ConcurrentDictionary<int, TuneFact> Known = new();
+    }
 
-    private readonly Func<string, TuneFact> _find;
-    private readonly ConcurrentDictionary<string, TuneFact> _known = new();
-    private readonly ConcurrentDictionary<string, string> _keys = new();
+    private sealed record Request(string File, int Song);
+    private readonly AnalysisCache _cache = new();
+    private readonly ConcurrentDictionary<string, Songs> _songs = new();
+    private readonly Func<byte[], int, double> _length;
+    private readonly StemService _stems;
+    private readonly CancellationTokenSource _stop;
     private readonly AutoResetEvent _wake = new(false);
     private readonly Thread _thread;
-    private volatile IReadOnlyList<string> _wanted = [];
-    private volatile bool _closing;
+    private volatile Request[] _wanted = [];
+    private Request? _selected;
 
-    /// <summary>Raised on the background thread for each tune that has become known.</summary>
     public event Action<string>? Found;
 
-    /// <param name="find">Does the work for a file; may throw.</param>
-    public TuneFacts(Func<string, TuneFact> find)
+    public TuneFacts(StemService stems, Func<byte[], int, double> length, CancellationToken cancel)
     {
-        _find = find;
-        _thread = new Thread(Run) { IsBackground = true, Name = "SidMixMe tempo and key", Priority = ThreadPriority.BelowNormal };
+        _stems = stems;
+        _length = length;
+        _stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        _thread = new Thread(Run) { IsBackground = true, Name = "SidMixMe browser analysis", Priority = ThreadPriority.BelowNormal };
         _thread.Start();
     }
 
-    private static string FilePath => Path.Combine(AppFolders.Data, FileName);
-
-    /// <summary>The list to work on now, instead of the one before.</summary>
     public void Want(IReadOnlyList<string> files)
     {
-        _wanted = files;
+        _wanted = [.. files.Select(file => new Request(file, 0))];
         _wake.Set();
     }
 
-    /// <summary>Null while it is not known.</summary>
-    public TuneFact? Get(string file) => _keys.TryGetValue(file, out string? key) && _known.TryGetValue(key, out TuneFact? fact) ? fact : null;
+    public void Want(IReadOnlyList<string> files, IReadOnlyDictionary<string, int> songs)
+    {
+        _wanted = [.. files.Select(file => new Request(file, songs.GetValueOrDefault(file)))];
+        _wake.Set();
+    }
+
+    public void Want(string file, int song)
+    {
+        Interlocked.Exchange(ref _selected, new(file, song));
+        _wake.Set();
+    }
+
+    public TuneFact? Get(string file, int song = 0) => _songs.TryGetValue(file, out Songs? index)
+        ? index.Known.GetValueOrDefault(song == 0 ? index.Start : song) : null;
+
+    /// <summary>For undo inside the same document. Opening a file and building
+    /// the mix always recheck its bytes through Analyse.</summary>
+    internal TuneAnalysis? Peek(Clip clip) => _songs.TryGetValue(clip.File, out Songs? index)
+        ? _cache.Peek(new(index.Content, clip.Song == 0 ? index.Start : clip.Song, clip.Length, true, clip.Sound?.Reduced)) : null;
+
+    /// <summary>Run off the UI thread. Always identify the current bytes, including
+    /// replacements with identical names, sizes and timestamps.</summary>
+    internal Task<TuneAnalysis> Analyse(string file, int song, double length, ChipSound? sound) =>
+        Read(file, song, length, sound?.Reduced, false)!;
+
+    private Task<TuneAnalysis>? Read(string file, int song, double? length, ChipSound? sound, bool cachedOnly)
+    {
+        _stop.Token.ThrowIfCancellationRequested();
+        byte[] data = StemService.ReadSid(file);
+        int start = SidFile.Parse(data).StartSong;
+        if (song == 0) song = start;
+        string hash = _stems.Identify(file, data);
+        Songs index = _songs.AddOrUpdate(file, _ => new(hash, start), (_, old) => old.Content == hash ? old : new(hash, start));
+        double seconds = length ?? _length(data, song), scan = Math.Min(seconds, TuneAnalysis.GridSeconds);
+        var grid = new AnalysisCache.Key(hash, song, scan, false, null);
+        if (cachedOnly && !_cache.Contains(grid)) return null;
+
+        var recording = new Lazy<Task<SidRecording>>(() => _stems.Record(file, song, length ?? scan, data));
+        async Task<TuneAnalysis> FindGrid()
+        {
+            SidRecording source = await recording.Value.ConfigureAwait(false);
+            _stop.Token.ThrowIfCancellationRequested();
+            long until = source.StartCycle + (long)Math.Round(scan * source.CpuHz);
+            return TuneAnalysis.Of(source.With(source.Writes, Math.Min(until, source.EndCycle)));
+        }
+
+        async Task<TuneAnalysis> FindFull()
+        {
+            TuneAnalysis beat = await _cache.Find(file, grid, FindGrid).ConfigureAwait(false);
+            SidRecording source = await recording.Value.ConfigureAwait(false);
+            return beat.Measure(source.With(sound), _stop.Token);
+        }
+
+        async Task<TuneAnalysis> Publish()
+        {
+            TuneAnalysis result = length is null
+                ? await _cache.Find(file, grid, FindGrid).ConfigureAwait(false)
+                : await _cache.Find(file, new(hash, song, seconds, true, sound), FindFull).ConfigureAwait(false);
+            var fact = new TuneFact(result.Bpm, result.Key);
+            if (index.Known.GetValueOrDefault(song) != fact)
+            {
+                index.Known[song] = fact;
+                Found?.Invoke(file);
+            }
+            return result;
+        }
+        return Publish();
+    }
+
+    private void Scan(string file, int song, bool cachedOnly = false)
+    {
+        try { Read(file, song, null, null, cachedOnly)?.GetAwaiter().GetResult(); }
+        catch (OperationCanceledException) { }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException)
+        {
+            if (_songs.TryRemove(file, out _)) Found?.Invoke(file);
+        }
+    }
 
     private void Run()
     {
-        Load();
-        while (!_closing)
+        // Reattach all known paths for filtering, even those outside the displayed
+        // page. Give visible results and the selected subtune first choice.
+        using var known = _cache.Loaded.GetAwaiter().GetResult().GetEnumerator();
+        while (!_stop.IsCancellationRequested)
         {
-            IReadOnlyList<string> wanted = _wanted;
-            // First those a file already knows, all at once; then the work.
-            foreach (string file in wanted)
+            Request[] wanted = _wanted;
+            for (int i = 0; i < wanted.Length; i++)
             {
-                if (_closing || wanted != _wanted) break;
-                if (!_keys.ContainsKey(file) && Key(file) is { } key)
-                {
-                    _keys[file] = key;
-                    if (_known.ContainsKey(key)) Found?.Invoke(file);
-                }
+                if (_stop.IsCancellationRequested || wanted != _wanted) break;
+                if (Interlocked.Exchange(ref _selected, null) is { } song)
+                    Scan(song.File, song.Song);
+                // A long queue of unknown search hits must not hide previously
+                // measured tunes from the filter until every new scan finishes.
+                for (int n = 0; n < 64 && !_stop.IsCancellationRequested && wanted == _wanted && known.MoveNext(); n++)
+                    Scan(known.Current.File, known.Current.Song, cachedOnly: true);
+                Scan(wanted[i].File, wanted[i].Song);
             }
-            foreach (string file in wanted)
+            while (!_stop.IsCancellationRequested && wanted == _wanted)
             {
-                if (_closing || wanted != _wanted) break;
-                if (!_keys.TryGetValue(file, out string? key) || _known.ContainsKey(key))
-                    continue;
-                TuneFact fact;
-                try { fact = _find(file); }
-                catch (OperationCanceledException) { break; }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { fact = new TuneFact(null, null); }
-                _known[key] = fact;
-                Save(key, fact);
-                Found?.Invoke(file);
+                if (Interlocked.Exchange(ref _selected, null) is { } song)
+                    Scan(song.File, song.Song);
+                else if (known.MoveNext())
+                    Scan(known.Current.File, known.Current.Song, cachedOnly: true);
+                else
+                    _wake.WaitOne();
             }
-            if (!_closing && wanted == _wanted)
-                _wake.WaitOne();
-        }
-    }
-
-    /// <summary>A changed file is another tune.</summary>
-    private static string? Key(string file)
-    {
-        try
-        {
-            var info = new FileInfo(file);
-            return info.Exists && !file.Contains('\t') ? $"{file}|{info.Length}|{info.LastWriteTimeUtc.Ticks}" : null;
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
-    }
-
-    private void Load()
-    {
-        try
-        {
-            if (!File.Exists(FilePath))
-                return;
-            foreach (string line in File.ReadLines(FilePath))
-            {
-                string[] parts = line.Split('\t');
-                if (parts.Length == 3)
-                    _known[parts[0]] = new TuneFact(double.TryParse(parts[1], CultureInfo.InvariantCulture, out double bpm)
-                        && bpm is >= Mixing.Beats.MinBpm and <= Mixing.Beats.MaxBpm ? bpm : null, parts[2].Length > 0 ? parts[2] : null);
-            }
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
-
-    private static void Save(string key, TuneFact fact)
-    {
-        try
-        {
-            Directory.CreateDirectory(AppFolders.Data);
-            File.AppendAllText(FilePath, $"{key}\t{fact.Bpm?.ToString("F3", CultureInfo.InvariantCulture)}\t{fact.Key}\n");
-        }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-        {
-            // Found again the next time.
         }
     }
 
     public void Dispose()
     {
-        _closing = true;
+        _stop.Cancel();
         _wake.Set();
-        _thread.Join(3000);
+        if (_thread.Join(3000))
+            _wake.Dispose();
     }
 }

@@ -50,6 +50,8 @@ internal static partial class GuiChecks
         Named<ComboBox>("LimitBox", true).SelectedIndex = 2;
         Named<ComboBox>("BarsBox").SelectedIndex = 1;
         Press("MakeMixButton");
+        var rebuild = Dialog("Update the timeline");
+        Activate(rebuild, "Rebuild all");
         Check("the mix respects the limit and the individual cut", WaitFor(() =>
             document.Options.MaxTempoPercent == 10 && document.Mix.Clips[1].Out <= 24
             && Blend.Transitions(document.Mix)[0].Kind == TransitionKind.Faded && !Named<Button>("CancelButton").IsVisible, 120));
@@ -78,7 +80,20 @@ internal static partial class GuiChecks
         }
         Press("RenderButton");
         var audio = Dialog("Audio and cache");
+        var outputs = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "OutputDevice");
+        var buffer = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "AudioBuffer");
+        var stats = audio.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Name == "OutputCounts");
+        var message = audio.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Name == "OutputStatus");
+        Check("output discovery lists the system default, endpoints and any missing-output warning",
+            WaitFor(() => document.Player.Devices is { } devices && outputs.ItemCount == devices.Count + 1
+                && (devices.Count > 0 || message.Text?.Contains("No audio output") == true), 10)
+            && Inside(outputs, audio) && Inside(buffer, audio) && Inside(stats, audio)
+            && stats.Text?.Contains("Underruns") == true && stats.Text.Contains("Restarts"));
         Picture("28-audio", audio);
+        int previousBuffer = buffer.SelectedIndex;
+        buffer.SelectedIndex = Player.BufferSizes.Count - 1;
+        Check("the audio buffer changes immediately", document.Player.BufferMilliseconds == 500);
+        buffer.SelectedIndex = previousBuffer;
         var cache = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "CacheSize");
         cache.SelectedIndex = 1;
         Check("changing the cache limit takes immediate effect", document.Stems.CacheBytes == 5L << 30);
@@ -88,6 +103,7 @@ internal static partial class GuiChecks
             MainWindow.RenderLabel(new ClipSound(null, false, false, 0.5, null)).StartsWith("Rendering")
             && MainWindow.RenderLabel(new ClipSound(null, true, true, 1, null)) == "Final"
             && MainWindow.RenderLabel(new ClipSound(null, false, true, 0, "missing")).Contains("missing"));
+        ReviewEditor(timeline, document);
     }
 
     private static void ProjectSafety(MixDocument document, string source)

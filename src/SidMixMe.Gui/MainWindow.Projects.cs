@@ -208,7 +208,7 @@ internal sealed partial class MainWindow
         });
     }
 
-    internal async Task ExportProject(string path)
+    internal async Task ExportProject(string path, AudioExportOptions? options = null)
     {
         bool package = ProjectPackage.IsPackage(path);
         string snapshot = _document.Snapshot;
@@ -217,7 +217,7 @@ internal sealed partial class MainWindow
         {
             Mix copy = await Task.Run(() => Mix.FromJson(snapshot), cancel);
             if (package) await ProjectPackage.ExportAsync(path, copy, hvsc, report, cancel);
-            else await MixExport.ToFile(copy, _document.Stems, path, report, cancel);
+            else await MixExport.ToFile(copy, _document.Stems, path, options ?? new AudioExportOptions(), report, cancel);
             return package ? $"Packed with its tunes: {path}" : $"Exported: {path}";
         });
     }

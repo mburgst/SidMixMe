@@ -23,6 +23,7 @@ internal static class MixChecks
             Times();
             Tempos(NewClip("none", 120));
             TransitionChecks.Run(Check);
+            UpdateChecks.Run(Check);
             Pieces();
             Effects();
             Quality();
@@ -33,6 +34,7 @@ internal static class MixChecks
             File.WriteAllBytes(tone, Tune(beat: false));
             File.WriteAllBytes(beat, Tune(beat: true));
             using var stems = new StemService(C64Roms.None, Rate);
+            await AnalysisChecks.Run(Check, folder, stems);
             await Sound(stems, tone);
             await Beats(stems, beat);
             await Loops(stems, beat);

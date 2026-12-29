@@ -13,6 +13,9 @@ internal sealed class ClipPlan
     public required TrackPlan[] Tracks { get; init; }
     public double HeardIn { get; init; }
     public double End { get; init; }
+    public double Level { get; init; }
+    public double EchoFrom { get; init; }
+    public double EchoDelay { get; init; }
     public bool UsesEqualiser { get; init; }
     public bool UsesFilter { get; init; }
 
@@ -33,7 +36,7 @@ internal sealed class ClipPlan
         }
         else
             gain = track.Settings.Gain * track.Settings.Volume.At(arranged);
-        return gain * Clip.Gain * Clip.Volume.At(arranged);
+        return gain * Clip.Gain * Level * Clip.Volume.At(arranged);
     }
 }
 
@@ -122,9 +125,19 @@ public sealed class MixPlan
                     : Arrangement.Of(clip, settings.Loop);
                 tracks[i] = new TrackPlan(i, audible, settings, pieces, left, right, follows ? [first, first + 1, first + 2] : null);
             }
+            // Tap the outgoing tune after its fader and effects. Work in heard time,
+            // including when the overlap glides between two tempos.
+            double echoFrom = 0, delay = 0;
+            if (clip.FadeOut is { Echo: true } fade)
+            {
+                echoFrom = clip.Start + time.ToHeard(fade.From) - heardIn;
+                double bpm = (clip.Bpm ?? 120) * time.TempoAt((fade.From + fade.To) / 2);
+                delay = Math.Clamp(60 / bpm, 0.1, 0.8);
+            }
             plans.Add(new ClipPlan
             {
                 Clip = clip, Time = time, Sound = sound.Sound, IsExact = sound.IsExact, Tracks = tracks,
+                Level = clip.LevelFactor, EchoFrom = echoFrom, EchoDelay = delay,
                 Stretch = !sound.IsExact && clip.KeepPitch && clip.ChangesTempo,
                 HeardIn = heardIn, End = end, UsesEqualiser = clip.UsesEqualiser, UsesFilter = clip.UsesFilter
             });

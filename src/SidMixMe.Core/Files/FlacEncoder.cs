@@ -24,20 +24,28 @@ internal sealed class FlacEncoder : IDisposable
     private long _frames, _blocks;
     private int _smallest = int.MaxValue, _largest;
 
-    public FlacEncoder(Stream file, int sampleRate, int width, string title)
+    public FlacEncoder(Stream file, int sampleRate, int width, string title) : this(file, sampleRate, width, new AudioTags(title)) { }
+
+    public FlacEncoder(Stream file, int sampleRate, int width, AudioTags metadata)
     {
         (_file, _sampleRate, _width) = (file, sampleRate, width);
         _batch = [.. Enumerable.Range(0, Environment.ProcessorCount * 2).Select(_ => new Block(sampleRate, width))];
         file.Write("fLaC"u8);
         file.Write([0, 0, 0, 34]);
         file.Write(new byte[34]);   // filled in at the end
-        byte[] vendor = Encoding.UTF8.GetBytes("SidMixMe"), comment = Encoding.UTF8.GetBytes("TITLE=" + title);
-        var tags = new byte[4 + vendor.Length + 4 + 4 + comment.Length];
-        BinaryPrimitives.WriteInt32LittleEndian(tags, vendor.Length);
-        vendor.CopyTo(tags, 4);
-        BinaryPrimitives.WriteInt32LittleEndian(tags.AsSpan(4 + vendor.Length), 1);
-        BinaryPrimitives.WriteInt32LittleEndian(tags.AsSpan(8 + vendor.Length), comment.Length);
-        comment.CopyTo(tags, 12 + vendor.Length);
+        using var buffer = new MemoryStream();
+        using var fields = new BinaryWriter(buffer, Encoding.UTF8, leaveOpen: true);
+        void Comment(string value)
+        {
+            byte[] data = Encoding.UTF8.GetBytes(value);
+            fields.Write(data.Length);
+            fields.Write(data);
+        }
+        Comment("SidMixMe");
+        var comments = metadata.Fields().ToArray();
+        fields.Write(comments.Length);
+        foreach (var tag in comments) Comment($"{tag.Flac}={tag.Value}");
+        byte[] tags = buffer.ToArray();
         file.Write([0x84, (byte)(tags.Length >> 16), (byte)(tags.Length >> 8), (byte)tags.Length]);
         file.Write(tags);
     }

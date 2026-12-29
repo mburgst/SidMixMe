@@ -93,6 +93,16 @@ public sealed class Clip
     public const int TracksPerChip = 4;
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
+    /// <summary>Identity of the setlist entry, independent of title, subtune or filename.</summary>
+    public string? SourceId { get; set; }
+    /// <summary>Last automatic layout, used to recognise later hand edits without storing a second mix.</summary>
+    public string? BuiltStamp { get; set; }
+    public double? BuiltStart { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool Locked { get; set; }
+    /// <summary>Protect the incoming transition and both sides of the overlap.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool LockTransition { get; set; }
     public string File { get; set; } = "";
 
     /// <summary>The sum of the file as the mix was saved, for tunes of the HVSC. See <see cref="MixFile"/>.</summary>
@@ -111,6 +121,21 @@ public sealed class Clip
     /// <summary>Keep this setlist entry in its slot when choosing the best order.</summary>
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool Pinned { get; set; }
+
+    /// <summary>Leave the level alone when building a mix from the setlist.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SkipLeveling { get; set; }
+
+    /// <summary>Fixed loudness correction in dB, independent of all manual gains and curves.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public double LevelDb { get; set; }
+
+    [JsonIgnore]
+    public double LevelFactor => LevelDb == 0 || SkipLeveling ? 1 : Math.Pow(10, LevelDb / 20);
+
+    /// <summary>Reattached from the local cache. The mix plays the same without it.</summary>
+    [JsonIgnore]
+    public Sid.TuneAnalysis? Analysis { get; set; }
 
     public double Start { get; set; }
     public int Lane { get; set; }
@@ -168,6 +193,9 @@ public sealed class Clip
 
     public BlendMark? FadeIn { get; set; }
     public BlendMark? FadeOut { get; set; }
+
+    /// <summary>Individual settings for the incoming transition. Null follows the project.</summary>
+    public TransitionSettings? Transition { get; set; }
 
     [JsonIgnore]
     public double ArrangedLength => Length + (Loop is null ? 0 : (Loop.Times - 1) * (Loop.To - Loop.From));
@@ -274,9 +302,11 @@ public sealed class Mix
             if (clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
                 || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)
+                || clip.LevelDb is < -60 or > 12 || !double.IsFinite(clip.LevelDb)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
                 || clip.Sound is { IsValid: false }
                 || clip.FadeIn?.Timed is { IsValid: false } || clip.FadeOut?.Timed is { IsValid: false }
+                || clip.Transition is { IsValid: false }
                 || clip.Curves.Concat(clip.Tracks.Select(t => t.Volume)).Any(c => c.Points.Exists(InvalidPoint))
                 || clip.FadeIn?.Tempo?.Was.Exists(InvalidPoint) == true || clip.FadeOut?.Tempo?.Was.Exists(InvalidPoint) == true
                 || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))

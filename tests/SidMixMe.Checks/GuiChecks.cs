@@ -723,6 +723,7 @@ internal static partial class GuiChecks
         Picture("20-glide");
         SmallScreen(timeline, document);
         EditorFeatures(timeline, document);
+        CompactFeatures(document);
         string before = document.Mix.ToJson();
         using var cancel = new CancellationTokenSource();
         Task stopped = document.MakeMix((_, _) => cancel.Cancel(), cancel.Token);
@@ -755,7 +756,7 @@ internal static partial class GuiChecks
         var controls = new[] { "PlayButton", "ToStartButton", "MoveMode", "SnapBox", "UndoButton", "FitButton",
             "HelpButton", "ExportButton", "TempoChoice", "AllTemposButton", "FilesButton", "FoldersButton",
             "SearchBox", "AddButton", "MakeMixButton", "SortButton", "DropButton", "SetlistBox", "StatusText",
-            "RenderButton", "RecentButton", "TransitionsButton" };
+            "RenderButton", "RecentButton", "TransitionsButton", "FilterButton" };
         foreach (var (w, h) in new[] { (1024, 768), (1000, 660), (960, 600) })
         {
             _window.Width = w;

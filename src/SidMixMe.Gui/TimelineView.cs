@@ -359,7 +359,7 @@ internal sealed class TimelineView : Control
     }
 
     /// <summary>The clip as it is before tempo and loops: the waveform is drawn from that.</summary>
-    private static Clip Plain(Clip clip) => new() { File = clip.File, Song = clip.Song, Length = clip.Length, Title = clip.Title, Sound = clip.Sound };
+    internal static Clip Plain(Clip clip) => new() { File = clip.File, Song = clip.Song, Length = clip.Length, Title = clip.Title, Sound = clip.Sound };
 
     private void DrawWave(DrawingContext context, Clip clip, TimeMap time, double heardIn, StemSet stems, int track, Rect plot, IBrush brush)
     {
@@ -401,7 +401,7 @@ internal sealed class TimelineView : Control
         context.DrawGeometry(brush, null, geometry);
     }
 
-    private static double Peak(StemSet stems, int track, double from, double to)
+    internal static double Peak(StemSet stems, int track, double from, double to)
     {
         int first = (int)(from * StemSet.PeaksPerSecond), last = Math.Max(first, (int)(to * StemSet.PeaksPerSecond) - 1);
         double Of(int index)
@@ -553,7 +553,7 @@ internal sealed class TimelineView : Control
             return;
         }
 
-        FormattedText title = Format(clip.Title, 12, colours.Title, FontWeight.SemiBold);
+        FormattedText title = Format((clip.Locked ? "[L] " : clip.LockTransition ? "[T] " : "") + clip.Title, 12, colours.Title, FontWeight.SemiBold);
         context.DrawText(title, new Point(x, strip.Y + 2));
         x += title.Width + 10;
         string facts = string.Join("  ", new[]

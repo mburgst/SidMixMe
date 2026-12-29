@@ -2,17 +2,17 @@ using System.Text.Json.Serialization;
 
 namespace SidMixMe.Mixing;
 
-public enum TransitionKind { Matched, Faded, Sequential, Manual }
+public enum TransitionKind { Matched, Faded, Sequential, Manual, HardCut }
 
 [JsonConverter(typeof(JsonStringEnumConverter<FadeCause>))]
-public enum FadeCause { MissingBeat, TempoLimit, ManualTempo, NoGlideRoom }
+public enum FadeCause { MissingBeat, TempoLimit, ManualTempo, NoGlideRoom, ByChoice }
 
 /// <summary>Why a timed fade was drawn. Keep this with the fade when project defaults change.</summary>
 public sealed record TimedFade(FadeCause Cause, int Bars, int MaxTempoPercent)
 {
     [JsonIgnore]
     internal bool IsValid => Enum.IsDefined(Cause) && Bars is > 0 and <= int.MaxValue / 4
-        && MaxTempoPercent is >= 0 and < 100 && (MaxTempoPercent > 0 || Cause == FadeCause.MissingBeat);
+        && MaxTempoPercent is >= 0 and < 100 && (MaxTempoPercent > 0 || Cause is FadeCause.MissingBeat or FadeCause.ByChoice);
 }
 
 /// <summary>One transition as it currently stands on the timeline.</summary>
@@ -43,6 +43,9 @@ public static partial class Blend
             return new(old, next, TransitionKind.Manual, $"Gap of {gap:0.###} s before the next tune.");
         if (gap >= -Near)
         {
+            if (next.Transition?.Shape == TransitionShape.HardCut && old.FadeOut is { } exit && next.FadeIn is { } entry
+                && exit.From == exit.To && entry.From == entry.To && Math.Abs(old.Out - exit.To) < Near && Math.Abs(next.In - entry.From) < Near)
+                return new(old, next, TransitionKind.HardCut, missing);
             double duration = Math.Min(x.ToHeard(old.Out) - x.ToHeard(old.In), y.ToHeard(next.Out) - y.ToHeard(next.In));
             string reason = duration < 1 ? "Too short for a crossfade." : missing ?? CutReason(old, next);
             return new(old, next, TransitionKind.Sequential, reason);
@@ -53,7 +56,7 @@ public static partial class Blend
             || Math.Abs(start + x.ToHeard(left.To) - (incoming + y.ToHeard(right.To))) > 0.001)
             return new(old, next, TransitionKind.Manual, "The fades no longer line up. Blend again to realign them.");
         if ((right.Timed ?? left.Timed) is { } timed)
-            return new(old, next, TransitionKind.Faded, Reason(old, next, timed));
+            return new(old, next, TransitionKind.Faded, timed.Cause == FadeCause.ByChoice ? null : Reason(old, next, timed));
         return missing is null ? new(old, next, TransitionKind.Matched, null) : new(old, next, TransitionKind.Faded, missing);
     }
 

@@ -43,9 +43,18 @@ public static class MixFile
             clip.Md5 = Md5Of(clip.File) ?? clip.Md5;
             clip.File = Prefix + within;
         }
-        string temporary = path + ".tmp";
-        File.WriteAllText(temporary, copy.ToJson());
-        File.Move(temporary, path, overwrite: true);
+        string temporary = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, $".sidmixme-{Guid.NewGuid():N}.tmp");
+        using FileStream file = new(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+        try
+        {
+            using (var writer = new StreamWriter(file)) writer.Write(copy.ToJson());
+            File.Move(temporary, path, overwrite: true);
+        }
+        finally
+        {
+            file.Dispose();
+            File.Delete(temporary);
+        }
     }
 
     /// <summary>

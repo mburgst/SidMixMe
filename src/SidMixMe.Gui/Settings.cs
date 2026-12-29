@@ -12,7 +12,11 @@ internal sealed class Settings
     /// <summary>All tunes of a mix at the median of their tempos instead of each at its own.</summary>
     public bool MedianTempo { get; set; }
     public int MaxTempoPercent { get; set; }
+    public bool LevelVolumes { get; set; }
     public int CacheGiB { get; set; } = 20;
+    public string OutputDevice { get; set; } = "";
+    public string OutputDeviceName { get; set; } = "";
+    public int BufferMilliseconds { get; set; } = Audio.Player.DefaultBufferMilliseconds;
     public List<string> Recent { get; set; } = [];
 
     public void Remember(string path)
@@ -29,6 +33,19 @@ internal sealed class Settings
     /// <summary>Seconds that a mix made of the setlist plays of each tune at most; 0 for whole tunes.</summary>
     public int MostSeconds { get; set; } = 180;
     public bool FittingFirst { get; set; }
+    public string LastSearch { get; set; } = "";
+    public LibraryCriteria Library { get; set; } = new();
+    public List<string> Favourites { get; set; } = [];
+    public List<string> ListeningHistory { get; set; } = [];
+    public Dictionary<string, int> Songs { get; set; } = [];
+
+    public void Heard(string file)
+    {
+        string full = Path.GetFullPath(file);
+        ListeningHistory.RemoveAll(p => SamePath(p, full));
+        ListeningHistory.Insert(0, full);
+        if (ListeningHistory.Count > 50) ListeningHistory.RemoveRange(50, ListeningHistory.Count - 50);
+    }
 
     /// <summary>The sound tunes begin with; null is the usual one.</summary>
     public Mixing.ChipSound? NewTunes { get; set; }
@@ -36,9 +53,9 @@ internal sealed class Settings
     [System.Text.Json.Serialization.JsonIgnore]
     public Mixing.AutoMixOptions Defaults
     {
-        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent);
-        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent) =
-            (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent);
+        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes);
+        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes) =
+            (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent, value.LevelVolumes);
     }
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
@@ -53,6 +70,11 @@ internal sealed class Settings
         if (!settings.Defaults.IsValid)
             settings.Defaults = new();
         settings.Folders ??= [];
+        settings.Library ??= new();
+        settings.Songs ??= [];
+        settings.LastSearch ??= "";
+        settings.Favourites = [.. (settings.Favourites ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)).Distinct()];
+        settings.ListeningHistory = [.. (settings.ListeningHistory ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)).Distinct().Take(50)];
         settings.Recent = [.. (settings.Recent ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)).Take(10)];
         if (settings.CacheGiB is not (1 or 5 or 10 or 20 or 50)) settings.CacheGiB = 20;
         string home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);

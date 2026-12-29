@@ -103,7 +103,7 @@ public sealed class TuneIndex
 
     /// <summary>One ranking across the collection and all personal folders.
     /// Only try spelling suggestions if the query itself found nothing anywhere.</summary>
-    internal sealed class Matches(string query, int max)
+    internal sealed class Matches(string query, int max, Func<FoundTune, string?, bool>? include = null)
     {
         private readonly (List<Term> Terms, int From, int To) _query = Parse(query);
 
@@ -118,10 +118,18 @@ public sealed class TuneIndex
 
         public void AddPaths(HvscPathList paths, string root)
         {
-            (List<string> shown, int total) = paths.Find(query, max);
-            Total += total;
+            (List<string> shown, int total) = paths.Find(query, include is null ? max : int.MaxValue);
+            if (include is null) Total += total;
             foreach (string path in shown)
-                Add(new FoundTune(path, "", "", ""), root, Longest + Rest);
+            {
+                var tune = new FoundTune(path, "", "", "");
+                if (include is not null)
+                {
+                    if (!include(tune, root)) continue;
+                    Total++;
+                }
+                Add(tune, root, Longest + Rest);
+            }
         }
 
         private void Add(FoundTune tune, string? root, int rank)
@@ -150,6 +158,16 @@ public sealed class TuneIndex
             }
             if (terms.Count == 0 && from == 0 && to == int.MaxValue)
             {
+                if (include is not null)
+                {
+                    foreach (FoundTune tune in index._tunes)
+                    {
+                        if (!include(tune, root)) continue;
+                        Total++;
+                        Add(tune, root, 0);
+                    }
+                    return;
+                }
                 Total += index.Count;
                 for (int i = 0; i < Math.Min(index.Count, max); i++)
                     Add(index._tunes[i], root, 0);
@@ -176,8 +194,9 @@ public sealed class TuneIndex
                     int rank = found[i];
                     if (rank == Fields)
                         continue;
-                    Total++;
                     FoundTune tune = index._tunes[i];
+                    if (include is not null && !include(tune, root)) continue;
+                    Total++;
                     int group = rank == Name ? TitleRank(tune) : Longest + rank;
                     Add(tune, root, terms.Count == 0 ? 0 : group);
                 }
@@ -326,6 +345,12 @@ public sealed class TuneIndex
                 return header;
             }, _ => { });
         return new TuneIndex(tunes, []);
+    }
+
+    internal static TuneIndex FromFiles(IEnumerable<string> paths)
+    {
+        var buffer = new byte[HeaderLength];
+        return new TuneIndex([.. paths.Where(File.Exists).Select(path => ReadHeader("", path.Replace('\\', '/'), buffer))], []);
     }
 
     private static FoundTune[] ReadHeaders(string root, HvscPathList paths, int first, int count, Action<double>? progress, CancellationToken cancel)

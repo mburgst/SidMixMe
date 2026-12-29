@@ -13,7 +13,7 @@ internal sealed class HelpWindow : Window
     [
         ("Play", [
             ("Space", "Play and stop"), ("Home, End", "To the start, to the end"), ("Ctrl+Left, Right", "Playhead a beat back or on, with Shift a bar"),
-            (", and .", "To the cue before, to the next one"), ("P, Shift+P", "Hear the transition once or repeat it"), ("Ctrl+T", "Review transitions and loop a preview")]),
+            (", and .", "To the cue before, to the next one"), ("P, Shift+P", "Hear the transition once or repeat it"), ("Ctrl+T", "Review transitions, loop or edit a pair")]),
         ("The chosen tune", [
             ("Up, Down", "Choose the tune before or after"), ("Left, Right", "Move it by a beat, with Alt by 5 ms"), ("Ctrl+Up, Down", "Move it to another lane"),
             ("I, O", "Cut off its start or end at the playhead"), ("D", "Divide it at the playhead"), ("L", "Loop 4 bars from the playhead, again to remove"),
@@ -21,7 +21,18 @@ internal sealed class HelpWindow : Window
             ("C, B, T", "Cue, first beat of a bar, tap the tempo"), ("E", "Its chip sound: engine, chip, filter"), ("Ctrl+D, Del", "Duplicate, remove")]),
         ("Curves", [
             ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
-            ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")])
+            ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")]),
+        ("Transitions", [
+            ("Edit, Loop", "Watch both waveforms and adjust the length, fade, tempo and bass swap as they play"),
+            ("A, B buttons", "Compare the original and the edit"),
+            ("Preset", "Pick one of seven styles or name your settings and choose Save preset"),
+            ("Apply, Cancel", "Keep the edit as one undo step or discard it"),
+            ("Right-click a tune", "Lock the tune or its incoming transition against automatic changes")]),
+        ("Audio and export", [
+            ("Audio status", "Choose the output, check restarts and underruns. Increase the buffer for dropouts"),
+            ("Device missing", "Reconnect it or select another to resume"),
+            ("Ctrl+E", "Choose an audio file to see its estimated size, add tags and export chapters or separate tunes"),
+            ("Companion files", "Choose a new mix name if a CUE sheet, timestamp list or tracks folder already exists")])
     ];
 
     private static readonly (string Title, (string Keys, string What)[] Rows)[] Right =
@@ -29,7 +40,17 @@ internal sealed class HelpWindow : Window
         ("Loops, after 4", [
             ("L", "Loop 4 bars of the tune or the chosen voice"), ("Shift+Left, Right", "A beat shorter or longer"), ("Alt+Up, Down", "Once more or less"), ("Alt+Del", "Remove the loop")]),
         ("Setlist", [
-            ("Ctrl+I, Ctrl+M", "Add SID files, make the mix"), ("Alt+Up, Down", "Move a tune up or down"), ("Enter, Ctrl+Enter", "Listen, add to the mix"), ("F2", "Set play time or pin position for Best order"), ("Del", "Remove"), ("Right-click", "Choose another song of the tune")]),
+            ("Ctrl+I, Ctrl+M", "Add SID files, make or update the mix"), ("Alt+Up, Down", "Move a tune up or down"), ("Enter, Ctrl+Enter", "Listen, add to the mix"), ("F2", "Set length, pin a position or exclude a tune from Match loudness"), ("Del", "Remove"), ("Right-click", "Choose another song of the tune"),
+            ("Coloured dot", "Hover for the transition rating. Green fits, amber needs adjustment, red is difficult, grey is pending"),
+            ("≈", "Estimated mix time. Hover for the full source time"),
+            ("Best order", "Weigh tempo limits, overlap, key, loudness and repeats. Keep the first tune and pins in place"),
+            ("Match loudness", "Enable in Options to balance perceived volume when building the mix"),
+            ("Update mix", "Keep manual edits. Rebuild all starts over and requires unlocked tunes and transitions")]),
+        ("Tune browser", [
+            ("Star, ✓", "Mark a favourite, see files already in the project"),
+            ("F2 or right-click", "Listen to subtunes and choose one with Use song"),
+            ("Filter", "Favourites, recently heard, composer, BPM or key"),
+            ("BPM and key", "Analysis is saved for each song. Narrow the search to check up to 200 more matches")]),
         ("View and files", [
             ("+, -, F", "Zoom, whole mix"), ("Page up, down", "Scroll"), ("G", "Snap to the beat on or off"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
             ("Ctrl+N, O, S, E", "New, open, save, export"), ("Ctrl+Shift+O", "Recent projects and recovery"), ("Ctrl+F", "Search tunes; Down goes to the list"), ("Enter, Ctrl+Enter", "In the list: listen, put into the setlist"), ("Ctrl+Shift+Enter", "Straight to the end of the mix"),

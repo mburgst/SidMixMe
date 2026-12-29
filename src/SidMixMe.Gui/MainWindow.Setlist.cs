@@ -11,7 +11,7 @@ using SidMixMe.Sid;
 namespace SidMixMe.Gui;
 
 /// <summary>A tune in the setlist as it is shown.</summary>
-internal sealed record SetlistRow(string Id, string Number, string Title, string Facts, string Tip);
+internal sealed record SetlistRow(string Id, string Number, string Title, string Facts, string Tip, IBrush Rating);
 internal sealed record MixRow(Clip Clip, string Time, string Title, string Tempo, IBrush Colour);
 
 internal sealed partial class MainWindow
@@ -42,6 +42,10 @@ internal sealed partial class MainWindow
         AllTemposButton.Click += (_, _) => _document.ResetTempo(null);
         SortButton.Click += (_, _) => _document.SortSetlist();
         TransitionsButton.Click += (_, _) => ShowTransitions();
+        LevelBox.IsCheckedChanged += (_, _) =>
+        {
+            if (!_showing) _document.SetOptions(_document.Options with { LevelVolumes = LevelBox.IsChecked == true });
+        };
         ToMixButton.Click += (_, _) => PutListed();
         DropButton.Click += (_, _) => DropListed();
         SetlistBox.DoubleTapped += (_, _) => PutListed();
@@ -145,6 +149,7 @@ internal sealed partial class MainWindow
         Mix mix = _document.Mix;
         AutoMixOptions options = _document.Options;
         LimitBox.SelectedIndex = Array.IndexOf(Limits, options.MaxTempoPercent);
+        LevelBox.IsChecked = options.LevelVolumes;
         LengthBox.SelectedIndex = Array.FindIndex(Lengths, l => l.Seconds == options.MostSeconds);
         TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.MedianTempo ? 1 : 0;
         BarsBox.SelectedIndex = MixBarsBox.SelectedIndex = Array.IndexOf(BarChoices, options.Bars);
@@ -154,7 +159,7 @@ internal sealed partial class MainWindow
         Welcome.IsVisible = empty;
         StartMixButton.IsVisible = count > 0;
         PickButton.Classes.Set("accent", count == 0);
-        MakeMixButton.Content = empty ? "Make the mix" : "Rebuild mix";
+        MakeMixButton.Content = empty ? "Make the mix" : "Update mix…";
         WelcomeTitle.Text = count == 0 ? "SidMixMe" : count == 1 ? "1 tune in your setlist" : $"{count} tunes in your setlist";
         WelcomeHint.Text = count == 0
             ? "Add SID files or double-click tunes in the browser to start your setlist."
@@ -194,7 +199,7 @@ internal sealed partial class MainWindow
 
     private void AddToSetlist(string file, int? index)
     {
-        if (_document.AddToSetlist(file, index) is not { } clip)
+        if (_document.AddToSetlist(file, index, _settings.Songs.GetValueOrDefault(file)) is not { } clip)
             return;
         MarkListed(clip.Id);
         int count = _document.Mix.Setlist.Count;
@@ -247,6 +252,7 @@ internal sealed partial class MainWindow
     {
         var dialog = PanelWindow("Setlist tune", 400);
         var pin = new CheckBox { Name = "PinPosition", Content = "Keep this position in Best order", IsChecked = tune.Pinned };
+        var skip = new CheckBox { Name = "SkipLeveling", Content = "Exclude from loudness matching", IsChecked = tune.SkipLeveling };
         var mode = new ComboBox
         {
             Name = "DurationMode", ItemsSource = new[] { "Use project setting", "Whole tune", "Limit in seconds" },
@@ -277,6 +283,7 @@ internal sealed partial class MainWindow
             _document.Edit(() =>
             {
                 tune.Pinned = pin.IsChecked == true;
+                tune.SkipLeveling = skip.IsChecked == true;
                 tune.MaxSeconds = mode.SelectedIndex switch { 0 => null, 1 => 0, _ => limit };
             });
             dialog.Close();
@@ -288,7 +295,7 @@ internal sealed partial class MainWindow
             {
                 new TextBlock { Text = tune.Title, FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
                 new TextBlock { Text = $"Play time when building the mix  ·  source {TimelineView.Clock(tune.Length, false)}" },
-                mode, seconds, error, pin, DialogButtons(dialog, "Cancel", apply)
+                mode, seconds, error, pin, skip, DialogButtons(dialog, "Cancel", apply)
             }
         };
         _ = dialog.ShowDialog(this);
@@ -330,13 +337,29 @@ internal sealed partial class MainWindow
         Menu = menu;
     }
 
+    private static readonly IBrush[] RatingColours =
+        [Brushes.Transparent, Brush.Parse(Colours.Soft), Brush.Parse(Colours.Bad), Brush.Parse(Colours.Warning), Brush.Parse("#5FD38D")];
+    private (string Id, int Song, double Length, int? Limit, double? Bpm, string? Key, TuneAnalysis? Analysis, double Beat, bool Skip)[] _estimated = [];
+    private AutoMixOptions? _estimateOptions;
+    private (double Seconds, TransitionRating[] Transitions) _estimate;
+
     private void ShowSetlist()
     {
         List<Clip> setlist = _document.Mix.Setlist;
+        var state = setlist.Select(c => (c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis, c.FirstBeat, c.SkipLeveling)).ToArray();
+        if (_estimateOptions != _document.Options || !_estimated.SequenceEqual(state))
+        {
+            _estimated = state;
+            _estimateOptions = _document.Options;
+            _estimate = setlist.Count == 0 ? (0, []) : AutoMix.Estimate(setlist, _document.Options);
+        }
+        bool Waiting(int i) => _document.IsAnalysing(setlist[i]) || _document.IsAnalysing(setlist[i - 1]);
+        int Rating(int i) => i == 0 ? 0 : Waiting(i) ? 1 : _estimate.Transitions[i - 1].Score switch { >= 75 => 4, >= 45 => 3, _ => 2 };
+        string Reason(int i) => i == 0 ? "Start of the setlist" : Waiting(i) ? "Analysing this transition…" : _estimate.Transitions[i - 1].Reason;
         List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", c.Title,
             string.Join("  ", new[] { c.Bpm is double bpm ? $"{bpm:F0} BPM" : _document.IsAnalysing(c) ? "…" : "no beat", c.Key,
                 c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
-            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit play time and position.\n{c.File}"))];
+            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit play time, level and position.\n{c.File}", RatingColours[Rating(i)]))];
         if (SetlistBox.ItemsSource is not List<SetlistRow> old || !old.SequenceEqual(rows))
         {
             string? marked = (SetlistBox.SelectedItem as SetlistRow)?.Id;
@@ -351,8 +374,10 @@ internal sealed partial class MainWindow
         }
         SetlistEmpty.IsVisible = rows.Count == 0;
         int pending = setlist.Count(_document.IsAnalysing);
-        SetlistFacts.Text = rows.Count == 0 ? "" : pending > 0 ? $"Analysing {pending}…" : $"{rows.Count} {(rows.Count == 1 ? "tune" : "tunes")}  ·  {TimelineView.Clock(setlist.Sum(c => c.Length), false)}";
-        ToolTip.SetTip(SetlistFacts, "Total source length before trimming and transitions");
+        string duration = TimelineView.Clock(_estimate.Seconds, false);
+        string source = TimelineView.Clock(setlist.Sum(c => c.Length), false);
+        SetlistFacts.Text = rows.Count == 0 ? "" : pending > 0 ? $"Analysing {pending}…" : _compact ? $"{rows.Count} · ≈{duration}" : $"{source} → ≈{duration}";
+        ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.");
         ShowSetlistButtons();
     }
 
@@ -392,12 +417,33 @@ internal sealed partial class MainWindow
             Say(_export is null ? "The setlist is empty. Double-click some tunes on the left first." : "Something else is still running.");
             return;
         }
+        bool update = false;
+        if (_document.Mix.Clips.Count > 0)
+        {
+            var dialog = PanelWindow("Update the timeline", 500);
+            bool locks = _document.Mix.Clips.Any(c => c.Locked || c.LockTransition);
+            var keep = new Button { Content = "Update mix", Classes = { "accent" }, IsDefault = true };
+            var rebuild = new Button { Content = "Rebuild all", IsEnabled = !locks };
+            keep.Click += (_, _) => dialog.Close(true);
+            rebuild.Click += (_, _) => dialog.Close(false);
+            dialog.Content = new StackPanel
+            {
+                Margin = new Avalonia.Thickness(18), Spacing = 14, Children =
+                {
+                    new TextBlock { Text = "Update mix keeps manual cuts, effects and transitions while applying your setlist changes.", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = locks ? "Unlock the protected tunes and transitions before rebuilding from scratch." : "Rebuild all replaces the timeline. Undo either action with Ctrl+Z.", TextWrapping = TextWrapping.Wrap },
+                    DialogButtons(dialog, "Cancel", rebuild, keep)
+                }
+            };
+            if (await dialog.ShowDialog<bool?>(this) is not bool choice) return;
+            update = choice;
+        }
         _export = new CancellationTokenSource();
         ShowSetlistButtons();
         WorkBar.IsVisible = CancelButton.IsVisible = true;
         try
         {
-            string done = await _document.MakeMix((what, share) => { Say($"{what}…"); WorkBar.Value = share; }, _export.Token);
+            string done = await _document.MakeMix((what, share) => { Say($"{what}…"); WorkBar.Value = share; }, _export.Token, update);
             ShowProject();
             Say(done);
         }

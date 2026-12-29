@@ -13,7 +13,9 @@ internal sealed unsafe class Mp3Encoder : IDisposable
     private nint _lame;
     private byte[] _buffer = new byte[16384];
 
-    public Mp3Encoder(Stream file, int sampleRate, string title)
+    public Mp3Encoder(Stream file, int sampleRate, string title) : this(file, sampleRate, new AudioTags(title)) { }
+
+    public Mp3Encoder(Stream file, int sampleRate, AudioTags metadata)
     {
         _file = file;
         try { _lame = Lame.lame_init(); }
@@ -31,20 +33,25 @@ internal sealed unsafe class Mp3Encoder : IDisposable
             Dispose();
             throw new InvalidOperationException("The MP3 encoder refuses these settings.");
         }
-        WriteTitle(title);
+        WriteMetadata(metadata);
         _start = file.Position;
     }
 
-    /// <summary>An ID3v2.3 tag with the title in UTF-16.</summary>
-    private void WriteTitle(string title)
+    /// <summary>ID3v2.3 frames with UTF-16, each carrying its own byte order mark.</summary>
+    private void WriteMetadata(AudioTags metadata)
     {
-        byte[] text = [1, 0xFF, 0xFE, .. Encoding.Unicode.GetBytes(title)];
-        int size = 10 + text.Length;
+        using var frames = new MemoryStream();
+        foreach (var tag in metadata.Fields())
+        {
+            byte[] text = [1, 0xFF, 0xFE, .. Encoding.Unicode.GetBytes(tag.Value)];
+            frames.Write(Encoding.ASCII.GetBytes(tag.Id3));
+            frames.Write([(byte)(text.Length >> 24), (byte)(text.Length >> 16), (byte)(text.Length >> 8), (byte)text.Length, 0, 0]);
+            frames.Write(text);
+        }
+        int size = checked((int)frames.Length);
         _file.Write("ID3"u8);
         _file.Write([3, 0, 0, (byte)(size >> 21 & 0x7F), (byte)(size >> 14 & 0x7F), (byte)(size >> 7 & 0x7F), (byte)(size & 0x7F)]);
-        _file.Write("TIT2"u8);
-        _file.Write([(byte)(text.Length >> 24), (byte)(text.Length >> 16), (byte)(text.Length >> 8), (byte)text.Length, 0, 0]);
-        _file.Write(text);
+        frames.WriteTo(_file);
     }
 
     public void Write(ReadOnlySpan<float> stereo)

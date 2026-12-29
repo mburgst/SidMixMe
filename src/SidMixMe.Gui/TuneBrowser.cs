@@ -1,6 +1,7 @@
 using SidMixMe.Library;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
+using Avalonia.Media;
 
 namespace SidMixMe.Gui;
 
@@ -16,6 +17,18 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
     public string File => file;
     public string Title => title;
     public string Detail => detail;
+    private bool _favourite, _used;
+    private int _song;
+    public int Song => _song;
+    public string Caption => (_used ? "✓ " : "") + (_song > 0 ? $"#{_song} " : "") + title;
+    public IBrush Star => _favourite ? Brushes.Gold : Brushes.SlateGray;
+    public string Tip => $"{title}  ·  {detail}\n{file}" + (_used ? "\nAlready in the setlist or timeline" : "") + "\nRight-click to choose a song.";
+    public void ShowFlags(bool favourite, bool used, int song)
+    {
+        if (Set(ref _favourite, favourite, nameof(Star))) Raise(nameof(Tip));
+        if (Set(ref _used, used, nameof(Caption))) Raise(nameof(Tip));
+        if (Set(ref _song, song, nameof(Song))) Raise(nameof(Caption));
+    }
 
     /// <summary>Tempo and key, empty until they are known.</summary>
     public string Facts { get => _facts; private set => Set(ref _facts, value); }
@@ -108,7 +121,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
     }
 
     /// <summary>May take a moment; call it on a background thread.</summary>
-    public (List<TuneItem> Items, string Status) Find(string query)
+    public (List<TuneItem> Items, string Status) Find(string query, LibrarySearch? filter = null)
     {
         HvscSearch? hvsc;
         TuneIndex[] folders;
@@ -121,7 +134,14 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             failed = _folders.Length - pending - folders.Length;
         }
         // Keep disk access and search outside the lock so the window can reload immediately.
-        var matches = new TuneIndex.Matches(query, MaxShown);
+        bool personal = filter?.Criteria.View is 1 or 2;
+        if (personal)
+        {
+            folders = [TuneIndex.FromFiles(filter!.Personal)];
+            hvsc = null;
+            pending = failed = 0;
+        }
+        var matches = new TuneIndex.Matches(query, MaxShown, filter is { Criteria.HasFilter: true } ? filter.Includes : null);
         TuneIndex? collection = hvsc?.Index;
         void Search(bool guess)
         {
@@ -143,7 +163,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { notes.Add("HVSC unavailable"); }
         }
-        else if (hvsc is null)
+        else if (hvsc is null && !personal)
         {
             if (settings.HvscFolder is not null) notes.Add("HVSC unavailable");
             else if (folders.Length + pending + failed == 0) notes.Add("choose a folder under Folders…");
@@ -156,11 +176,12 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         List<TuneItem> items = [];
         foreach ((FoundTune tune, string? root) in matches.Shown)
         {
-            string path = root is null ? tune.Path : Path.Combine(root, tune.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar));
+            string path = LibrarySearch.FullPath(tune, root);
             items.Add(Item(tune, path));
         }
         string count = matches.Total == 1 ? "1 tune" : $"{matches.Total:N0} tunes";
         if (matches.Total > MaxShown) count += $", {MaxShown} shown";
+        if (filter?.Unknown > 0) notes.Add($"{filter.Unknown} without analysis");
         return (items, notes.Count == 0 ? count : $"{count} ({string.Join(", ", notes)})");
     }
 

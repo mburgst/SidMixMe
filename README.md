@@ -19,18 +19,20 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-- **Setlist.** Collect tunes first, put them in order by hand or by tempo and key, and turn them into a finished mix with one click.
+This guide covers the development version, **0.5.4 (unreleased)**. See the [changelog](CHANGELOG.md) for what has changed since the latest release.
+
+- **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
-- **Transitions.** *Blend in* lets the tune before pass into the chosen one: bar on bar, faded, with the basses changing over in the middle. Every tune keeps its own tempo, which glides from one to the other where they meet; or all run at the median. *Blend all* does it for the whole mix. The result is ordinary curves, which you can go on changing.
+- **Transitions.** *Blend in* lines up the bars of two tunes and draws the volume, tempo and bass curves. *Blend all* does it for the whole mix. Loop a transition, try a preset or edit the curves yourself.
 - **Cues.** Mark the places where a tune should come in or go out. Transitions and snapping use them.
 - **Voices.** Mute, solo and a volume curve for every tune and for each of its SID voices. Tunes for several SID chips work too.
 - **Tempo.** A tune can get steadily faster or slower, or follow a curve you draw, with the pitch kept or following like on a turntable, and semitones on top. *Match tempo* takes over the tempo of the tune before and puts beat on beat, and *Reset* gives a tune its original tempo back.
 - **Loops.** For the whole tune or for one voice alone, while the others go on.
 - **Effects.** An equaliser with bass, mid and treble, and a DJ filter, as sliders and as curves.
 - **Chip sound.** 6581 or 8580, filter, combined waveforms and everything else [libresidfp](https://github.com/libsidplayfp/libresidfp) lets one set, for each tune. SIDLite, the small emulation in libsidplayfp, is there as a second engine.
-- **Browser.** Search [HVSC](https://www.hvsc.c64.org/) and your own folders by title, author, year and STIL text, and listen before you add.
+- **Browser.** Search [HVSC](https://www.hvsc.c64.org/) and your own folders by title, author, year and STIL text. Star favourites, filter by tempo and key, and listen to individual songs within a SID file.
 - **Tempo and key** are estimated for every tune, for search hits too. Tunes that go with your mix are highlighted, and *Match key* shifts the pitch just enough to make two keys fit. If the beat is wrong or was not found, tap it.
-- **Export** as WAV or FLAC with 24 bits, or as MP3 with 320 kbit/s.
+- **Export** as WAV or FLAC with 24 bits, or as MP3 with 320 kbit/s. Add tags, chapter times and separate files for individual tunes.
 
 A loop on the third voice only, while the other two go on:
 
@@ -68,16 +70,59 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 1. Choose **Add SID files…** (Ctrl+I) and pick one or more files, or drop them into the empty window. To browse a collection, choose **Folders…** and add your HVSC or personal folders. **Listen** previews a search result. Double-click to add it to the setlist.
 2. Drag the setlist into order or use **Best order**. Use **…** beside a tune (F2) to pin its position or give it an individual length. Right-click a tune to pick another song. **Fits** puts matches for the selected timeline tune or the last tune in your setlist first.
-3. Choose **Glide** or **Median** below the timeline. **Options…** sets the maximum length per tune, the number of bars in each transition and the bass swap.
-4. Press **Make the mix**. Once a timeline exists, this button becomes **Rebuild mix** and replaces it with a new mix from the setlist. Ctrl+Z reverses the entire operation.
-5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. **Transitions** (Ctrl+T) lists every pair and explains any warnings. Choose **Loop** to repeat the transition while editing. Space stops the preview.
+3. Choose **Glide** or **Median** below the timeline. Under **Options…**, set the maximum length per tune, the tempo limit, the number of bars in each transition and whether to swap basses or match loudness.
+4. Press **Make the mix** (Ctrl+M). Once a timeline exists, the button becomes **Update mix…**. You can keep your edits or start over.
+5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. **Transitions** (Ctrl+T) lists every pair and explains any warnings. Choose **Loop** to hear a transition repeatedly, or **Edit** to try changes. Space stops the timeline preview.
 6. Save a `.sidmix` to continue later or choose **Export…** for audio or a portable project.
 
 **Example mixes…** offers five arrangements to try with your HVSC. They contain no music.
 
-**Best order** keeps the first tune and every pinned position (•) in place. Each occurrence of a tune
-can have its own setting. Choose the project length, the whole tune or a limit in seconds of source
-music. Playback time can differ because of tempo changes, phrase boundaries and overlaps.
+### Find a tune
+
+Click the star beside a search result to keep a favourite. **Filter** offers **All tunes**,
+**Favourites** and **Recently heard** (the last 50 files you previewed). You can combine
+any of these with a composer, minimum or maximum BPM and a key such as `Am`.
+**Reset** clears the filters. A ✓ beside a title means the file is already in the
+setlist or on the timeline.
+
+Press F2 in the search results, right-click a tune or choose **…** to pick a subtune.
+Use **Listen** to try the songs and **Use song** to choose one for the next preview or
+addition. Its number appears beside the title.
+
+BPM and key filters use analysed songs. Each search with these filters checks up to
+200 previously unanalysed matches in the background. Results can grow as the checks
+finish. Narrow the search by title or composer to reach more tunes.
+
+### Plan the setlist
+
+The dot beside each tune rates the transition **into** it. Green means a good fit,
+amber means some adjustment, red means a difficult transition and grey means analysis
+is still running. Hover over the row to see why. The setlist heading shows the total
+source time and the estimated mix time (≈). Hover there for both figures in compact
+windows. The estimate accounts for trims, tempo changes and overlaps. The timeline
+shows the duration of the mix you actually built.
+
+**Best order** keeps the first tune and every pinned position (•) in place. It weighs
+tempo and the chosen limit, room to overlap, key and loudness. It tries to separate
+repeated tunes. Press F2 in the setlist to pin an entry or choose its length. Each copy
+can follow the project setting, play whole or have a limit in seconds of source music.
+
+**Options… → Match loudness** balances perceived volume when building the mix. It applies
+one correction per tune, allowing headroom for peaks. Manual volume and curves stay
+editable. Hover over the volume percentage to see the correction in dB. Use F2 in the
+setlist and tick **Exclude from loudness matching** to leave a tune at its own level.
+
+### Update an existing mix
+
+Press Ctrl+M after changing the setlist. **Update mix** keeps manual edits such as
+cuts, effects and individual transitions. Keep the two tunes of a custom or locked
+transition together in the setlist. **Rebuild all** replaces the timeline with a fresh
+mix from the setlist. Ctrl+Z undoes either operation in one step.
+
+Right-click a timeline tune and choose **Lock tune** to protect it during automatic
+changes. **Lock transition** protects both tunes in the transition into the selected
+tune. Unlock them from the same menu before editing the protected transition or
+using **Rebuild all**.
 
 ### Small screens
 
@@ -110,6 +155,46 @@ speed up or slow down. Use **Tempo** (3) to draw a custom curve.
 
 If the bars do not meet, place the playhead on the first beat of a bar, press **Bar starts
 here**, then **Blend in**.
+
+### Edit one transition
+
+Open **Transitions** (Ctrl+T) and choose **Edit** beside a pair. The two waveforms share
+a time scale. Press **Loop** and adjust **Length** (1–32 bars), **Crossfade**, **Tempo**
+and **Bass swap** as you listen. A short tune or a tempo limit can shorten the fade.
+Switch between **A · Original** and **B · Edited** to compare. **Apply** makes one
+undoable edit. **Cancel** or Esc leaves the mix as it was.
+
+| Preset | What you hear |
+|---|---|
+| Smooth | An 8-bar equal-power crossfade |
+| Quick | A 2-bar linear fade |
+| DJ | 8 bars with matched beats and a bass swap in the middle |
+| Long Mix | A 16-bar equal-power crossfade |
+| Echo Out | A 4-bar fade with three quieter repeats of the outgoing tune |
+| Classic C64 | One bar at the original speeds of both tunes |
+| Hard Cut | A direct switch on the beat when a beat is known |
+
+Type a name and choose **Save preset** to use your settings in other projects on this
+computer. The mix stores the settings themselves, so the transition travels with the
+project. **Blend all** keeps individual choices. Choose **Project defaults** in the
+editor and apply it to follow the mix settings again.
+
+### Save and export
+
+Choose **Export…**, pick the audio format and filename, then check the estimated
+size. Add a title, artist, album and four-digit year if you like. You can also write
+these alongside the finished mix.
+
+- A **CUE sheet** marks up to 99 tracks in the mix. If two tunes start in the same
+  CUE frame, choose a timestamp list instead.
+- A **timestamp list** (`.txt`) gives the start times and titles for chapters, for
+  example in a YouTube description.
+- **Separate files** put each edited tune in a numbered file in a folder named after
+  the mix, such as `Evening tracks`. Cuts, effects and fades stay in place.
+
+Project saves and audio exports finish writing a temporary file before replacing the
+destination. Existing companion files and track folders are protected. Choose another
+mix name if one already exists.
 
 **Passing a mix on.** A `.sidmix` file is JSON. It names tunes of the HVSC by their path in the
 collection, so it opens on any computer that has one; tunes from other folders are kept with
@@ -147,10 +232,10 @@ be done with it. The ones to begin with:
 | L | loop four bars; after 4, Shift+Left and Right change its length, Alt+Up and Down the repeats |
 | M, S; Alt+1 to 8 | mute and solo the tune; a voice, with Shift solo |
 | X, P | blend in, hear the transition |
-| Shift+P, Ctrl+T | repeat a transition, review all transitions |
-| F2 in the setlist | edit tune length and pin position |
+| Shift+P, Ctrl+T | repeat a transition, review or edit transitions |
+| F2 | choose a subtune in search results, or edit length, loudness and pin position in the setlist |
 | Ctrl+Shift+O | recent projects and recovery |
-| Ctrl+I, Ctrl+M | add SID files to the setlist, make or rebuild the mix |
+| Ctrl+I, Ctrl+M | add SID files to the setlist, make, update or rebuild the mix |
 | R, Shift+R | restore original tempo for one tune or all tunes |
 | H, K, E | match the beat, match the key, chip sound |
 | 1 to 8 | move, volume, tempo, loop, bass, mid, treble, filter |
@@ -173,7 +258,16 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
 - **Preview.** A tune can be played while it is still being rendered. After a change of
   tempo a stretched preview plays until the exact rendering is ready. The export always
   waits for the exact one.
-- **Audio and cache.** Click the audio status at the bottom right for each tune's progress,
+- **Audio output.** Click the audio status at the bottom right to follow the system
+  default or choose a specific device. If it disconnects, reconnect it or choose
+  another output. Playback resumes when an output is available. The panel counts
+  underruns and restarts. If playback breaks up, try increasing **Buffer** from
+  the default 100 ms. The available sizes range from 50 to 500 ms.
+- **Analysis.** SidMixMe saves results locally and reuses them across sessions.
+  It identifies a tune by file contents and song number. Detailed measurements also
+  take duration and chip settings into account. They include beat confidence, key,
+  tuning, loudness, peak level and the end of the music.
+- **Audio and cache.** The audio status panel shows each tune's rendering progress,
   any errors and the cache limit (1–50 GiB, default 20 GiB). The counts cover distinct
   renderings, including originals and tempo or pitch changes. Files in use may temporarily
   exceed the limit. The cache lives in `SidMixMe/cache` below the local application data.

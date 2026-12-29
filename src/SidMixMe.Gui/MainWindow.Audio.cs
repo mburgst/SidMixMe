@@ -15,7 +15,14 @@ internal sealed partial class MainWindow
     private Action<RenderStatus>? _refreshAudio;
     private static readonly int[] CacheSizes = [1, 5, 10, 20, 50];
 
-    private void WireAudio() => RenderButton.Click += (_, _) => ShowAudio();
+    private void WireAudio()
+    {
+        _settings.OutputDevice ??= "";
+        if (!Player.BufferSizes.Contains(_settings.BufferMilliseconds))
+            _settings.BufferMilliseconds = Player.DefaultBufferMilliseconds;
+        _document.Player.ConfigureOutput(_settings.OutputDevice, _settings.BufferMilliseconds);
+        RenderButton.Click += (_, _) => ShowAudio();
+    }
 
     private void Prioritize() => _document.Stems.Prioritize(_cursor, Timeline.OffsetX,
         Timeline.OffsetX + Timeline.Bounds.Width / Timeline.Scale);
@@ -63,72 +70,6 @@ internal sealed partial class MainWindow
         Say($"Repeating {TimelineView.Clock(from, true)} – {TimelineView.Clock(to, true)}  ·  {clip.Title}  ·  Space to stop");
     }
 
-    private void ShowTransitions()
-    {
-        var pairs = Blend.Transitions(_document.Mix);
-        if (pairs.Count == 0) { Say("Add at least two tunes to review their transition."); return; }
-        var dialog = PanelWindow("Transitions", 650);
-        var rows = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 14, 0) };
-        static string Tempo(Clip c) => c.Bpm is double bpm ? $"{bpm:F1}" : "—";
-        foreach (TransitionInfo pair in pairs)
-        {
-            var clip = pair.To;
-            var loop = new Button { Content = "Loop", VerticalAlignment = VerticalAlignment.Center, [Grid.ColumnProperty] = 1 };
-            loop.Click += (_, _) =>
-            {
-                dialog.Close();
-                _document.Select(clip);
-                Timeline.Reveal(clip);
-                Timeline.Focus();
-                HearLoop(clip);
-            };
-            string type = pair.Kind switch
-            {
-                TransitionKind.Matched => "Beat matched", TransitionKind.Faded => "Free fade",
-                TransitionKind.Sequential => "Cut", _ => "Manual"
-            };
-            var title = new TextBlock
-            {
-                Text = $"{TimelineView.Clock(clip.Start, false)}    {pair.From.Title}  →  {clip.Title}",
-                TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeight.SemiBold
-            };
-            ToolTip.SetTip(title, title.Text);
-            rows.Children.Add(new Border
-            {
-                Background = Brush.Parse(Colours.Panel), CornerRadius = new CornerRadius(5), Padding = new Thickness(12, 9),
-                Child = new Grid
-                {
-                    ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10,
-                    Children =
-                    {
-                        new StackPanel
-                        {
-                            Spacing = 4, Children =
-                            {
-                                title, new TextBlock
-                                {
-                                    Text = $"{Tempo(pair.From)} → {Tempo(clip)} BPM  ·  {type}" + (pair.HasIssue ? $"  ·  {pair.Reason}" : ""),
-                                    Foreground = Brush.Parse(pair.HasIssue ? Colours.Warning : Colours.Soft), TextWrapping = TextWrapping.Wrap
-                                }
-                            }
-                        },
-                        loop
-                    }
-                }
-            });
-        }
-        dialog.Content = new StackPanel
-        {
-            Margin = new Thickness(16), Spacing = 12, Children =
-            {
-                new TextBlock { Text = $"{pairs.Count} transitions  ·  {pairs.Count(p => p.HasIssue)} to review  ·  Original tempos shown" },
-                new ScrollViewer { Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Min(460, ClientSize.Height - 175) },
-                DialogButtons(dialog, "Close")
-            }
-        };
-        _ = dialog.ShowDialog(this);
-    }
-
     private void ShowRenderStatus()
     {
         RenderStatus status = _document.Stems.Status;
@@ -141,10 +82,12 @@ internal sealed partial class MainWindow
             _ => $"Final · {status.Ready}/{status.Total}"
         };
         if (_document.Player.IsLooping) text = "Loop  ·  " + text;
+        bool missing = _document.Player.WaitingForOutput;
+        if (missing) text = "No audio output · Retrying…";
         if (!Equals(RenderButton.Content, text))
         {
             RenderButton.Content = text;
-            RenderButton.Foreground = Brush.Parse(status.Failed > 0 ? Colours.Bad : busy ? Colours.Warning : Colours.Text);
+            RenderButton.Foreground = Brush.Parse(missing || status.Failed > 0 ? Colours.Bad : busy ? Colours.Warning : Colours.Text);
         }
         if (busy) Timeline.InvalidateVisual();
         _refreshAudio?.Invoke(status);
@@ -152,7 +95,8 @@ internal sealed partial class MainWindow
 
     private void ShowAudio()
     {
-        var dialog = PanelWindow("Audio and cache", 550);
+        var dialog = PanelWindow("Audio and cache", 580);
+        var output = OutputPanel(out var refreshOutput);
         var counts = new TextBlock { FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
         var storage = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var size = new ComboBox
@@ -169,6 +113,7 @@ internal sealed partial class MainWindow
         var detail = new TextBlock { TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 14, 0) };
         _refreshAudio = status =>
         {
+            refreshOutput();
             counts.Text = $"{status.Ready} of {status.Total} renders ready  ·  {status.Running} active  ·  {status.Queued} queued  ·  {status.Failed} failed";
             storage.Text = $"Disk cache {status.CacheBytes / 1048576d:N0} MiB  ·  SID recordings in memory {status.RecordingBytes / 1048576d:N1} MiB";
             detail.Text = string.Join("\n", _document.Mix.Clips.OrderBy(c => c.Start).Select(clip =>
@@ -178,17 +123,32 @@ internal sealed partial class MainWindow
             }));
         };
         dialog.Closed += (_, _) => _refreshAudio = null;
-        dialog.Content = new StackPanel
+        var body = new StackPanel
         {
-            Margin = new Thickness(18), Spacing = 12, Children =
+            Margin = new Thickness(0, 0, 14, 0), Spacing = 12, Children =
             {
+                output,
                 counts,
-                new ScrollViewer { Content = detail, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Min(360, ClientSize.Height - 290) },
                 storage,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children =
                     { new TextBlock { Text = "Disk cache limit", VerticalAlignment = VerticalAlignment.Center }, size } },
                 new TextBlock { Text = "Active files stay available even above the limit. Export waits for the final audio.", TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
-                DialogButtons(dialog, "Close")
+                detail
+            }
+        };
+        var buttons = DialogButtons(dialog, "Close");
+        Grid.SetRow(buttons, 1);
+        dialog.Content = new Grid
+        {
+            Margin = new Thickness(16), RowDefinitions = new RowDefinitions("*,Auto"), RowSpacing = 12,
+            Children =
+            {
+                new ScrollViewer
+                {
+                    Content = body, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+                    MaxHeight = Math.Min(555, ClientSize.Height - 145)
+                },
+                buttons
             }
         };
         ShowRenderStatus();

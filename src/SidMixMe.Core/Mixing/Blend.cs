@@ -1,5 +1,6 @@
 using SidMixMe.Audio;
 using SidMixMe.Sid;
+using System.Text.Json.Serialization;
 
 namespace SidMixMe.Mixing;
 
@@ -9,7 +10,8 @@ public sealed record Glide(double From, double To, List<CurvePoint> Was);
 
 /// <summary>Where a blend has drawn into a tune's curves, so that another one can take it back first.</summary>
 /// <param name="WasOut">Where the tune ended before.</param>
-public sealed record BlendMark(double From, double To, double? WasOut = null, Glide? Tempo = null, TimedFade? Timed = null);
+public sealed record BlendMark(double From, double To, double? WasOut = null, Glide? Tempo = null, TimedFade? Timed = null,
+    double? WasIn = null, [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Echo = false);
 
 public enum MixTempo
 {
@@ -69,7 +71,7 @@ public static partial class Blend
         return Middle(tempos.Select(t => first / Beats.Fold(first / t)));
     }
 
-    private static void SetSpeed(Clip clip, BlendOptions options, double? median)
+    internal static void SetSpeed(Clip clip, BlendOptions options, double? median)
     {
         if (clip.SpeedByHand || options.Tempo == MixTempo.Kept)
             return;
@@ -100,6 +102,16 @@ public static partial class Blend
     public static int All(Mix mix, BlendOptions options)
     {
         List<Clip> order = InOrder(mix);
+        // A locked pair is an anchor, including both starts and both sets of curves.
+        // The pairwise path also retains the outer fade at each boundary.
+        if (order.Any(c => c.Locked || c.LockTransition))
+        {
+            int changed = 0;
+            for (int i = 1; i < order.Count; i++)
+                if (Between(mix, order[i - 1], order[i], options) is not null)
+                    changed++;
+            return changed;
+        }
         double? median = options.Tempo == MixTempo.Median ? MedianTempo(order) : null;
         foreach (Clip clip in order)
         {
@@ -146,17 +158,19 @@ public static partial class Blend
     /// <summary>Gives tunes their original tempo back. Their blends stay, and what lies behind moves along.</summary>
     public static void ResetTempo(Mix mix, IReadOnlyList<Clip> clips, BlendOptions options)
     {
-        foreach (Clip clip in InOrder(mix).Where(clips.Contains))
+        var anchors = Protected(mix);
+        var editable = InOrder(mix).Where(c => clips.Contains(c) && !anchors.Contains(c)).ToList();
+        foreach (Clip clip in editable)
         {
             double end = MixPlan.EndOf(clip);
             clip.Speed = 1;
             clip.SpeedByHand = false;
             SetDrift(clip, 1);
             double moved = MixPlan.EndOf(clip) - end;
-            foreach (Clip behind in mix.Clips.Where(c => c != clip && c.Start > clip.Start))
+            foreach (Clip behind in InOrder(mix).Where(c => c.Start > clip.Start).TakeWhile(c => !anchors.Contains(c)))
                 behind.Start = Math.Max(clip.Start, behind.Start + moved);
         }
-        foreach (Clip clip in InOrder(mix).Where(clips.Contains))
+        foreach (Clip clip in editable)
             Again(mix, clip, options);
     }
 
@@ -180,6 +194,7 @@ public static partial class Blend
     /// </summary>
     public static void SetDrift(Clip clip, double drift)
     {
+        if (clip.Locked || clip.LockTransition) return;
         clip.Tempo.Points = Math.Abs(drift - 1) < Near ? [] : [new CurvePoint(clip.In, 1), new CurvePoint(OwnOut(clip), drift)];
         clip.FadeIn = clip.FadeIn is { } fadeIn ? fadeIn with { Tempo = null } : null;
         clip.FadeOut = clip.FadeOut is { } fadeOut ? fadeOut with { Tempo = null } : null;
@@ -203,20 +218,23 @@ public static partial class Blend
     /// <returns>What was done, or null when the tunes are too short.</returns>
     public static string? Between(Mix mix, Clip old, Clip next, BlendOptions options)
     {
+        var anchors = Protected(mix);
+        if (anchors.Contains(old) || anchors.Contains(next)) return null;
         double wasEnd = MixPlan.EndOf(next), wasSpeed = next.Speed;
-        Clip[] behind = [.. mix.Clips.Where(c => c != old && c != next && c.Start > next.Start)];
+        double stop = anchors.Where(c => c.Start > next.Start).Select(c => c.Start).DefaultIfEmpty(double.PositiveInfinity).Min();
+        Clip[] behind = [.. mix.Clips.Where(c => c != old && c != next && c.Start > next.Start && c.Start < stop)];
         Clip oldBefore = old.Copy(), nextBefore = next.Copy();
         TakeBack(old, next);
         SetSpeed(next, options, options.Tempo == MixTempo.Median ? MedianTempo(mix.Clips) : null);
 
         string? done = Draw(old, next, options);
-        if (done is null)
+        double moved = MixPlan.EndOf(next) - wasEnd;
+        if (done is null || next.Start >= stop || behind.Any(c => c.Start + moved >= stop))
         {
             Restore(old, oldBefore);
             Restore(next, nextBefore);
             return null;
         }
-        double moved = MixPlan.EndOf(next) - wasEnd;
         foreach (Clip clip in behind)
             clip.Start = Math.Max(0, clip.Start + moved);
         next.Lane = FreeLane(mix, next);
@@ -226,8 +244,17 @@ public static partial class Blend
         return done;
     }
 
-    private static string? Draw(Clip old, Clip next, BlendOptions options) =>
-        old.Bpm is not null && next.Bpm is not null ? OnBeat(old, next, options) : ByTime(old, next, options, FadeCause.MissingBeat);
+    private static string? Draw(Clip old, Clip next, BlendOptions options)
+    {
+        if (next.Transition is { } custom)
+        {
+            if (custom.Shape == TransitionShape.HardCut) return CutOnBeat(old, next);
+            options = options with { Bars = custom.Bars, SwapBass = custom.SwapBass };
+            if (custom.Tempo != TransitionTempo.Match)
+                return ByTime(old, next, options, FadeCause.ByChoice);
+        }
+        return old.Bpm is not null && next.Bpm is not null ? OnBeat(old, next, options) : ByTime(old, next, options, FadeCause.MissingBeat);
+    }
 
     private static string? OnBeat(Clip old, Clip next, BlendOptions options)
     {
@@ -330,11 +357,12 @@ public static partial class Blend
             next.Tempo.Add(glideTo, level);
         }
 
+        double wasIn = next.In;
         if (cueIn is not null)
             next.In = anchor;
         Place(old, next, start, anchor);
         Fade(old, next, start, end, anchor, nextEnd, 60 / oldBpm, 60 / nextBpm, options.SwapBass);
-        (old.FadeOut, next.FadeIn) = (old.FadeOut! with { Tempo = oldGlide }, next.FadeIn! with { Tempo = nextGlide });
+        (old.FadeOut, next.FadeIn) = (old.FadeOut! with { Tempo = oldGlide }, next.FadeIn! with { Tempo = nextGlide, WasIn = wasIn != next.In ? wasIn : null });
         string keys = MusicKey.OfClip(old) is { } a && MusicKey.OfClip(next) is { } b ? MusicKey.Fits(a, b) ? $", {a} and {b} fit" : $", but {a} and {b} do not fit" : "";
         string tempo = Math.Abs(fast / slow - 1) < 0.002 ? $"at {slow:F1} BPM" : $"from {slow:F1} to {fast:F1} BPM";
         return $"{bars} {(bars == 1 ? "bar" : "bars")} {tempo}{keys}";
@@ -360,10 +388,23 @@ public static partial class Blend
     /// <summary>Keep the speeds when a match is impossible. Avoid a long overlap of conflicting rhythms.</summary>
     private static string? ByTime(Clip old, Clip next, BlendOptions options, FadeCause cause)
     {
+        bool original = next.Transition?.Tempo == TransitionTempo.Original;
+        Glide? exit = null, entry = null;
+        double bar = cause == FadeCause.ByChoice && old.Bpm is double bpm ? BeatsPerBar * 60 / bpm : 2;
+        if (original)
+        {
+            double length = Math.Min(bar * options.Bars, Math.Min((old.Out - old.In) / 2, (next.Out - next.In) / 2));
+            length = Math.Min(length, old.Out - (old.FadeIn?.Tempo?.To ?? old.FadeIn?.To ?? old.In));
+            length = Math.Min(length, (next.FadeOut?.Tempo?.From ?? next.FadeOut?.From ?? next.Out) - next.In);
+            if (length < 0.5) return null;
+            exit = OriginalTempo(old, length, outgoing: true);
+            entry = OriginalTempo(next, length, outgoing: false);
+            bar = length / options.Bars;
+        }
         TimeMap oldTime = new(old.Speed, old.Tempo), nextTime = new(next.Speed, next.Tempo);
         double oldEnd = oldTime.ToHeard(old.Out), nextIn = nextTime.ToHeard(next.In);
-        double seconds = Math.Min(options.Bars * 2, Math.Min(oldEnd - oldTime.ToHeard(old.In), nextTime.ToHeard(next.Out) - nextIn) / 2);
-        if (cause != FadeCause.MissingBeat)
+        double seconds = Math.Min(options.Bars * bar, Math.Min(oldEnd - oldTime.ToHeard(old.In), nextTime.ToHeard(next.Out) - nextIn) / 2);
+        if (cause is not (FadeCause.MissingBeat or FadeCause.ByChoice))
             seconds = Math.Min(3, seconds);
         if (old.FadeIn is { } incoming)
             seconds = Math.Min(seconds, oldEnd - oldTime.ToHeard(incoming.To));
@@ -375,8 +416,10 @@ public static partial class Blend
         Place(old, next, start, next.In);
         Fade(old, next, start, old.Out, next.In, nextTime.ToArranged(nextIn + seconds), 0.5, 0.5, options.SwapBass);
         var timed = new TimedFade(cause, options.Bars, options.MaxTempoPercent);
-        old.FadeOut = old.FadeOut! with { Timed = timed };
-        next.FadeIn = next.FadeIn! with { Timed = timed };
+        old.FadeOut = old.FadeOut! with { Timed = timed, Tempo = exit };
+        next.FadeIn = next.FadeIn! with { Timed = timed, Tempo = entry };
+        if (cause == FadeCause.ByChoice)
+            return $"{seconds:0.##} s at {(original ? "original" : "current")} speeds";
         return $"{seconds:0.#} s, only faded: {Reason(old, next, timed)}";
     }
 
@@ -394,15 +437,23 @@ public static partial class Blend
     {
         double middle = (start + end) / 2, nextMiddle = (anchor + nextEnd) / 2;
         // The new one is up when the old one begins to go.
-        Down(old.Volume, start, middle, end);
-        Up(next.Volume, anchor, nextMiddle, nextEnd);
+        TransitionShape shape = next.Transition?.Shape ?? TransitionShape.Mixer;
+        if (shape == TransitionShape.Mixer)
+        {
+            Down(old.Volume, start, middle, end);
+            Up(next.Volume, anchor, nextMiddle, nextEnd);
+        }
+        else
+            Crossfade(old.Volume, next.Volume, start, end, anchor, nextEnd, shape);
         if (swapBass)
         {
+            oldBeat = Math.Min(oldBeat, end - start);
+            nextBeat = Math.Min(nextBeat, nextEnd - anchor);
             Down(old.Bass.Curve, start, middle - oldBeat / 2, middle + oldBeat / 2);
             Up(next.Bass.Curve, nextMiddle - nextBeat / 2, nextMiddle + nextBeat / 2, nextEnd);
         }
         double wasOut = old.Out;
-        old.FadeOut = new BlendMark(start, end, wasOut);
+        old.FadeOut = new BlendMark(start, end, wasOut, Echo: shape == TransitionShape.EchoOut);
         next.FadeIn = new BlendMark(anchor, nextEnd);
         SetOut(old, end);
     }
@@ -445,12 +496,15 @@ public static partial class Blend
         {
             Clear(next, fadeIn);
             TakeBack(next.Tempo, fadeIn.Tempo);
+            if (fadeIn.WasIn is double was && Math.Abs(next.In - fadeIn.From) < Near)
+                next.In = was;
             next.FadeIn = null;
         }
     }
 
     private static void Clear(Clip clip, BlendMark mark)
     {
+        if (mark.From == mark.To) return; // A hard cut draws no curves.
         foreach (Curve curve in new[] { clip.Volume, clip.Bass.Curve })
         {
             curve.Points.RemoveAll(p => p.At >= mark.From - Near && p.At <= mark.To + Near);

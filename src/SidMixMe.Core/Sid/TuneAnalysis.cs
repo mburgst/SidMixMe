@@ -9,6 +9,18 @@ namespace SidMixMe.Sid;
 /// <param name="Tuning">Semitones from concert pitch, between -0.5 and 0.5.</param>
 public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, double Tuning)
 {
+    /// <summary>Integrated, gated loudness in LUFS. Null for silence or a register-only scan.</summary>
+    public double? Loudness { get; init; }
+    /// <summary>Highest absolute sample in either output channel before any faders.</summary>
+    public double Peak { get; init; }
+    public double MusicEnd { get; init; }
+    public double Entry { get; init; }
+    public double Exit { get; init; }
+    /// <summary>Consistency of note onsets with the beat grid, zero to one.</summary>
+    public double Confidence { get; init; }
+    public string? ContentId { get; init; }
+    internal const double GridSeconds = 90;
+
     private static readonly string[] Names = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 
     // How strongly each step of the scale is felt to belong to a key (Krumhansl and Kessler).
@@ -31,6 +43,8 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
         var since = new double[voices];
         foreach (SidWrite write in recording.Writes)
         {
+            if (write.Cycle >= recording.EndCycle)
+                break;
             int voice = write.Register / 7, offset = write.Register % 7;
             if (voice > 2 || offset is not (0 or 1 or 4))
                 continue;
@@ -62,8 +76,8 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
         foreach ((double semitone, double weight) in notes)
             pitches[(((int)Math.Round(semitone - tuning) % 12) + 12) % 12] += weight;
 
-        (double? bpm, double beat) = Beat(onsets);
-        return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3));
+        (double? bpm, double beat, double confidence) = Grid(onsets);
+        return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3)) { Confidence = confidence };
     }
 
     /// <summary>
@@ -73,20 +87,49 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
     /// </summary>
     public TuneAnalysis AsHeard(SidRecording recording)
     {
-        if (Bpm is not double bpm)
+        if (Bpm is null)
             return this;
-        const int Rate = 44100, Hop = Rate / 400;
         SidRecording light = recording.With(ChipSound.Default with { Engine = SoundEngine.SidLite });
-        short[][] chips = [.. Enumerable.Range(0, recording.Chips.Count).Select(chip => light.Render(chip, 7, Rate))];
-        int hops = chips[0].Length / Hop;
-        double seconds = recording.Seconds * Hop / chips[0].Length;
+        short[][] chips = [.. Enumerable.Range(0, recording.Chips.Count).Select(chip => light.Render(chip, 7, LoudnessMeter.Rate))];
+        return RefineBeat(chips, recording.Seconds);
+    }
+
+    /// <summary>Analyse the same chip mix heard by the listener, with the requested chip and filter settings.</summary>
+    internal TuneAnalysis Measure(SidRecording recording, CancellationToken cancel)
+    {
+        short[][] chips = [.. Enumerable.Range(0, recording.Chips.Count).Select(chip => recording.Render(chip, 7, LoudnessMeter.Rate, cancel))];
+        var (loudness, peak, first, last) = LoudnessMeter.Measure(chips, recording.Seconds, cancel);
+        var grid = RefineBeat(chips, recording.Seconds);
+        double end = last > 0 ? Math.Min(last + 0.3, recording.Seconds) : AutoMix.MusicEnd(recording);
+        double entry = first, exit = end;
+        if (Bpm is double bpm)
+        {
+            double bar = 240 / bpm;
+            entry = Math.Clamp(grid.FirstBeat + Math.Ceiling((first - grid.FirstBeat - 0.1) / bar) * bar, 0, end);
+            double phrase = 8 * bar;
+            exit = grid.FirstBeat + Math.Floor((end - grid.FirstBeat) / phrase) * phrase;
+            if (exit - entry < phrase || end - exit > (end - entry) / 10) exit = end;
+        }
+        return grid with { Loudness = loudness, Peak = peak, MusicEnd = end, Entry = entry >= exit ? first : entry, Exit = exit };
+    }
+
+    private TuneAnalysis RefineBeat(short[][] chips, double duration)
+    {
+        if (Bpm is not double bpm || chips.Length == 0 || chips[0].Length == 0)
+            return this;
+        const int Hop = LoudnessMeter.Rate / 400;
+        double seconds = duration * Hop / chips[0].Length;
+        int hops = Math.Min(chips.Min(c => c.Length) / Hop, (int)(GridSeconds / seconds));
 
         // The loudness of the changes, over 10 ms each.
         var changes = new double[hops];
         for (int hop = 1; hop < hops; hop++)
             for (int i = hop * Hop; i < (hop + 1) * Hop; i++)
             {
-                double change = chips.Sum(c => c[i] - c[i - 1]) / 32768.0;
+                double change = 0;
+                foreach (short[] chip in chips)
+                    change += chip[i] - chip[i - 1];
+                change /= 32768;
                 changes[hop] += change * change;
             }
         const int Window = 4;
@@ -99,7 +142,7 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             (double sin, double cos) = Math.SinCos(2 * Math.PI * ((hop + Window / 2) * seconds - FirstBeat) / quarter);
             (x, y, sum) = (x + rise * cos, y + rise * sin, sum + rise);
         }
-        if (Math.Sqrt(x * x + y * y) < 0.2 * sum)
+        if (sum == 0 || Math.Sqrt(x * x + y * y) < 0.2 * sum)
             return this;
         double late = Math.Atan2(y, x) / (2 * Math.PI) * quarter;
         // Late it can be, early hardly.
@@ -111,8 +154,14 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
     /// <param name="onsets">When a note starts in any voice, in order.</param>
     internal static (double? Bpm, double FirstBeat) Beat(List<double> onsets)
     {
+        var (bpm, beat, _) = Grid(onsets);
+        return (bpm, beat);
+    }
+
+    private static (double? Bpm, double FirstBeat, double Confidence) Grid(List<double> onsets)
+    {
         if (onsets.Count < 16)
-            return (null, 0);
+            return (null, 0, 0);
 
         // How well the onsets fall on a grid of beats, halves and quarters.
         double Score(double bpm)
@@ -151,7 +200,7 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
         double quarter = 15 / best, period = 60 / best;
         (double strength, double phase) = Strength(quarter);
         if (strength < 0.35)
-            return (null, 0);
+            return (null, 0, 0);
         double grid = phase * quarter;
         int Place(double onset) => (int)(((long)Math.Round((onset - grid) / quarter) % 4 + 4) % 4);
 
@@ -166,7 +215,7 @@ public sealed record TuneAnalysis(double? Bpm, double FirstBeat, string? Key, do
             weight[Place(onsets[chord])] += 0.1;
         double beat = grid + Array.IndexOf(weight, weight.Max()) * quarter;
         // The first note begins the first bar; it may come a little before its beat.
-        return (best, beat + Math.Round((onsets[0] - beat) / period) * period);
+        return (best, beat + Math.Round((onsets[0] - beat) / period) * period, Math.Min(1, strength));
     }
 
     private static string? FindKey(double[] pitches)

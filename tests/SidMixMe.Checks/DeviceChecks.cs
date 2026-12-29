@@ -1,0 +1,137 @@
+using SidMixMe.Audio;
+using SidMixMe.Sid;
+
+/// <summary>Drive the real player and preview decoder, consuming exact frame
+/// counts independently of the host's sound card and scheduler.</summary>
+internal static class DeviceChecks
+{
+    public static void Run(Action<string, bool> check, MixPlan plan)
+    {
+        using (var native = new AudioDevice())
+        {
+            native.Write(new float[2 * 513]);
+            bool failed = !native.Start("nonexistent-backend:0");
+            native.Disconnect();
+            check("native output retains queued PCM on failed open and disconnect",
+                failed && native.Queued == 513 && native.Stop() == 513 && native.Queued == 0);
+        }
+
+        foreach (string mode in new[] { "mix", "loop", "preview" })
+        {
+            const double from = 0.25, to = 0.3125;
+            const int consumed = 3137;
+            var device = new SimulatedDevice();
+            using var player = new Player(device) { Plan = mode == "loop" ? MixPlan.Empty : plan };
+            if (mode == "preview") player.Audition(MixChecks.Tune(beat: false), 0, C64Roms.None);
+            else if (mode == "loop") player.PlayLoop(from, to, plan);
+            else player.Play(from);
+            bool waiting = Wait(() => player.WaitingForOutput && player.Devices is { Count: 1 });
+            float[] initial = device.Snapshot();
+            check($"{mode}: missing output waits with the first block intact",
+                waiting && (mode == "preview" ? player.IsAuditioning : player.Position == from)
+                && initial.Length > 2 * consumed && initial.Any(f => f != 0));
+            if (!waiting || initial.Length < 2 * consumed) continue;
+
+            device.Available = true;
+            player.ConfigureOutput("", 100);
+            check($"{mode}: initial retry loses no samples", Wait(() => player.Reopened == 1 && !player.WaitingForOutput)
+                && device.Snapshot().SequenceEqual(initial));
+            device.Read(consumed);
+            int expected = (int)(from * Player.SampleRate) + consumed;
+            if (mode == "loop") expected -= (int)(to * Player.SampleRate) - (int)(from * Player.SampleRate);
+            bool AtPosition() => mode == "preview" ? player.IsAuditioning : Math.Round(player.Position * Player.SampleRate) == expected;
+            bool refilled = Wait(() => device.Queued >= Player.SampleRate / 10 && AtPosition());
+            float[] remaining = device.Snapshot();
+            check($"{mode}: playhead advances by consumed frames only, including a loop wrap",
+                refilled && remaining.AsSpan().StartsWith(initial.AsSpan(consumed * 2)));
+
+            device.Available = false;
+            // A silent stall in the mix, a new USB default in the other two cases.
+            if (mode != "mix")
+            {
+                device.Headset = true;
+                player.RefreshDevices();
+            }
+            check($"{mode}: paused at the last consumed sample after device failure",
+                Wait(() => player.WaitingForOutput) && AtPosition() && device.Snapshot().SequenceEqual(remaining));
+            device.Available = true;
+            device.Headset = true;
+            player.RefreshDevices();
+            player.ConfigureOutput("usb", 100);
+            check($"{mode}: the selected headset receives the untouched tail",
+                Wait(() => player.Reopened == 2 && player.Devices is { Count: 2 } && !player.WaitingForOutput)
+                && device.Selected == "usb" && AtPosition() && device.Snapshot().SequenceEqual(remaining));
+
+            if (mode == "loop")
+            {
+                int starts = device.Starts;
+                player.PlayLoop(from, to, plan);
+                check("refreshing an isolated preview keeps its frame and ignores the main plan",
+                    Wait(() => device.Starts > starts && player.IsLooping) && AtPosition());
+                player.PlayLoop(0.5, 0.75, plan);
+                check("an isolated preview outside the new loop starts at its new beginning", Wait(() => player.Position == 0.5));
+            }
+            if (mode == "mix")
+            {
+                player.ConfigureOutput("usb", 500);
+                check("increasing the buffer keeps existing PCM and the device",
+                    Wait(() => device.Queued >= Player.SampleRate / 2)
+                    && device.Snapshot().AsSpan().StartsWith(remaining) && player.Reopened == 2);
+                player.ConfigureOutput("usb", 50);
+                device.Read(Player.RingFrames);
+                check("the new buffer target and underrun counter update live",
+                    Wait(() => player.Underruns == 1 && device.Queued is >= 2205 and < 2717));
+            }
+            player.Stop();
+            check($"{mode}: stop discards pending audio", Wait(() => !player.IsPlaying && !player.IsAuditioning && device.Queued == 0));
+        }
+    }
+
+    private static bool Wait(Func<bool> done) => SpinWait.SpinUntil(done, TimeSpan.FromSeconds(5));
+
+    private sealed class SimulatedDevice : IAudioDevice
+    {
+        private readonly Queue<float> _samples = new();
+        public volatile bool Available, Headset;
+        public volatile string? Selected;
+        public volatile int Starts;
+        public int Queued { get { lock (_samples) return _samples.Count / 2; } }
+        public int Underruns { get; private set; }
+        public AudioEndpoint[] Enumerate() => Headset
+            ? [new("speakers", "Speakers", false), new("usb", "USB headset", true)]
+            : [new("speakers", "Speakers", true)];
+
+        public bool Start(string id)
+        {
+            if (!Available) return false;
+            Selected = id;
+            Starts++;
+            return true;
+        }
+        public void Disconnect() => Selected = null;
+        public void Write(ReadOnlySpan<float> stereo)
+        {
+            lock (_samples)
+                foreach (float sample in stereo) _samples.Enqueue(sample);
+        }
+        public float[] Snapshot() { lock (_samples) return _samples.ToArray(); }
+        public void Read(int frames)
+        {
+            lock (_samples)
+            {
+                if (frames > Queued) Underruns++;
+                for (int i = 0; i < frames * 2 && _samples.Count > 0; ++i) _samples.Dequeue();
+            }
+        }
+        public int Stop()
+        {
+            lock (_samples)
+            {
+                int discarded = Queued;
+                _samples.Clear();
+                return discarded;
+            }
+        }
+        public void Dispose() => Disconnect();
+    }
+}

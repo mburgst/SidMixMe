@@ -1,0 +1,105 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
+using Avalonia.Layout;
+using Avalonia.Media;
+using SidMixMe.Mixing;
+
+namespace SidMixMe.Gui;
+
+internal sealed partial class MainWindow
+{
+    private void ShowTransitions()
+    {
+        var pairs = Blend.Transitions(_document.Mix);
+        if (pairs.Count == 0) { Say("Add at least two tunes to review their transition."); return; }
+        var dialog = PanelWindow("Transitions", 745);
+        var rows = new StackPanel { Spacing = 8, Margin = new Thickness(0, 0, 14, 0) };
+        var frozen = Blend.Protected(_document.Mix);
+        static string Tempo(Clip c) => c.Bpm is double bpm ? $"{bpm:F1}" : "—";
+        foreach (TransitionInfo pair in pairs)
+        {
+            var clip = pair.To;
+            bool locked = frozen.Contains(pair.From) || frozen.Contains(clip);
+            var edit = new Button { Content = locked ? "Locked" : "Edit", IsEnabled = !locked };
+            var loop = new Button { Content = "Loop" };
+            ToolTip.SetTip(edit, locked ? "Unlock the tunes and transition first." : "Edit this transition and compare it with the original.");
+            edit.Click += (_, _) =>
+            {
+                dialog.Close();
+                if (!Blend.CanEdit(_document.Mix, pair.From, clip))
+                {
+                    Say("This transition changed. Open Transitions again.");
+                    return;
+                }
+                var editor = new TransitionWindow(_document, pair, ClientSize);
+                editor.Applied += message =>
+                {
+                    _document.Select(clip);
+                    Timeline.Reveal(clip);
+                    Say(message);
+                };
+                editor.Closed += (_, _) => Prioritize();
+                _ = editor.ShowDialog(this);
+            };
+            loop.Click += (_, _) =>
+            {
+                dialog.Close();
+                _document.Select(clip);
+                Timeline.Reveal(clip);
+                Timeline.Focus();
+                HearLoop(clip);
+            };
+            string type = pair.Kind switch
+            {
+                TransitionKind.Matched => "Beat matched", TransitionKind.Faded => "Free fade",
+                TransitionKind.Sequential => "Cut", TransitionKind.HardCut => "Hard cut", _ => "Manual"
+            };
+            if (clip.Transition is { Shape: not TransitionShape.HardCut } local)
+                type += $"  ·  {TransitionWindow.ShapeName(local.Shape)}";
+            var title = new TextBlock
+            {
+                Text = $"{TimelineView.Clock(clip.Start, false)}    {pair.From.Title}  →  {clip.Title}",
+                TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeight.SemiBold
+            };
+            ToolTip.SetTip(title, title.Text);
+            rows.Children.Add(new Border
+            {
+                Background = Brush.Parse(Colours.Panel), CornerRadius = new CornerRadius(5), Padding = new Thickness(12, 9),
+                Child = new Grid
+                {
+                    ColumnDefinitions = new ColumnDefinitions("*,Auto"), ColumnSpacing = 10,
+                    Children =
+                    {
+                        new StackPanel
+                        {
+                            Spacing = 4, Children =
+                            {
+                                title, new TextBlock
+                                {
+                                    Text = $"{Tempo(pair.From)} → {Tempo(clip)} BPM  ·  {type}" + (pair.HasIssue ? $"  ·  {pair.Reason}" : ""),
+                                    Foreground = Brush.Parse(pair.HasIssue ? Colours.Warning : Colours.Soft), TextWrapping = TextWrapping.Wrap
+                                }
+                            }
+                        },
+                        new StackPanel
+                        {
+                            Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 6,
+                            [Grid.ColumnProperty] = 1, Children = { edit, loop }
+                        }
+                    }
+                }
+            });
+        }
+        dialog.Content = new StackPanel
+        {
+            Margin = new Thickness(16), Spacing = 12, Children =
+            {
+                new TextBlock { Text = $"{pairs.Count} transitions  ·  {pairs.Count(p => p.HasIssue)} to review  ·  Original tempos shown" },
+                new ScrollViewer { Content = rows, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, MaxHeight = Math.Min(460, ClientSize.Height - 175) },
+                DialogButtons(dialog, "Close")
+            }
+        };
+        _ = dialog.ShowDialog(this);
+    }
+}

@@ -53,6 +53,7 @@ internal sealed partial class MainWindow
         Panels.ColumnDefinitions[2].Width = new GridLength(compact ? 1.08 : 1.02, GridUnitType.Star);
         ToMixButton.Content = compact ? "To mix" : "Add to mix";
         SearchBox.PlaceholderText = compact ? "Search" : "Search tunes";
+        FilesButton.Content = compact ? "SIDs…" : "Add SIDs…";
         HearButton.Content = compact ? "Hear" : "Hear it";
         BlendTools.ItemSpacing = compact ? 4 : 8;
         EditRows.Spacing = compact ? 2 : 6;

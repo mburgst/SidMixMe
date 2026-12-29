@@ -50,10 +50,18 @@ internal struct NativeSound(ChipSound sound)
     public double DcBlocker = sound.DcBlocker;
 }
 
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeEndpoint
+{
+    public fixed byte Id[544];
+    public fixed byte Name[256];
+    public int IsDefault;
+}
+
 internal static unsafe partial class SidMixNative
 {
     private const string Library = "sidmixbridge";
-    private const int AbiVersion = 3;
+    private const int AbiVersion = 4;
 
     static SidMixNative()
     {
@@ -115,13 +123,19 @@ internal static unsafe partial class SidMixNative
     public static partial void sidmix_preview_close(nint preview);
 
     [LibraryImport(Library)]
-    public static partial nint sidmix_audio_open(int sampleRate, int bufferFrames);
+    public static partial int sidmix_audio_devices(NativeEndpoint* devices, int capacity);
 
     [LibraryImport(Library)]
-    public static partial int sidmix_audio_start(nint audio);
+    public static partial nint sidmix_audio_open(int bufferFrames);
+
+    [LibraryImport(Library, StringMarshalling = StringMarshalling.Utf8)]
+    public static partial int sidmix_audio_start(nint audio, int sampleRate, string id);
 
     [LibraryImport(Library)]
-    public static partial void sidmix_audio_stop(nint audio);
+    public static partial void sidmix_audio_disconnect(nint audio);
+
+    [LibraryImport(Library)]
+    public static partial int sidmix_audio_stop(nint audio);
 
     [LibraryImport(Library)]
     public static partial int sidmix_audio_write(nint audio, float* stereo, int frames);

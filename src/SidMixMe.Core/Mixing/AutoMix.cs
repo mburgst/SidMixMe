@@ -5,9 +5,37 @@ using SidMixMe.Sid;
 namespace SidMixMe.Mixing;
 
 /// <summary>Makes a finished mix of a setlist, and finds a good order for one.</summary>
-public static class AutoMix
+public static partial class AutoMix
 {
     private const int BeatsPerBar = 4;
+
+    public static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, AutoMixOptions options)
+    {
+        var result = Build(setlist, [.. setlist.Select(End)], options.MostSeconds, options.Blend);
+        Level(result.Clips, options);
+        return result;
+    }
+
+    private static double End(Clip clip) => clip.Analysis is { MusicEnd: > 0 } known && known.MusicEnd > clip.In
+        ? known.MusicEnd : clip.Length;
+
+    /// <summary>One constant correction per tune. Leave room for two coinciding
+    /// peaks and limit boosts on faint recordings. No automation is rewritten.</summary>
+    public static void Level(IReadOnlyList<Clip> clips, AutoMixOptions options)
+    {
+        static double Headroom(Clip c) => 20 * Math.Log10(0.45 / c.Analysis!.Peak);
+        static bool Measured(Clip c) => !c.SkipLeveling && !c.Locked && c.Analysis is { Loudness: not null, Peak: > 0 };
+        double target = -18;
+        if (options.LevelVolumes)
+            foreach (Clip clip in clips.Where(Measured))
+                target = Math.Clamp(clip.Analysis!.Loudness!.Value + Headroom(clip), -24, target);
+        foreach (Clip clip in clips)
+        {
+            if (clip.Locked) continue;
+            clip.LevelDb = options.LevelVolumes && Measured(clip)
+                ? Math.Clamp(Math.Min(target - clip.Analysis!.Loudness!.Value, Headroom(clip)), -60, 9) : 0;
+        }
+    }
 
     /// <param name="setlist">With tempo and key, as far as they could be found.</param>
     /// <param name="ends">Where the music of each tune ends, see <see cref="MusicEnd"/>.</param>
@@ -20,6 +48,7 @@ public static class AutoMix
         for (int i = 0; i < setlist.Count; i++)
         {
             Clip clip = setlist[i].Copy();
+            clip.SourceId = setlist[i].Id;
             clip.Id = Guid.NewGuid().ToString("N");
             double end = Math.Clamp(ends[i], Math.Min(10, clip.Length), clip.Length);
             double limit = clip.MaxSeconds switch { null => most is > 0 ? most.Value : end, 0 => end, int own => own };
@@ -75,96 +104,6 @@ public static class AutoMix
         return Math.Min(recording.Seconds, (last - recording.StartCycle) / recording.CpuHz + 2);
     }
 
-    /// <summary>Keep the first tune and pinned slots. Minimise changes of tempo and key between the rest.</summary>
-    public static List<Clip> InBestOrder(IReadOnlyList<Clip> tunes)
-    {
-        if (tunes.Count < 3 || tunes.Skip(1).Count(c => !c.Pinned) < 2)
-            return [.. tunes];
-        // Parse each key once. This table has at most 24 keys and "unknown",
-        // regardless of the number of tunes in the setlist.
-        var keys = new List<string?>();
-        int KeyOf(Clip clip)
-        {
-            string? name = MusicKey.OfClip(clip);
-            if (MusicKey.Distance(name, name) is null)
-                name = null;
-            int index = keys.IndexOf(name);
-            if (index >= 0)
-                return index;
-            keys.Add(name);
-            return keys.Count - 1;
-        }
-        int[] key = [.. tunes.Select(KeyOf)];
-        var byKey = new double[keys.Count, keys.Count];
-        for (int i = 0; i < keys.Count; i++)
-            for (int j = 0; j < keys.Count; j++)
-                byKey[i, j] = MusicKey.Distance(keys[i], keys[j]) is int distance ? distance * 0.1 : 1;
-        double Cost(int from, int to)
-        {
-            // A tenth of tempo weighs about as much as a clash of keys.
-            double tempo = tunes[from].Bpm is double a && tunes[to].Bpm is double b ? Math.Abs(Math.Log2(Beats.Fold(a / b))) / Math.Log2(1.1) : 1;
-            return tempo + byKey[key[from], key[to]];
-        }
-
-        // From each to the one that follows best, then improved by turning parts around and moving single tunes.
-        // Work by position throughout: several entries may name the very same SID.
-        List<int> order = [0], left = [];
-        int[] pins = new int[tunes.Count];
-        for (int i = 1; i < tunes.Count; i++)
-        {
-            pins[i] = pins[i - 1] + (tunes[i].Pinned ? 1 : 0);
-            if (!tunes[i].Pinned)
-                left.Add(i);
-        }
-        while (order.Count < tunes.Count)
-        {
-            if (tunes[order.Count].Pinned)
-            {
-                order.Add(order.Count);
-                continue;
-            }
-            int next = left.MinBy(t => Cost(order[^1], t));
-            left.Remove(next);
-            order.Add(next);
-        }
-        // The cost is symmetric. Reversing a run only changes its two outside
-        // transitions. Moving one tune affects at most three transitions.
-        double Edge(int from, int to) => to == order.Count ? 0 : Cost(order[from], order[to]);
-        for (bool better = true; better;)
-        {
-            better = false;
-            for (int i = 1; i < order.Count; i++)
-                for (int j = 1; j < order.Count; j++)
-                {
-                    if (i == j || tunes[i].Pinned || tunes[j].Pinned) continue;
-                    if (pins[i] != pins[j])
-                    {
-                        // Across a pin we may exchange the two entries, but never shift the run.
-                        if (i > j) continue;
-                        double before = Edge(i - 1, i) + Edge(i, i + 1) + Edge(j - 1, j) + Edge(j, j + 1);
-                        double after = Edge(i - 1, j) + Edge(j, i + 1) + Edge(j - 1, i) + Edge(i, j + 1);
-                        if (after >= before - 1e-9) continue;
-                        (order[i], order[j]) = (order[j], order[i]);
-                    }
-                    else if (i < j)
-                    {
-                        double before = Edge(i - 1, i) + Edge(j, j + 1);
-                        double after = Edge(i - 1, j) + Edge(i, j + 1);
-                        if (after >= before - 1e-9) continue;
-                        order.Reverse(i, j - i + 1);
-                    }
-                    else
-                    {
-                        double before = Edge(j - 1, j) + Edge(i - 1, i) + Edge(i, i + 1);
-                        double after = Edge(j - 1, i) + Edge(i, j) + Edge(i - 1, i + 1);
-                        if (after >= before - 1e-9) continue;
-                        int one = order[i];
-                        order.RemoveAt(i);
-                        order.Insert(j, one);
-                    }
-                    better = true;
-                }
-        }
-        return [.. order.Select(i => tunes[i])];
-    }
+    /// <summary>Keep the first tune and every pinned position.</summary>
+    public static List<Clip> InBestOrder(IReadOnlyList<Clip> tunes) => InBestOrder(tunes, new AutoMixOptions());
 }

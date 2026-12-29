@@ -372,14 +372,16 @@ public sealed class StemService : IDisposable
         {
             double end = double.Parse(job.Key[(job.Key.LastIndexOf('-') + 1)..], CultureInfo.InvariantCulture);
             var time = new TimeMap(clip.Speed, clip.Tempo);
+            // A saved clip can omit voices with default settings. As in
+            // MixPlan.Create, these voices follow the common arrangement.
             arrange = (source, track) => SidArranger.Apply(source,
-                Arrangement.Of(clip, track is int t ? clip.Tracks[t].Loop : null).Until(end), time, clip.Semitones);
+                Arrangement.Of(clip, track is int t ? clip.Tracks.ElementAtOrDefault(t)?.Loop : null).Until(end), time, clip.Semitones);
         }
         else if (job.Original is not null)
             arrange = (source, _) => SidArranger.Apply(source, [new Piece(0, clip.Length, 0)], new TimeMap(1, new Curve()), clip.Semitones);
 
         StemData data = SidStems.Render(recording, _sampleRate, arrange,
-            job.Arranged ? track => clip.Tracks[track].Loop is not null : null, done => Volatile.Write(ref job.Progress, done), cancel,
+            job.Arranged ? track => clip.Tracks.ElementAtOrDefault(track)?.Loop is not null : null, done => Volatile.Write(ref job.Progress, done), cancel,
             live =>
             {
                 lock (_gate)
@@ -406,9 +408,12 @@ public sealed class StemService : IDisposable
 
     private string RecordingKey(string file, int song, double length) => $"{Fingerprint(file)}-{song}-{Text(length)}";
 
-    public Task<SidRecording> Record(string file, int song, double length)
+    public Task<SidRecording> Record(string file, int song, double length) => Record(file, song, length, null);
+
+    // An analysis has already read and identified the SID. Record precisely those bytes.
+    internal Task<SidRecording> Record(string file, int song, double length, byte[]? data)
     {
-        string key = RecordingKey(file, song, length);
+        string key = data is null ? RecordingKey(file, song, length) : $"{Identify(file, data)}-{song}-{Text(length)}";
         lock (_gate)
         {
             _closing.Token.ThrowIfCancellationRequested();
@@ -418,7 +423,7 @@ public sealed class StemService : IDisposable
                 entry.Task = Task.Run(() =>
                 {
                     SidRecording? result = null;
-                    try { return result = SidRecording.Record(ReadSid(file), song, length, _roms, _closing.Token); }
+                    try { return result = SidRecording.Record(data ?? ReadSid(file), song, length, _roms, _closing.Token); }
                     finally
                     {
                         lock (_gate)
@@ -461,13 +466,31 @@ public sealed class StemService : IDisposable
 
     // ---- names of the cache files --------------------------------------------
 
-    private readonly ConcurrentDictionary<string, string> _fingerprints = new();
+    private readonly ConcurrentDictionary<string, (long Size, DateTime Written, string Hash)> _fingerprints = new();
 
-    private string Fingerprint(string file) => _fingerprints.GetOrAdd(file, path =>
+    private string Fingerprint(string file)
     {
-        try { return Convert.ToHexString(MD5.HashData(ReadSid(path))).ToLowerInvariant(); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { return "missing"; }
-    });
+        try
+        {
+            var info = new FileInfo(file);
+            if (_fingerprints.TryGetValue(file, out var saved) && info.Length == saved.Size && info.LastWriteTimeUtc == saved.Written)
+                return saved.Hash;
+            return Identify(file, ReadSid(file));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or ArgumentException)
+        {
+            _fingerprints.TryRemove(file, out _);
+            return "missing";
+        }
+    }
+
+    // Refresh on every explicit analysis, even for replacements preserving the timestamp.
+    internal string Identify(string file, byte[] data)
+    {
+        string hash = Convert.ToHexStringLower(MD5.HashData(data));
+        _fingerprints[file] = (data.LongLength, File.GetLastWriteTimeUtc(file), hash);
+        return hash;
+    }
 
     private static string Text(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 

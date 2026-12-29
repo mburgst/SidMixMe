@@ -14,6 +14,7 @@ internal static class FileChecks
     public static void Run(Action<string, bool> check, string? keep = null)
     {
         Packages(check).GetAwaiter().GetResult();
+        ExportChecks54.Run(check).GetAwaiter().GetResult();
         var random = new Random(3);
         (string Name, int Frames, Func<int, (double, double)> Sound)[] sounds =
         [

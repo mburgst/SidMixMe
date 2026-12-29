@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.4 (unreleased)
+
+- Open **Transitions** (Ctrl+T) and choose **Edit** to see both waveforms. Change the length, fade, beat matching and bass swap while the transition loops. Compare A and B, then apply the edit in one undo step or discard it.
+- Try **Smooth**, **Quick**, **DJ**, **Long Mix**, **Echo Out**, **Classic C64** or **Hard Cut**. Save your own presets locally. Individual transition settings stay with the mix.
+- The setlist rates each incoming transition with a coloured dot. Hover for an explanation. Compare the total source time with the estimated mix time, including trims, tempo changes and overlaps.
+- **Update mix** keeps manual edits when the setlist changes. **Rebuild all** starts over. Right-click a timeline tune to lock it or the transition into it.
+- Star favourites, find recently heard tunes and filter by composer, BPM and key. BPM and key filters scan up to 200 unanalysed matches per search. Choose a subtune with F2 in the browser. A check mark identifies files already in the project.
+- **Best order** considers the tempo limit, available overlap, key and loudness. It tries to separate repeats while keeping the first tune and pinned positions in place.
+- **Match loudness** balances perceived levels when building a mix. Exclude individual entries with F2 in the setlist. Manual gain and volume curves stay separate.
+- Analysis results persist across sessions. SidMixMe recognises the same file contents and song, and reuses measurements including tempo, beat confidence, key, loudness, peak level and the end of the music.
+- Choose an audio output and buffer size in **Audio and cache**. The player retries a disconnected output and reports underruns and restarts.
+- Project saves and audio exports replace the destination only after writing finishes. Check the estimated size, add tags and optionally export a CUE sheet, a chapter list for YouTube or separate files for each edited tune.
+
 ## 0.5.3 (2026-12-29)
 
 - Review every transition with Ctrl+T. Warnings explain missing beats, gaps, timing problems and tempo limits. Shift+P repeats the selected transition with four seconds of context on each side.

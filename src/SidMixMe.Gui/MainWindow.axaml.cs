@@ -7,6 +7,7 @@ using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using SidMixMe.Audio;
 using SidMixMe.Files;
 using SidMixMe.Mixing;
@@ -430,6 +431,8 @@ internal sealed partial class MainWindow : Window
         if (clip is not null)
         {
             Clip? before = _document.Previous(clip);
+            Item(clip.Locked ? "Unlock tune" : "Lock tune", () => _document.Edit(() => clip.Locked = !clip.Locked));
+            Item(clip.LockTransition ? "Unlock transition" : "Lock transition", () => _document.Edit(() => clip.LockTransition = !clip.LockTransition), null, before is not null || clip.LockTransition);
             Item(clip.Mute ? "Mute off" : "Mute", () => _document.Edit(() => clip.Mute = !clip.Mute), "M");
             Item(clip.Solo ? "Solo off" : "Solo", () => _document.Edit(() => clip.Solo = !clip.Solo), "S");
             menu.Items.Add(new Separator());
@@ -486,7 +489,9 @@ internal sealed partial class MainWindow : Window
     private void WireBrowser()
     {
         _typing.Tick += (_, _) => { _typing.Stop(); Search(); };
-        SearchBox.TextChanged += (_, _) => { _typing.Stop(); _typing.Start(); };
+        SearchBox.Text = _settings.LastSearch;
+        SearchBox.TextChanged += (_, _) => { _settings.LastSearch = SearchBox.Text ?? ""; _typing.Stop(); _typing.Start(); };
+        FilterButton.Click += (_, _) => ShowFilters();
         // Before the text box, which uses the key for itself.
         SearchBox.AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -495,12 +500,27 @@ internal sealed partial class MainWindow : Window
             FocusMarked();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
-        TuneList.DoubleTapped += (_, _) => AddMarked(straight: false);
+        TuneList.DoubleTapped += (_, e) =>
+        {
+            if (e.Source is Visual v && v.FindAncestorOfType<Button>(includeSelf: true) is null)
+                AddMarked(straight: false);
+        };
+        TuneList.PointerPressed += (_, e) =>
+        {
+            if (e.GetCurrentPoint(TuneList).Properties.IsRightButtonPressed && e.Source is Control { DataContext: TuneItem tune })
+                PickSong(tune);
+        };
         TuneList.SelectionChanged += (_, _) => AddButton.IsEnabled = TuneList.SelectedItem is TuneItem;
         AddButton.IsEnabled = false;
         TuneList.AddHandler(KeyDownEvent, (_, e) =>
         {
-            if (e.Key != Key.Enter) return;
+            if (e.Key == Key.F2 && TuneList.SelectedItem is TuneItem tune)
+            {
+                PickSong(tune);
+                e.Handled = true;
+                return;
+            }
+            if (e.Key != Key.Enter || e.Source is Button) return;
             Listen();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
@@ -563,22 +583,32 @@ internal sealed partial class MainWindow : Window
         (TuneList.ContainerFromIndex(index) ?? TuneList).Focus();
     }
 
-    private async void Search()
+    private void Search() => Search(refresh: false);
+
+    private async void Search(bool refresh)
     {
         int turn = ++_search;
         string query = SearchBox.Text ?? "";
         try
         {
-            (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query));
+            var request = new LibrarySearch(_settings, _document.Facts);
+            var criteria = request.Criteria;
+            FilterButton.Content = criteria.View switch { 1 => "Stars", 2 => "Recent", _ => criteria.HasFilter ? "Filter •" : "Filter" };
+            FilterButton.Classes.Set("accent", criteria.View != 0 || criteria.HasFilter);
+            (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query, request));
             if (turn != _search || _closing)
                 return;
-            EmptyLibrary.IsVisible = _settings.HvscFolder is null && _settings.Folders.Count == 0;
+            EmptyLibrary.IsVisible = criteria.View == 0 && _settings.HvscFolder is null && _settings.Folders.Count == 0;
             SearchStatus.Text = EmptyLibrary.IsVisible ? "0 tunes" : status;
             ToolTip.SetTip(SearchStatus, status);
             // Not for the list nobody has asked for, which is the whole collection.
-            _analysed = query.Trim().Length > 0 ? [.. items.Take(MaxAnalysed).Select(i => i.File)] : [];
-            _document.Facts.Want(_analysed);
-            _firstShown = null;
+            if (!refresh)
+            {
+                _analysed = query.Trim().Length > 0 || criteria.View != 0 || criteria.HasFilter
+                    ? [.. request.Pending.Concat(items.Select(i => i.File)).Distinct().Take(MaxAnalysed)] : [];
+                _document.Facts.Want(_analysed, request.Songs);
+                _firstShown = null;
+            }
             ShowFacts(items);
             if (_settings.FittingFirst)
                 items = [.. items.OrderBy(i => i.Rank)];
@@ -615,8 +645,13 @@ internal sealed partial class MainWindow : Window
         double? bpm = beside?.Bpm * beside?.Speed * beside?.Tempo.At(beside.Out);
         string? key = beside is null ? null : MusicKey.OfClip(beside);
         _fitsFor = $"{bpm:F1} {key}";
+        var used = _document.Mix.Tunes.Select(c => c.File).ToHashSet();
+        var favourites = _settings.Favourites.ToHashSet();
         foreach (TuneItem item in items)
-            item.Show(_document.Facts.Get(item.File), bpm, key);
+        {
+            item.ShowFlags(favourites.Contains(item.File), used.Contains(item.File), _settings.Songs.GetValueOrDefault(item.File));
+            item.Show(_document.Facts.Get(item.File, item.Song), bpm, key);
+        }
     }
 
     /// <summary>Twice a second, when something is new.</summary>
@@ -629,14 +664,15 @@ internal sealed partial class MainWindow : Window
         if (_analysed.Count > 0 && shown.Length > 0 && shown[0] != _firstShown)
         {
             _firstShown = shown[0];
-            _document.Facts.Want([.. shown.Concat(_analysed).Distinct()]);
+            _document.Facts.Want([.. shown.Concat(_analysed).Distinct()], _settings.Songs);
         }
         string? before = _fitsFor;
         bool grown = _factsGrown;
         _factsGrown = false;
         ShowFacts(items);
-        if (_settings.FittingFirst && (grown || before != _fitsFor) && !items.Zip(items.Skip(1)).All(p => p.First.Rank <= p.Second.Rank))
-            Search();
+        if ((grown && _settings.Library.HasMusic) ||
+            (_settings.FittingFirst && (grown || before != _fitsFor) && !items.Zip(items.Skip(1)).All(p => p.First.Rank <= p.Second.Rank)))
+            Search(refresh: true);
     }
 
     /// <param name="straight">To the end of the mix instead of into the setlist.</param>
@@ -653,7 +689,7 @@ internal sealed partial class MainWindow : Window
     private bool AddTune(string file, double? start, int? lane)
     {
         bool first = _document.Mix.Clips.Count == 0;
-        if (!_document.Add(file, start, lane)) return false;
+        if (!_document.Add(file, start, lane, _settings.Songs.GetValueOrDefault(file))) return false;
         if (first) Timeline.ZoomToFit();
         else ShowScroll();
         return true;
@@ -662,7 +698,11 @@ internal sealed partial class MainWindow : Window
     private void Listen()
     {
         if (_document.Player.IsAuditioning) _document.Player.Stop();
-        else if (TuneList.SelectedItem is TuneItem tune) _document.Audition(tune.File);
+        else if (TuneList.SelectedItem is TuneItem tune)
+        {
+            _document.Audition(tune.File, tune.Song);
+            if (_settings.Library.View == 2) Search();
+        }
     }
 
     // ---- dragging in ------------------------------------------------------------------
@@ -939,7 +979,7 @@ internal sealed partial class MainWindow : Window
 
     private void ShowClip(Clip clip)
     {
-        ClipTitle.Text = clip.Title;
+        ClipTitle.Text = (clip.Locked ? "Locked · " : clip.LockTransition ? "Transition locked · " : "") + clip.Title;
         ClipFacts.Text = string.Join("  ·  ", new[]
         {
             clip.Bpm is double found ? $"Original {found:F1} BPM" : _document.IsAnalysing(clip) ? "Looking for the beat…" : "No steady beat found",
@@ -950,6 +990,7 @@ internal sealed partial class MainWindow : Window
         ClipColour.Background = Colours.OfClip(_document.Mix, clip).Wave;
         GainSlider.Value = clip.Gain;
         GainText.Text = $"{clip.Gain:P0}";
+        ToolTip.SetTip(GainText, $"Manual volume · loudness correction {clip.LevelDb:+0.0;-0.0;0} dB");
         SpeedSlider.Value = clip.Speed;
         double drift = Blend.Drift(clip);
         ShowSpeed(clip);
@@ -1105,7 +1146,8 @@ internal sealed partial class MainWindow : Window
             return;
         }
 
-        await ExportProject(path);
+        if (ProjectPackage.IsPackage(path)) await ExportProject(path);
+        else if (await ChooseExport(path) is { } options) await ExportProject(path, options);
     }
 
     /// <summary>Asks about unsaved changes; true when the mix may go.</summary>

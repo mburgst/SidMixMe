@@ -15,14 +15,24 @@ public sealed unsafe class Player : IDisposable
     public const int IdleMilliseconds = 10000;
 
     private const int StalledMilliseconds = 1000;
-    private const int RingFrames = 8192, AheadFrames = 5000, ChunkFrames = 512;
+    private const int ChunkFrames = 512;
+    public const int DefaultBufferMilliseconds = 100;
+    public static IReadOnlyList<int> BufferSizes { get; } = Array.AsReadOnly<int>([50, 100, 150, 250, 500]);
+    internal static int RingFrames => SampleRate * BufferSizes[^1] / 1000 + ChunkFrames;
 
     private abstract record Request;
-    private sealed record PlayMix(double From, PlaybackLoop? Loop = null) : Request;
+    private sealed record PlayMix(double From, PlaybackLoop? Loop = null, MixPlan? Preview = null) : Request;
     private sealed record PlayTune(byte[] Sid, int Song, C64Roms Roms, ChipSound? Sound) : Request;
     private sealed record StopAll : Request;
 
     private readonly Thread _thread;
+    private readonly IAudioDevice _device;
+    private volatile string _deviceId = "";
+    private volatile int _bufferMilliseconds = DefaultBufferMilliseconds;
+    private volatile IReadOnlyList<AudioEndpoint>? _devices;
+    private int _scanning;
+    private volatile bool _waiting;
+    private volatile int _underruns, _reopened;
     private readonly AutoResetEvent _wake = new(false);
     private readonly MixRenderer _renderer = new(SampleRate);
     private Request? _request;
@@ -34,8 +44,11 @@ public sealed unsafe class Player : IDisposable
     /// <summary>Raised on the audio thread when playing has ended or failed.</summary>
     public event Action<string?>? Stopped;
 
-    public Player()
+    public Player() : this(new AudioDevice()) { }
+
+    internal Player(IAudioDevice device)
     {
+        _device = device;
         _thread = new Thread(Run) { IsBackground = true, Name = "SidMixMe audio", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
     }
@@ -45,11 +58,43 @@ public sealed unsafe class Player : IDisposable
     public bool IsAuditioning => _auditioning;
     public bool IsLooping => _playing && _looping;
 
-    /// <summary>How often the device asked for sound that was not ready, since it was opened.</summary>
-    public int Underruns { get; private set; }
+    /// <summary>How often the device asked for sound that was not ready, across all devices.</summary>
+    public int Underruns => _underruns;
 
-    /// <summary>How often the device took no more sound and was opened again.</summary>
-    public int Reopened { get; private set; }
+    /// <summary>Successful reconnects, including changes of output during playback.</summary>
+    public int Reopened => _reopened;
+    public bool WaitingForOutput => _waiting;
+    public int BufferMilliseconds => _bufferMilliseconds;
+    public IReadOnlyList<AudioEndpoint>? Devices => _devices;
+
+    /// <summary>An empty ID follows the system default. An explicit device is
+    /// never silently replaced by speakers when it is unplugged.</summary>
+    public void ConfigureOutput(string deviceId, int bufferMilliseconds)
+    {
+        if (!BufferSizes.Contains(bufferMilliseconds))
+            throw new ArgumentOutOfRangeException(nameof(bufferMilliseconds));
+        _bufferMilliseconds = bufferMilliseconds;
+        _deviceId = deviceId;
+        _wake.Set();
+    }
+
+    public void RefreshDevices()
+    {
+        if (_closing || Interlocked.Exchange(ref _scanning, 1) != 0) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var list = _device.Enumerate();
+                if (_devices is null || !_devices.SequenceEqual(list))
+                {
+                    _devices = Array.AsReadOnly(list);
+                    _wake.Set();
+                }
+            }
+            finally { Volatile.Write(ref _scanning, 0); }
+        });
+    }
 
     /// <summary>What is heard now, in seconds of the timeline.</summary>
     public double Position => Interlocked.Read(ref _heardFrame) / (double)SampleRate;
@@ -58,11 +103,11 @@ public sealed unsafe class Player : IDisposable
     public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
 
     public void Play(double from) => Ask(new PlayMix(Math.Max(0, from)));
-    public void PlayLoop(double from, double to)
+    public void PlayLoop(double from, double to, MixPlan? plan = null)
     {
         if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to - from < 0.05 || to > long.MaxValue / SampleRate)
             throw new ArgumentOutOfRangeException(nameof(to));
-        Ask(new PlayMix(from, new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate))));
+        Ask(new PlayMix(from, new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate)), plan));
     }
     public void Audition(byte[] sid, int song, C64Roms roms, ChipSound? sound = null) => Ask(new PlayTune(sid, song, roms, sound?.Reduced));
     public void Stop() => Ask(new StopAll());
@@ -75,11 +120,15 @@ public sealed unsafe class Player : IDisposable
 
     private void Run()
     {
-        nint audio = 0, tune = 0;
+        using var audio = _device;
+        nint tune = 0;
         long next = 0;
         PlaybackLoop? loop = null;
-        int lastQueued = -1;
-        long movedAt = 0;
+        MixPlan? preview = null;
+        long lastHeard = -1, movedAt = 0, scanAt = 0, idleAt = 0;
+        bool attached = false, start = false, reconnect = false;
+        string id = _deviceId;
+        var known = Devices;
         var stereo = new float[ChunkFrames * 2];
         var mono = new short[ChunkFrames];
         while (!_closing)
@@ -88,18 +137,22 @@ public sealed unsafe class Player : IDisposable
             {
                 if (Interlocked.Exchange(ref _request, null) is { } request)
                 {
-                    if (audio != 0)
-                        SidMixNative.sidmix_audio_stop(audio);
+                    // Stop atomically freezes consumption and reports the exact
+                    // unplayed tail. A refreshed A/B preview can keep its place.
+                    int discarded = audio.Stop();
+                    long resume = preview is not null && _playing && loop is { } previous
+                        ? previous.At(next - discarded) : -1;
                     CloseTune();
-                    (_playing, _auditioning) = (false, false);
+                    preview = null;
+                    (_playing, _auditioning, _waiting, reconnect) = (false, false, false, false);
+                    Interlocked.Exchange(ref _peak, 0);
                     if (request is StopAll)
                     {
+                        idleAt = Environment.TickCount64;
                         Stopped?.Invoke(null);
                         continue;
                     }
 
-                    if (audio == 0 && (audio = SidMixNative.sidmix_audio_open(SampleRate, RingFrames)) == 0)
-                        throw new InvalidOperationException("No audio device can be opened.");
                     if (request is PlayTune play)
                     {
                         NativeSound sound = new(play.Sound ?? ChipSound.Default);
@@ -108,73 +161,89 @@ public sealed unsafe class Player : IDisposable
                                 play.Sound is null ? null : &sound, (int)(play.Sound?.Chip ?? 0) - 1);
                         if (tune == 0)
                             throw new InvalidDataException(SidMixNative.LastError);
+                        next = 0;
                         _auditioning = true;
                     }
                     else
                     {
                         var mix = (PlayMix)request;
                         loop = mix.Loop;
+                        preview = mix.Preview;
                         _looping = loop.HasValue;
                         next = (long)(mix.From * SampleRate);
+                        if (preview is not null && loop is { } range && resume >= range.Start && resume < range.End)
+                            next = resume;
                         Interlocked.Exchange(ref _heardFrame, next);
                         _playing = true;
                     }
-                    Fill();
-                    (lastQueued, movedAt) = (-1, Environment.TickCount64);
-                    if (SidMixNative.sidmix_audio_start(audio) != 0)
-                    {
-                        // The device is gone, a headset for example. Open the next one once.
-                        SidMixNative.sidmix_audio_close(audio);
-                        audio = SidMixNative.sidmix_audio_open(SampleRate, RingFrames);
-                        if (audio == 0 || SidMixNative.sidmix_audio_start(audio) != 0)
-                            throw new InvalidOperationException("The audio device does not start.");
-                    }
+                    start = true;
                 }
 
                 if (!_playing && !_auditioning)
                 {
                     // The device runs on in silence, so that the next start is quick.
-                    if (audio == 0)
+                    if (!attached)
                         _wake.WaitOne();
-                    else if (!_wake.WaitOne(IdleMilliseconds))
+                    else if (id != _deviceId || !_wake.WaitOne((int)Math.Max(0, idleAt + IdleMilliseconds - Environment.TickCount64)))
                     {
-                        SidMixNative.sidmix_audio_close(audio);
-                        audio = 0;
+                        audio.Disconnect();
+                        attached = false;
                     }
                     continue;
                 }
 
-                // Before filling up: the ring is as full as last time when nothing was taken.
-                int left = SidMixNative.sidmix_audio_queued(audio);
-                if (left != lastQueued)
-                    movedAt = Environment.TickCount64;
-                else if (Environment.TickCount64 - movedAt > StalledMilliseconds)
+                long now = Environment.TickCount64;
+                if (now >= scanAt)
                 {
-                    // Sound servers can stop taking sound without a word; WSL's does.
-                    next -= left;
-                    SidMixNative.sidmix_audio_close(audio);
-                    Reopened++;
-                    audio = SidMixNative.sidmix_audio_open(SampleRate, RingFrames);
-                    if (audio == 0)
-                        throw new InvalidOperationException("The audio device is gone.");
-                    Fill();
-                    if (SidMixNative.sidmix_audio_start(audio) != 0)
-                        throw new InvalidOperationException("The audio device does not start.");
-                    movedAt = Environment.TickCount64;
+                    RefreshDevices();
+                    scanAt = now + 2000;
                 }
 
+                var devices = Devices;
+                bool changed = known != devices && known is not null && devices is not null &&
+                    (id.Length == 0
+                        ? known.FirstOrDefault(d => d.IsDefault)?.Id != devices.FirstOrDefault(d => d.IsDefault)?.Id
+                        : known.Any(d => d.Id == id) && !devices.Any(d => d.Id == id));
+                known = devices;
+                // Compare the consumer clock, even when a callback ran during Fill.
+                // Preview emulation cannot seek backwards. Keep the queue itself
+                // across every reconnect, including a failure on the first Start.
+                long heard = next - audio.Queued;
+                if (heard != lastHeard)
+                    (lastHeard, movedAt) = (heard, now);
+                string requested = _deviceId;
+                if (attached && (id != requested || changed || (!start && now - movedAt > StalledMilliseconds)))
+                {
+                    audio.Disconnect();
+                    attached = false;
+                    start = reconnect = true;
+                }
+                id = requested;
                 Fill();
-                lastQueued = SidMixNative.sidmix_audio_queued(audio);
-                Underruns = SidMixNative.sidmix_audio_underruns(audio);
-                int queued = SidMixNative.sidmix_audio_queued(audio);
+                if (_closing || Volatile.Read(ref _request) is not null) continue;
+                if (start)
+                {
+                    if (!audio.Start(id))
+                    {
+                        attached = false;
+                        reconnect = _waiting = true;
+                        if (_playing) UpdatePosition();
+                        _wake.WaitOne(1000);
+                        continue;
+                    }
+                    if (reconnect) _reopened++;
+                    attached = true;
+                    start = reconnect = _waiting = false;
+                    movedAt = Environment.TickCount64;
+                }
+                _underruns = audio.Underruns;
                 if (_playing)
                 {
-                    long heard = loop?.At(next - queued) ?? next - queued;
-                    Interlocked.Exchange(ref _heardFrame, heard);
-                    if (heard >= _plan.Length * SampleRate)
+                    if (UpdatePosition() >= (preview ?? _plan).Length * SampleRate)
                     {
-                        SidMixNative.sidmix_audio_stop(audio);
+                        audio.Stop();
                         _playing = false;
+                        idleAt = Environment.TickCount64;
                         Stopped?.Invoke(null);
                     }
                 }
@@ -182,19 +251,27 @@ public sealed unsafe class Player : IDisposable
             }
             catch (Exception e)
             {
-                if (audio != 0)
-                    SidMixNative.sidmix_audio_stop(audio);
-                (_playing, _auditioning) = (false, false);
+                audio.Stop();
+                CloseTune();
+                idleAt = Environment.TickCount64;
+                (_playing, _auditioning, _waiting) = (false, false, false);
                 Stopped?.Invoke(e.Message);
             }
         }
         CloseTune();
-        if (audio != 0)
-            SidMixNative.sidmix_audio_close(audio);
+
+        long UpdatePosition()
+        {
+            long frame = next - audio.Queued;
+            long at = loop?.At(frame) ?? frame;
+            Interlocked.Exchange(ref _heardFrame, at);
+            return at;
+        }
 
         void Fill()
         {
-            while (SidMixNative.sidmix_audio_queued(audio) < AheadFrames && Volatile.Read(ref _request) is null && !_closing)
+            int ahead = SampleRate * _bufferMilliseconds / 1000;
+            while (audio.Queued < ahead && Volatile.Read(ref _request) is null && !_closing)
             {
                 if (tune != 0)
                 {
@@ -209,19 +286,18 @@ public sealed unsafe class Player : IDisposable
                 else
                 {
                     if (loop is { } range)
-                        range.Render(_renderer, _plan, next, stereo);
+                        range.Render(_renderer, preview ?? _plan, next, stereo);
                     else
                         _renderer.Render(_plan, next, stereo);
-                    next += ChunkFrames;
                 }
 
+                audio.Write(stereo);
+                next += ChunkFrames;
                 float peak = 0;
                 foreach (float value in stereo)
                     peak = Math.Max(peak, Math.Abs(value));
                 if (peak > _peak)
                     Interlocked.Exchange(ref _peak, peak);
-                fixed (float* input = stereo)
-                    SidMixNative.sidmix_audio_write(audio, input, ChunkFrames);
             }
         }
 

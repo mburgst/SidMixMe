@@ -105,6 +105,7 @@ internal static class TransitionChecks
         pair.Clips[0].FadeOut = pair.Clips[0].FadeOut! with { Timed = new TimedFade(FadeCause.TempoLimit, int.MaxValue, 10) };
         check("invalid fade metadata is rejected", Refused(pair));
         Sweep(check);
+        TransitionEditorChecks.Run(check);
     }
 
     private static bool Together(TransitionInfo pair)

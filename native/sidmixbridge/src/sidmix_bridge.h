@@ -9,7 +9,7 @@
 #endif
 
 // Bumped whenever a struct or an export changes. The managed side checks it once.
-#define SIDMIX_ABI_VERSION 3
+#define SIDMIX_ABI_VERSION 4
 
 /// One write to a SID register. cycle counts C64 clocks from the reset of the chips.
 typedef struct SidMixWrite
@@ -102,14 +102,26 @@ SIDMIX_API SidMixPreview sidmix_preview_open(
 SIDMIX_API int32_t sidmix_preview_read(SidMixPreview preview, int16_t* output, int32_t count);
 SIDMIX_API void sidmix_preview_close(SidMixPreview preview);
 
-/// The output device: float stereo, fed through a ring buffer, so that a pause of
-/// the caller's garbage collector is not heard. One thread writes; open, start,
-/// stop and close must not overlap.
+/// UTF-8. IDs identify endpoints across enumeration order changes.
+typedef struct SidMixEndpoint
+{
+    char id[544];
+    char name[256];
+    int32_t isDefault;
+} SidMixEndpoint;
+
+/// Returns the total number of playback endpoints and fills up to capacity.
+SIDMIX_API int32_t sidmix_audio_devices(SidMixEndpoint* devices, int32_t capacity);
+
+/// Float stereo ring buffer. One thread owns the handle. Only the device
+/// callback reads it. Detaching a device never discards unplayed frames.
 typedef void* SidMixAudio;
-SIDMIX_API SidMixAudio sidmix_audio_open(int32_t sampleRate, int32_t bufferFrames);
-SIDMIX_API int32_t sidmix_audio_start(SidMixAudio audio);
-/// Stops the device and drops what is still queued.
-SIDMIX_API void sidmix_audio_stop(SidMixAudio audio);
+SIDMIX_API SidMixAudio sidmix_audio_open(int32_t bufferFrames);
+/// Empty ID for the system default. Returns zero on success.
+SIDMIX_API int32_t sidmix_audio_start(SidMixAudio audio, int32_t sampleRate, const char* id);
+SIDMIX_API void sidmix_audio_disconnect(SidMixAudio audio);
+/// Stops playback, returning the number of frames discarded.
+SIDMIX_API int32_t sidmix_audio_stop(SidMixAudio audio);
 /// Queues frames and returns how many fitted.
 SIDMIX_API int32_t sidmix_audio_write(SidMixAudio audio, const float* stereo, int32_t frames);
 SIDMIX_API int32_t sidmix_audio_queued(SidMixAudio audio);

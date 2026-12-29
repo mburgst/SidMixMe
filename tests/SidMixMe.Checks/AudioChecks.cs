@@ -42,6 +42,7 @@ internal static class AudioChecks
         }
         check($"stretched preview with offset and trim: level varies by {error:E1}", error < 1e-5f);
         Playhead(check, sound);
+        DeviceChecks.Run(check, plan);
 
         string path = Path.Combine(folder, "broken.stems");
         File.WriteAllBytes(path, new byte[32]);
