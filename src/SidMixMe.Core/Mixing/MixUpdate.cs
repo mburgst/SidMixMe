@@ -116,14 +116,14 @@ public static class MixUpdate
                     // of a hand-drawn pair, a lock or a split within the same source.
                     if (!prior.Fixed && prior.Draft is not null && current.Draft is not null && prior.Draft != current.Draft
                         && clip.Transition is null && (prior.Edited || current.Edited)
-                        && (!adjacent || (prior.Edited != current.Edited && Blend.Misaligned(prior.Clip, clip))))
+                        && (!adjacent || (prior.Edited != current.Edited && Blend.Misaligned(prior.Clip, clip)
+                            && !Blend.Misaligned(prior.Old!, current.Old!))))
                         Blend.RefreshBoundary(prior.Clip, clip, options ?? original.Options?.Blend ?? new());
                 }
             }
             if (prior is not null && (clip.Start < prior.Clip.Start - 0.001 ||
                 (clip.LockTransition && prior.Old is not null && Math.Abs(prior.Clip.Start - prior.Old.Start) > 0.001)))
                 throw new InvalidOperationException($"No room before the protected tune {clip.Title}. Change the order or unlock it first.");
-
         }
         // A later boundary may have changed an earlier exit. Stamp only the final state.
         foreach (Slot slot in slots)
