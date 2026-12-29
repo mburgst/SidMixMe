@@ -15,10 +15,7 @@ internal static class MixChecks
     /// <param name="keep">A folder for the FLAC files, to try other programs on them.</param>
     public static async Task<int> Run(string? keep = null)
     {
-        string folder = Path.Combine(Path.GetTempPath(), "sidmixme-checks-" + Environment.ProcessId);
-        Environment.SetEnvironmentVariable(AppFolders.OverrideVariable, folder);
-        Directory.CreateDirectory(folder);
-        try
+        string folder = AppFolders.Data;
         {
             Times();
             Tempos(NewClip("none", 120));
@@ -45,10 +42,6 @@ internal static class MixChecks
             File.WriteAllBytes(slower, Tune(beat: true, frames: 28));
             await Blends(stems, beat, slower);
             await Export(stems, tone, Path.Combine(folder, "mix.wav"));
-        }
-        finally
-        {
-            try { Directory.Delete(folder, true); } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
         }
         Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} failed.");
         return _failures == 0 ? 0 : 1;

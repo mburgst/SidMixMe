@@ -19,20 +19,20 @@ internal static partial class GuiChecks
 {
     private static int _failures;
     private static string _folder = "";
+    private static string _outputFolder = "";
     private static MainWindow _window = null!;
 
     public static int Run(string[] args)
     {
-        _folder = Path.GetFullPath(args[0]);
-        Directory.CreateDirectory(_folder);
-        Environment.SetEnvironmentVariable(AppFolders.OverrideVariable, Path.Combine(_folder, "data"));
+        _outputFolder = Directory.CreateDirectory(args[0]).FullName;
+        _folder = Directory.CreateDirectory(Path.Combine(AppFolders.Data, "gui")).FullName;
         Settings settings = Settings.Load();
         if (args.Length < 3)
         {
             // Without real tunes, on a build server: two made here, found in a folder of one's own.
             string own = Path.Combine(_folder, "tunes");
             Directory.CreateDirectory(own);
-            args = [_folder, Path.Combine(own, "First_Beat.sid"), Path.Combine(own, "Second_Beat.sid")];
+            args = [_outputFolder, Path.Combine(own, "First_Beat.sid"), Path.Combine(own, "Second_Beat.sid")];
             foreach (string file in args[1..])
                 File.WriteAllBytes(file, MixChecks.Tune(beat: true));
             (settings.HvscFolder, settings.Folders) = (null, [own]);
@@ -171,13 +171,13 @@ internal static partial class GuiChecks
         for (int i = 0; i < 20; i++) { Key(PhysicalKey.Z, RawInputModifiers.Control); Wait(0.02); }
         Step("20 edits and undos");
         clips = document.Mix.Clips;
-        string saved = Path.Combine(_folder, "set.sidmix");
+        string saved = Path.Combine(_outputFolder, "set.sidmix");
         Check("saved and opened", document.Save(saved) && document.Open(saved) && document.Mix.Clips.Count == clips.Count);
         WaitFor(() => document.Mix.Clips.All(c => document.Stems.Get(c).IsFinal), 600);
         Step("opened, everything there");
         foreach (string kind in new[] { "wav", "flac", "mp3" })
         {
-            string path = Path.Combine(_folder, "set." + kind);
+            string path = Path.Combine(_outputFolder, "set." + kind);
             Task export = MixExport.ToFile(Mix.FromJson(document.Mix.ToJson()), document.Stems, path, null, default);
             Check(kind, WaitFor(() => export.IsCompleted, 1800) && export.IsCompletedSuccessfully);
             Step($"{kind} of {document.Player.Plan.Length:F0} s, {new FileInfo(path).Length / 1e6:F1} MB");
@@ -1147,7 +1147,7 @@ internal static partial class GuiChecks
         Dispatcher.UIThread.RunJobs();
         AvaloniaHeadlessPlatform.ForceRenderTimerTick();
         using WriteableBitmap? frame = (window ?? _window).CaptureRenderedFrame();
-        frame?.Save(Path.Combine(_folder, name + ".png"), PngBitmapEncoderOptions.Default);
+        frame?.Save(Path.Combine(_outputFolder, name + ".png"), PngBitmapEncoderOptions.Default);
     }
 
     private static void Check(string what, bool ok)

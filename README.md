@@ -419,6 +419,12 @@ dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes> 
 dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # the core, against libsidplayfp
 ```
 
+Each run gets a fresh temporary folder for its settings, audio cache and test
+files. The launcher removes it when the checks exit, even if they fail. If a
+file stays locked, the launcher reports the folder and returns a failure.
+Screenshots and requested exports stay in the output folder. For instance,
+`--mix <folder>` keeps the FLAC samples for inspection.
+
 `scripts/package.sh` builds the package of the system it runs on, and
 `scripts/try-package.sh` unpacks it and tries it out.
 

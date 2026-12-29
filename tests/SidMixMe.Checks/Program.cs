@@ -13,6 +13,9 @@ using SidMixMe.Sid;
 //    or: SidMixMe.Checks --analyse tune.sid ...
 //    or: SidMixMe.Checks --wav tune.sid output-folder [seconds]
 // The synthetic checks always run; those with real tunes need an HVSC.
+if (!CheckRun.IsWorker)
+    return CheckRun.Start(args);
+
 const int Rate = 44100;
 if (args is ["--wav", ..])
 {

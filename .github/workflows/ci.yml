@@ -38,7 +38,15 @@ jobs:
         run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll
 
       - name: Check mixer, effects and export
-        run: dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --mix
+        run: |
+          # A successful run must release even the memory-mapped stem files.
+          scratch="$RUNNER_TEMP/mixer-temp"
+          mkdir "$scratch"
+          status=0
+          TMP="$scratch" TEMP="$scratch" TMPDIR="$scratch" \
+            dotnet tests/SidMixMe.Checks/bin/Release/net10.0/SidMixMe.Checks.dll --mix || status=$?
+          rmdir "$scratch"
+          exit "$status"
 
       # The full window run below includes these checks on macOS.
       - name: Check the setlist and tempo controls without playback
