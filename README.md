@@ -9,6 +9,10 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0--or--later-blue" alt="License: GPL-2.0-or-later"></a>
 </p>
 
+**[Download](https://github.com/mburgst/SidMixMe/releases/latest)** · [Project page](https://mburgst.github.io/projects/sidmixme/) · [All projects](https://mburgst.github.io/)
+
+
+
 ![Three tunes on the timeline, each fading into the next](docs/images/timeline.png)
 
 SidMixMe is a mixing program for SID music, in the spirit of the DJ programs that arrange
@@ -16,6 +20,12 @@ a set on a timeline instead of playing it live. A SID tune is not a recording bu
 program, so SidMixMe can do what no audio editor can: mute one voice of a tune, loop only
 its bass line, or play it faster without touching the pitch and without any stretching
 artefacts, because the tune is simply played anew.
+<details><summary>Animated example · Crossfading two tracks</summary>
+
+![Crossfading two tracks (illustration)](https://mburgst.github.io/images/SidMixMe-demo.gif)
+
+</details>
+
 
 ## What it does
 
@@ -665,3 +675,8 @@ for the C64. If you only want to listen, have a look at
 
 GPL-2.0-or-later, see [LICENSE](LICENSE). What the packages contain besides is listed in
 [THIRD-PARTY.txt](packaging/THIRD-PARTY.txt).
+
+## Related projects
+
+- [SidMe](https://github.com/mburgst/SidMe) — Listen to the Commodore 64.
+- [SidPlayFpNet](https://github.com/mburgst/SidPlayFpNet) — Emulate the SID in C#.
