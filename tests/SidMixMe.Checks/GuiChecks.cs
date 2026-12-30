@@ -589,6 +589,7 @@ internal static partial class GuiChecks
         Check("undo", Titles() == $"{a}, {b}, {a}");
 
         // The third to the top, by mouse.
+        setlist.UpdateLayout();
         ListBoxItem row = (ListBoxItem)setlist.ContainerFromIndex(2)!;
         Point grab = row.TranslatePoint(new Point(60, 8), _window)!.Value, top = setlist.ContainerFromIndex(0)!.TranslatePoint(new Point(60, 2), _window)!.Value;
         DataTransfer? carried = null;
@@ -602,7 +603,7 @@ internal static partial class GuiChecks
         _window.DragDrop(top, RawDragEventType.DragOver, carried!, DragDropEffects.Copy);
         _window.DragDrop(top, RawDragEventType.Drop, carried!, DragDropEffects.Copy);
         Wait(0.2);
-        Check("a drag changes the order", document.Mix.Setlist[0].Id == id && document.Mix.Setlist.Count == 3);
+        Check("a drag changes the order", carried is not null && document.Mix.Setlist[0].Id == id && document.Mix.Setlist.Count == 3);
         Key(PhysicalKey.Z, RawInputModifiers.Control);
         setlist.SelectedIndex = 2;
         Press("DropButton");
@@ -680,8 +681,13 @@ internal static partial class GuiChecks
         document.Undo();
         Check("one undo removes the batch", document.Mix.Setlist.Count == 0);
         document.Redo();
-        Check("analysis survives an undo and redo with duplicate tunes",
-            WaitFor(() => document.Mix.Setlist.All(c => c.Bpm is not null && !document.IsAnalysing(c)), 120));
+        // The two cold, full-length analyses can take as long as Make mix
+        // on a busy machine. Check every restored occurrence and its result.
+        var timer = Stopwatch.StartNew();
+        bool ready = WaitFor(() => document.Mix.Setlist.Count == 3 &&
+            document.Mix.Setlist.All(c => c.Analysis is not null && !document.IsAnalysing(c)), 400);
+        Check($"analysis survives an undo and redo with duplicate tunes ({timer.Elapsed.TotalSeconds:F1} s)",
+            ready && document.Mix.Setlist is [{ Bpm: > 93 and < 95 }, { Bpm: > 119 and < 121 }, { Bpm: > 119 and < 121 }]);
         document.Edit(() =>
         {
             foreach (Clip clip in document.Mix.Setlist) clip.Length = clip.Out = 45;

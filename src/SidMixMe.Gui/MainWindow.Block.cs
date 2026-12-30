@@ -10,7 +10,6 @@ internal sealed partial class MainWindow
 {
     private bool _restoringRows;
     private string _listDuration = "";
-    private string[] _grabbed = [];
 
     private string[] MarkedIds() => SetlistBox.SelectedItems?.OfType<SetlistRow>().Select(r => r.Id).ToArray() ?? [];
 

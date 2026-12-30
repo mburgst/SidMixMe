@@ -37,8 +37,7 @@ internal sealed partial class MainWindow : Window
     private double _cursor, _peak;
     private string? _rowsFor;
     private CancellationTokenSource? _export;
-    private PointerPressedEventArgs? _dragStart;
-    private Point _dragFrom;
+    private (PointerPressedEventArgs Press, Point At, object? Item, string[] Selected)? _dragStart;
 
     public MainWindow() : this(null) { }
 
@@ -763,29 +762,31 @@ internal sealed partial class MainWindow : Window
     {
         list.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            (_dragStart, _dragFrom) = (e, e.GetPosition(this));
-            _grabbed = list == SetlistBox ? MarkedIds() : [];
+            // BPM results can replace the row containers between press and
+            // movement. Hold the original item and selection, not the live row.
+            _dragStart = (e, e.GetPosition(this), (e.Source as Control)?.DataContext,
+                list == SetlistBox ? MarkedIds() : []);
         }, RoutingStrategies.Tunnel);
         list.AddHandler(PointerReleasedEvent, (_, _) => _dragStart = null, RoutingStrategies.Tunnel);
         list.AddHandler(PointerMovedEvent, async (_, e) =>
         {
             if (_dragStart is not { } start || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed)
                 return;
-            Point moved = e.GetPosition(this) - _dragFrom;
+            Point moved = e.GetPosition(this) - start.At;
             if (Math.Abs(moved.X) + Math.Abs(moved.Y) < 8)
                 return;
             var data = new DataTransfer();
-            switch ((start.Source as Control)?.DataContext)
+            switch (start.Item)
             {
                 case TuneItem tune: data.Add(DataTransferItem.Create(TuneFormat, tune.File)); break;
                 case SetlistRow row:
-                    var ids = _grabbed.Contains(row.Id) ? _grabbed : [row.Id];
+                    var ids = start.Selected.Contains(row.Id) ? start.Selected : [row.Id];
                     data.Add(DataTransferItem.Create(SetlistFormat, System.Text.Json.JsonSerializer.Serialize(ids)));
                     break;
                 default: return;
             }
             _dragStart = null;
-            await StartDrag(start, data);
+            await StartDrag(start.Press, data);
             Timeline.ShowDrop(null);
         }, RoutingStrategies.Tunnel);
     }

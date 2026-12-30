@@ -505,6 +505,9 @@ internal sealed partial class MainWindow
         int count = _document.Mix.Setlist.Count;
         if (!OverSetlist(e))
             return count;
+        // A pending refresh must not make a drop at the top look like a drop
+        // after the last row merely because containers are still unmeasured.
+        SetlistBox.UpdateLayout();
         double y = e.GetPosition(SetlistBox).Y;
         int place = count;
         for (int i = 0; i < count; i++)
