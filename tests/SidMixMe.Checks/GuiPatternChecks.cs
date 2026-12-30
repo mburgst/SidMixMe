@@ -18,7 +18,8 @@ internal static partial class GuiChecks
         string before = document.Snapshot;
         foreach (var (w, h) in new[] { (1024, 768), (1000, 660), (960, 600) })
         {
-            _window.ClientSize = new Size(w, h);
+            _window.Width = w;
+            _window.Height = h;
             Wait(0.15);
             timeline.Focus();
             Key(PhysicalKey.A, RawInputModifiers.Control | RawInputModifiers.Shift);
@@ -52,7 +53,8 @@ internal static partial class GuiChecks
             document.Undo();
             Check("undo removes one entire pattern", before == document.Snapshot);
         }
-        _window.ClientSize = size;
+        _window.Width = size.Width;
+        _window.Height = size.Height;
         Wait(0.15);
     }
 }

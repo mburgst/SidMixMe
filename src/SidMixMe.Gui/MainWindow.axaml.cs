@@ -439,11 +439,18 @@ internal sealed partial class MainWindow : Window
     private void ShowMenu(Clip? clip, double at)
     {
         var menu = new ContextMenu();
-        void Item(string text, Action act, string? key = null, bool on = true)
+        // Keep the entire first level within a small desktop work area.
+        ItemsControl Group(string title)
+        {
+            var group = new MenuItem { Header = title };
+            menu.Items.Add(group);
+            return group;
+        }
+        void Item(string text, Action act, string? key = null, bool on = true, ItemsControl? group = null)
         {
             var item = new MenuItem { Header = text, IsEnabled = on, InputGesture = key is null ? null : KeyGesture.Parse(key) };
             item.Click += (_, _) => act();
-            menu.Items.Add(item);
+            (group ?? menu).Items.Add(item);
         }
         bool snap = Timeline.SnapToBeat;
         Item("Play from here", () => { _document.Player.Stop(); _cursor = at; TogglePlay(); });
@@ -457,21 +464,22 @@ internal sealed partial class MainWindow : Window
             Item(clip.Mute ? "Mute off" : "Mute", () => _document.Edit(() => clip.Mute = !clip.Mute), "M");
             Item(clip.Solo ? "Solo off" : "Solo", () => _document.Edit(() => clip.Solo = !clip.Solo), "S");
             menu.Items.Add(new Separator());
-            Item("Cut off what is before", () => _document.Trim(clip, at, true, snap), "I");
-            Item("Cut off what is behind", () => _document.Trim(clip, at, false, snap), "O");
-            Item("Divide here", () => _document.Split(clip, at, snap), "D");
+            var edit = Group("Trim, loop and cues");
+            Item("Cut off what is before", () => _document.Trim(clip, at, true, snap), "I", group: edit);
+            Item("Cut off what is behind", () => _document.Trim(clip, at, false, snap), "O", group: edit);
+            Item("Divide here", () => _document.Split(clip, at, snap), "D", group: edit);
+            Item(clip.Loop is null ? "Loop 4 bars from here" : "Remove the loop", () => _document.ToggleLoop(clip, at, snap), "L", group: edit);
+            Item("Cue here, or remove it", () => _document.ToggleCue(clip, at, snap), "C", group: edit);
+            Item("A bar begins here", () => _document.SetBar(clip, at, snap), "B", clip.Bpm is not null, edit);
             Item("Automation patterns…", ShowPatterns(clip, at), "Ctrl+Shift+A");
-            Item(clip.Loop is null ? "Loop 4 bars from here" : "Remove the loop", () => _document.ToggleLoop(clip, at, snap), "L");
-            Item("Cue here, or remove it", () => _document.ToggleCue(clip, at, snap), "C");
-            Item("A bar begins here", () => _document.SetBar(clip, at, snap), "B", clip.Bpm is not null);
-            menu.Items.Add(new Separator());
-            Item("Blend in from the tune before", () => _document.BlendIn(clip), "X", before is not null);
-            Item("Hear the way in", () => Hear(clip), "P");
-            Item("Loop transition", () => HearLoop(clip), "Shift+P");
+            var blend = Group("Transition");
+            Item("Blend in from the tune before", () => _document.BlendIn(clip), "X", before is not null, blend);
+            Item("Hear the way in", () => Hear(clip), "P", group: blend);
+            Item("Loop transition", () => HearLoop(clip), "Shift+P", group: blend);
+            Item("Match the beat", () => _document.MatchLeader(clip), "H", !clip.ProtectTempo && clip.Bpm is not null && _document.Leader(clip) is not null, blend);
+            Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null, blend);
             Item("Tempo assistant…", () => TempoAssistant(clip));
-            Item("Match the beat", () => _document.MatchLeader(clip), "H", !clip.ProtectTempo && clip.Bpm is not null && _document.Leader(clip) is not null);
             Item("Original tempo", () => _document.ResetTempo(clip), "R", !MixDocument.HasOwnTempo(clip));
-            Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null);
             menu.Items.Add(new Separator());
             Item("Chip sound…", () => ShowSound(clip), "E");
             var colours = new MenuItem { Header = "Colour" };
