@@ -103,8 +103,13 @@ internal static class DeviceChecks
     {
         var speakers = new SimulatedDevice { Available = true, Headset = true };
         var usb = new SimulatedDevice { Available = true, Headset = true };
-        using var main = new Player(speakers) { Plan = plan };
-        using var cue = new Player(usb, main) { MonitorGain = 0.25f };
+        // The simulated devices consume frames only on Read. Time spent by
+        // the host decoding a SID or scheduling this test isn't a stalled
+        // device. The separate reconnect tests exercise the real watchdog.
+        long clock = 0;
+        long Now() => Interlocked.Read(ref clock);
+        using var main = new Player(speakers, milliseconds: Now) { Plan = plan };
+        using var cue = new Player(usb, main, Now) { MonitorGain = 0.25f };
         string? failure = null;
         cue.Stopped += error => Volatile.Write(ref failure, error);
         main.ConfigureOutput("speakers", 100);
@@ -112,17 +117,20 @@ internal static class DeviceChecks
         const double at = 0.25;
         main.Play(at);
         cue.PlayLoop(at, at + 0.5, plan);
-        bool opened = Wait(() => main.IsPlaying && cue.IsLooping && speakers.Selected == "speakers" && usb.Selected == "usb");
+        bool opened = Wait(() => main.IsPlaying && cue.IsLooping && speakers.Selected == "speakers" && usb.Selected == "usb"
+            && cue.Devices is { Count: 2 });
         float[] expected = speakers.Snapshot(), heard = usb.Snapshot();
         check("separate headphones play the transition at independent gain while the mix stays live", opened &&
             expected.Length > 4096 && heard.Length == expected.Length && expected.Skip(512).Any(v => v != 0) &&
             heard.Skip(512).SequenceEqual(expected.Skip(512).Select(x => x * 0.25f)));
         cue.Audition(MixChecks.Tune(beat: false), 0, C64Roms.None);
         speakers.Read(417);
+        Interlocked.Exchange(ref clock, 417 * 1000 / Player.SampleRate);
         check("browsing a SID does not restart or redirect the program output",
             Wait(() => cue.IsAuditioning && usb.Starts == 2 && main.Position > at)
             && speakers.Starts == 1 && speakers.Snapshot().AsSpan().StartsWith(expected.AsSpan(Math.Min(expected.Length, 834))));
         usb.Headset = false;
+        Interlocked.Exchange(ref clock, 510);
         cue.RefreshDevices();
         check("unplugging headphones stops and discards private audio with no speaker fallback",
             Wait(() => Volatile.Read(ref failure) is not null && !cue.IsAuditioning && usb.Selected is null)

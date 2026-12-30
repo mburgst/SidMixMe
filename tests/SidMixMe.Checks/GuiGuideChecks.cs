@@ -36,7 +36,8 @@ internal static partial class GuiChecks
         Check("all eight cues and the phrase picker fit in a compact editor",
             editor.Bounds.Width <= _window.ClientSize.Width && editor.Bounds.Height <= _window.ClientSize.Height &&
             editor.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Content is string).All(b => Inside(b, editor))
-            && Part<Button>(editor, "Hot7").IsEffectivelyVisible && Part<ComboBox>(editor, "PhraseList").ItemCount > 0);
+            && Part<Button>(editor, "Hot7").IsEffectivelyVisible
+            && Part<ComboBox>(editor, "PhraseList") is { ItemCount: > 0, PlaceholderText: "Choose a phrase" });
         Part<TextBox>(editor, "GuideTime").Text = "8.125";
         Part<TextBox>(editor, "HotName").Text = "Bass";
         Part<ComboBox>(editor, "HotColour").SelectedIndex = 5;

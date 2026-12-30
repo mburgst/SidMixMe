@@ -24,7 +24,7 @@ internal sealed partial class MainWindow
             int steps = list.SelectedIndex - history.Past;
             restore.IsEnabled = list.SelectedIndex >= 0 && steps != 0;
             detail.Text = steps == 0 ? "●  Current state. Pick a step to undo or redo several changes."
-                : $"{(steps < 0 ? "Undo" : "Redo")} {Math.Abs(steps)} change(s). You can return until your next edit.";
+                : $"{(steps < 0 ? "Undo" : "Redo")} {Math.Abs(steps)} {(Math.Abs(steps) == 1 ? "change" : "changes")}. You can return until your next edit.";
         }
         void Go()
         {

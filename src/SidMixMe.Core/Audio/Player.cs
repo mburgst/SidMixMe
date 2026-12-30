@@ -27,6 +27,7 @@ public sealed unsafe class Player : IDisposable
 
     private readonly Thread _thread;
     private readonly IAudioDevice _device;
+    private readonly Func<long> _milliseconds;
     // A separate cue player owns its own device, queue and sample clock. It
     // may never fall back to the main output, even during a reconnect.
     private readonly Player? _program;
@@ -50,9 +51,10 @@ public sealed unsafe class Player : IDisposable
 
     public Player() : this(new AudioDevice()) { }
 
-    internal Player(IAudioDevice device, Player? program = null)
+    internal Player(IAudioDevice device, Player? program = null, Func<long>? milliseconds = null)
     {
         _device = device;
+        _milliseconds = milliseconds ?? (() => Environment.TickCount64);
         _program = program;
         _thread = new Thread(Run) { IsBackground = true, Name = program is null ? "SidMixMe audio" : "SidMixMe headphones", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
@@ -199,7 +201,7 @@ public sealed unsafe class Player : IDisposable
                     Interlocked.Exchange(ref _peak, 0);
                     if (request is StopAll)
                     {
-                        idleAt = Environment.TickCount64;
+                        idleAt = _milliseconds();
                         Stopped?.Invoke(null);
                         continue;
                     }
@@ -236,7 +238,7 @@ public sealed unsafe class Player : IDisposable
                     // The device runs on in silence, so that the next start is quick.
                     if (!attached)
                         _wake.WaitOne();
-                    else if (id != _deviceId || !_wake.WaitOne((int)Math.Max(0, idleAt + IdleMilliseconds - Environment.TickCount64)))
+                    else if (id != _deviceId || !_wake.WaitOne((int)Math.Max(0, idleAt + IdleMilliseconds - _milliseconds())))
                     {
                         audio.Disconnect();
                         attached = false;
@@ -244,7 +246,7 @@ public sealed unsafe class Player : IDisposable
                     continue;
                 }
 
-                long now = Environment.TickCount64;
+                long now = _milliseconds();
                 if (now >= scanAt)
                 {
                     RefreshDevices();
@@ -303,7 +305,7 @@ public sealed unsafe class Player : IDisposable
                     if (reconnect) _reopened++;
                     attached = true;
                     start = reconnect = _waiting = false;
-                    movedAt = Environment.TickCount64;
+                    movedAt = _milliseconds();
                 }
                 _underruns = audio.Underruns;
                 if (_playing)
@@ -314,7 +316,7 @@ public sealed unsafe class Player : IDisposable
                         preview = null;
                         _buffer.Reset(false);
                         _playing = false;
-                        idleAt = Environment.TickCount64;
+                        idleAt = _milliseconds();
                         Stopped?.Invoke(null);
                     }
                 }
@@ -332,7 +334,7 @@ public sealed unsafe class Player : IDisposable
                 preview = null;
                 _buffer.Reset(false);
                 CloseTune();
-                idleAt = Environment.TickCount64;
+                idleAt = _milliseconds();
                 (_playing, _auditioning, _waiting) = (false, false, false);
                 Stopped?.Invoke(e.Message);
             }

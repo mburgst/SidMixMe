@@ -126,16 +126,24 @@ internal sealed partial class MainWindow
         var seconds = new TextBox { Name = "BlockSeconds", Text = "60", IsVisible = false, MaxLength = 4, PlaceholderText = "1 to 3600 seconds" };
         var pin = Choice("BlockPin", "Keep pins", "Pin positions in Best order", "Unpin positions");
         var level = Choice("BlockLevel", "Keep loudness choices", "Exclude from loudness matching", "Follow project loudness setting");
-        var hint = new TextBlock { Text = "Applies to the setlist only. Use Update mix to change the timeline.", TextWrapping = TextWrapping.Wrap };
+        const string guidance = "Applies to the setlist only. Use Update mix to change the timeline.";
+        var hint = new TextBlock { Text = guidance, TextWrapping = TextWrapping.Wrap };
         var apply = new Button { Content = "Apply", IsDefault = true, Classes = { "accent" } };
-        length.SelectionChanged += (_, _) => seconds.IsVisible = length.SelectedIndex == 3;
+        void Validate()
+        {
+            bool valid = length.SelectedIndex != 3 || (int.TryParse(seconds.Text, out int limit) && limit is >= 1 and <= 3600);
+            hint.Text = valid ? guidance : "Enter 1 to 3600 seconds of source music.";
+            hint.Foreground = Brush.Parse(valid ? Colours.Text : Colours.Warning);
+            apply.IsEnabled = valid;
+        }
+        length.SelectionChanged += (_, _) => { seconds.IsVisible = length.SelectedIndex == 3; Validate(); };
+        seconds.TextChanged += (_, _) => Validate();
         apply.Click += (_, _) =>
         {
             int cap = 0;
             if (length.SelectedIndex == 3 && (!int.TryParse(seconds.Text, out cap) || cap is < 1 or > 3600))
             {
-                hint.Text = "Enter 1 to 3600 seconds of source music.";
-                hint.Foreground = Brush.Parse(Colours.Warning);
+                Validate();
                 seconds.Focus();
                 return;
             }

@@ -41,7 +41,10 @@ public static class Beats
         {
             double tune = clip.ToTune(at);
             var (origin, tempo, until) = Grid(clip, tune);
-            double boundary = at + (until - tune);
+            // Cancel the identical source times first. Off a loop this keeps
+            // downbeats exact regardless of the visible window's start.
+            double offset = at - tune;
+            double boundary = offset + until;
             if (clip.Loop is { } loop && at < loop.To + (loop.Times - 1) * (loop.To - loop.From))
             {
                 double length = loop.To - loop.From;
@@ -56,7 +59,7 @@ public static class Beats
             }
             double beat = 60 / bpm;
             double number = Math.Ceiling((tune - origin) / beat - 1e-6);
-            double line = at + origin + number * beat - tune;
+            double line = offset + (origin + number * beat);
             if (line >= boundary - 1e-6 && boundary > at)
             {
                 at = boundary;
@@ -88,7 +91,7 @@ public static class Beats
         double beat = 60 / bpm;
         double snapped = origin + Math.Round((tune - origin) / beat) * beat;
         if (snapped > until || until - tune < Math.Abs(tune - snapped)) snapped = until;
-        return Math.Max(0, arranged + snapped - tune);
+        return Math.Max(0, (arranged - tune) + snapped);
     }
 
     /// <summary>

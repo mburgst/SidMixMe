@@ -97,8 +97,10 @@ internal sealed partial class MainWindow
         {
             filling = true;
             anchors.ItemsSource = (source.GridAnchors ?? []).Select(a => $"{a.At:0.###} s  ·  {a.Bpm:0.###} BPM").ToArray();
+            anchors.PlaceholderText = anchors.ItemCount > 0 ? "Choose an anchor" : "No anchors";
             remove.IsEnabled = false;
             choices = [.. BeatPhrase.In(source)];
+            phrases.PlaceholderText = choices.Length > 0 ? "Choose a phrase" : "No complete phrases";
             phrases.ItemsSource = choices.Select(p => $"{TimelineView.Clock(p.At, true)}   ·   {p.Bars} bars   ·   {p.Confidence:P0} grid confidence").ToArray();
             filling = false;
         }

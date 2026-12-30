@@ -41,6 +41,9 @@ internal static partial class GuiChecks
         Part<TextBox>(edit, "BlockSeconds").Text = "21";
         Part<ComboBox>(edit, "BlockPin").SelectedIndex = 1;
         Part<ComboBox>(edit, "BlockLevel").SelectedIndex = 1;
+        Wait(0.1);
+        Check("correcting a block length enables Apply again",
+            edit.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Apply").IsEnabled);
         Picture("57-block", edit);
         Activate(edit, "Apply");
         Check("one block edit sets pins, trim and level only for the two selected copies",
