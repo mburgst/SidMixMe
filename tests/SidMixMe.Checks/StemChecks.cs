@@ -74,7 +74,6 @@ internal static class StemChecks
             small.Status.RecordingBytes <= small.RecordingBudget &&
             ReferenceEquals(last, await small.Record(file, 1, 2)) && !ReferenceEquals(first, await small.Record(file, 1, 1)));
         await EngineChecks58.Run(check, Path.Combine(folder, "registers"));
-        await EngineChecks58.Run(check, Path.Combine(folder, "registers"));
     }
 
     private static void Priority(Action<string, bool> check)
