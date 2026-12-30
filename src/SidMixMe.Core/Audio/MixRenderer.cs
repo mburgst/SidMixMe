@@ -50,6 +50,58 @@ public sealed class MixRenderer(int sampleRate)
     private readonly float[] _ahead = new float[Limiter.Delay * 2];
     private long _next = -1;
 
+    // Export recovery uses the same block boundaries and continuation data as
+    // in-memory checkpoints. No source audio, device handles or references.
+    internal void SaveState(BinaryWriter writer)
+    {
+        writer.Write(_next);
+        _limiter.SaveState(writer);
+        writer.Write(_states.Count);
+        foreach (var ((id, tap), state) in _states)
+        {
+            writer.Write(id);
+            writer.Write(tap);
+            writer.Write(state.NextFrame);
+            writer.Write(state.Tracks);
+            for (int i = 0; i < 3 * Clip.TracksPerChip; i++) writer.Write(state.Gains[i]);
+            writer.Write(state.Grain);
+            writer.Write(state.Offset);
+            writer.Write(state.PreviousOffset);
+            writer.Write(state.Effects is not null);
+            if (state.Effects is not { } effects) continue;
+            writer.Write(state.Settings.Bass);
+            writer.Write(state.Settings.Mid);
+            writer.Write(state.Settings.Treble);
+            writer.Write(state.Settings.Filter);
+            effects.SaveState(writer);
+        }
+    }
+
+    internal void LoadState(BinaryReader reader, long next)
+    {
+        _next = reader.ReadInt64();
+        if (_next != next) throw new InvalidDataException("Invalid mixer position.");
+        _limiter.LoadState(reader);
+        int count = reader.ReadInt32();
+        if (count is < 0 or > 64) throw new InvalidDataException("Invalid mixer history.");
+        for (int n = 0; n < count; n++)
+        {
+            var key = (reader.ReadString(), reader.ReadInt32());
+            var state = new ClipState { NextFrame = reader.ReadInt64(), Tracks = reader.ReadInt32() };
+            for (int i = 0; i < 3 * Clip.TracksPerChip; i++) state.Gains[i] = reader.ReadSingle();
+            state.Grain = reader.ReadInt64();
+            state.Offset = reader.ReadDouble();
+            state.PreviousOffset = reader.ReadDouble();
+            if (reader.ReadBoolean())
+            {
+                state.Settings = new(reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble(), reader.ReadDouble());
+                state.Effects = new ClipEffects(sampleRate);
+                state.Effects.LoadState(reader);
+            }
+            _states.Add(key, state);
+        }
+    }
+
     // Export checkpoints contain mutable DSP history but no plan, audio or mapped files.
     // Normal playback never takes a copy. Echoes read at most 3 * 0.8 seconds behind.
     internal MixRenderer? Checkpoint()

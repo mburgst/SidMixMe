@@ -10,9 +10,13 @@ public static partial class AutoMix
     /// <summary>Use the actual transition engine on private copies. Trim, tempo
     /// curves, shorter fades, free fades and gaps all count in the duration.</summary>
     public static (double Seconds, TransitionRating[] Transitions) Estimate(IReadOnlyList<Clip> tunes, AutoMixOptions options, CancellationToken cancel = default)
+        => Estimate(tunes, options, cancel, options.TargetSeconds > 0 ? new Blend.PlanCache() : null);
+
+    internal static (double Seconds, TransitionRating[] Transitions) Estimate(IReadOnlyList<Clip> tunes,
+        AutoMixOptions options, CancellationToken cancel, Blend.PlanCache? cache)
     {
         if (tunes.Count == 0) return (0, []);
-        var mix = new Mix { Clips = Build(tunes, options, cancel).Clips };
+        var mix = new Mix { Clips = Plan(tunes, options, null, 0, cancel, cache).Clips };
         return (mix.Clips.Max(MixPlan.EndOf), [.. Blend.Transitions(mix).Select(pair => Rate(pair, options))]);
     }
 

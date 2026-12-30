@@ -33,7 +33,10 @@ internal sealed class TimelineView : Control
         CuePen = new(Cue, 1.2), CurveEdge = new(Brush.Parse("#C0101217"), 4.5), PointEdge = new(Brush.Parse("#101217"), 1.5);
     private static readonly Typeface Face = new("Inter, $Default");
 
-    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead, Pan, Range }
+    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead, Pan, Range, Marquee }
+    private Rect? _marquee;
+    private TimelineBlock? _dragGroup;
+    private bool _extend, _moved;
     private MixRange? _previewRange;
     private string? _rulerHint;
     private static readonly IBrush RangeFill = Brush.Parse("#254CB8FF");
@@ -141,7 +144,7 @@ internal sealed class TimelineView : Control
             EditMode.Bass or EditMode.Mid or EditMode.Treble => $"{mode}: click a tune's header to set a point, drag it to the bottom to take the {mode.ToString().ToLowerInvariant()} out, right-click removes it.",
             EditMode.Filter => "Filter: click a tune's header to set a point. Below the middle the treble goes, above it the bass. Right-click removes it.",
             EditMode.Loop => "Loop: drag across a voice, or across the header for the whole tune. Drag its edges and its end, right-click removes it.",
-            _ => "Drag tunes to place them and their edges to trim. Shift turns snapping off, Ctrl and the wheel zoom."
+            _ => "Ctrl-click to toggle tunes, Shift-click for a range or drag a box on empty space. Shift-drag bypasses snapping."
         });
     }
 
@@ -316,6 +319,8 @@ internal sealed class TimelineView : Control
         }
         if (_dropAt is double drop)
             context.DrawRectangle(LoopFill, LoopPen, new Rect(ToX(drop), LaneTop(_dropLane), 120, HeaderHeight));
+        if (_marquee is { } areaToSelect)
+            context.DrawRectangle(RangeFill, SelectedPen, areaToSelect);
         DrawRuler(context);
     }
 
@@ -362,7 +367,7 @@ internal sealed class TimelineView : Control
 
     private void DrawClip(DrawingContext context, Clip clip, Rect area, bool anySolo)
     {
-        bool selected = clip.Id == _document!.SelectedId;
+        bool selected = _document!.IsSelected(clip);
         ClipSound sound = _document.Stems.InspectTimeline(clip, out StemSet? original);
         if (original is { } stems)
         {
@@ -684,6 +689,8 @@ internal sealed class TimelineView : Control
         PointerPointProperties buttons = e.GetCurrentPoint(this).Properties;
         e.Handled = true;
         _pressed = at;
+        _moved = _extend = false;
+        _dragGroup = null;
         if (at.Y < RulerHeight)
         {
             double position = Math.Clamp(ToSeconds(at.X), 0, _document.Player.Plan.Length);
@@ -711,13 +718,31 @@ internal sealed class TimelineView : Control
 
         if (HitTest(at) is not { } hit)
         {
-            _document.Select(null);
-            if (buttons.IsRightButtonPressed)
-                MenuRequested?.Invoke(null, ToSeconds(at.X));
+            if (buttons.IsLeftButtonPressed && Mode == EditMode.Move)
+            {
+                _extend = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta | KeyModifiers.Shift)) != 0;
+                _anchor = ToSeconds(at.X);
+                Capture(e, Drag.Marquee);
+            }
+            else
+            {
+                _document.Select(null);
+                if (buttons.IsRightButtonPressed) MenuRequested?.Invoke(null, ToSeconds(at.X));
+            }
             return;
         }
         (Clip clip, int track, Rect strip) = hit;
-        _document.Select(clip);
+        if (Mode == EditMode.Move && buttons.IsLeftButtonPressed &&
+            (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
+        {
+            _document.ToggleSelection(clip);
+            return;
+        }
+        _extend = Mode == EditMode.Move && buttons.IsLeftButtonPressed && e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+        if (Mode == EditMode.Move && _document.IsSelected(clip) && _document.SelectionCount > 1)
+            _document.SelectMany(_document.Selection, clip, keepAnchor: true);
+        else if (!_extend)
+            _document.Select(clip);
         (_clip, _track) = (clip, track);
         (_voiceOf, _voice) = (clip.Id, track);
         InvalidateVisual();
@@ -755,7 +780,9 @@ internal sealed class TimelineView : Control
             Rect area = Area(clip);
             (_originalStart, _originalLane, _originalIn, _originalOut) = (clip.Start, clip.Lane, clip.In, clip.Out);
             _grabbed = ToSeconds(at.X) - clip.Start;
-            Capture(e, Math.Abs(at.X - area.X) <= Grip ? Drag.TrimLeft : Math.Abs(at.X - area.Right) <= Grip ? Drag.TrimRight : Drag.Clip);
+            Drag drag = Math.Abs(at.X - area.X) <= Grip ? Drag.TrimLeft : Math.Abs(at.X - area.Right) <= Grip ? Drag.TrimRight : Drag.Clip;
+            if (drag == Drag.Clip) _dragGroup = _document.SelectedBlock(clip);
+            Capture(e, drag);
         }
     }
 
@@ -763,10 +790,10 @@ internal sealed class TimelineView : Control
     {
         _drag = drag;
         _pointer = e.GetPosition(this);
-        if (drag is not (Drag.Playhead or Drag.Pan or Drag.Range))
+        if (drag is not (Drag.Playhead or Drag.Pan or Drag.Range or Drag.Marquee))
             _document!.Begin(drag switch
             {
-                Drag.Clip => "Move tune",
+                Drag.Clip => _dragGroup is null ? "Move tune" : "Move selection",
                 Drag.TrimLeft or Drag.TrimRight => "Trim tune",
                 Drag.Point => $"Edit {Mode.ToString().ToLowerInvariant()} curve",
                 _ => "Edit loop"
@@ -956,8 +983,10 @@ internal sealed class TimelineView : Control
     {
         if (_drag == Drag.None)
             return false;
-        bool edits = _drag is not (Drag.Playhead or Drag.Pan or Drag.Range);
+        bool edits = _drag is not (Drag.Playhead or Drag.Pan or Drag.Range or Drag.Marquee);
         _previewRange = null;
+        _marquee = null;
+        _dragGroup = null;
         InvalidateVisual();
         (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
         _edge.Stop();
@@ -969,6 +998,13 @@ internal sealed class TimelineView : Control
     private void DragTo(Point at)
     {
         bool snap = SnapToBeat && !_free;
+        if (_drag == Drag.Marquee)
+        {
+            _marquee = new Rect(new Point(Math.Min(ToX(_anchor), at.X), Math.Min(_pressed.Y, at.Y)),
+                new Point(Math.Max(ToX(_anchor), at.X), Math.Max(_pressed.Y, at.Y)));
+            InvalidateVisual();
+            return;
+        }
         if (_drag == Drag.Range)
         {
             double other = Math.Clamp(ToSeconds(at.X), 0, _document!.Player.Plan.Length);
@@ -993,13 +1029,21 @@ internal sealed class TimelineView : Control
         if (_clip is not { } clip || _drag != Drag.Point && Math.Abs(at.X - _pressed.X) < 3 && Math.Abs(at.Y - _pressed.Y) < 3)
             return;
 
+        if (!_moved && _extend && _dragGroup is null) _document!.Select(clip);
+        _moved = true;
         switch (_drag)
         {
             case Drag.Clip:
-                clip.Start = Math.Max(0, ToSeconds(at.X) - _grabbed);
-                if (snap)
-                    clip.Start = SnapStart(clip, clip.Start);
-                clip.Lane = LaneAt(at.Y - (_pressed.Y - LaneTop(_originalLane)) + HeaderHeight / 2);
+                if (_dragGroup is { Protected: true })
+                {
+                    Hint?.Invoke("Unlock the selected tunes and transitions first.");
+                    return;
+                }
+                double startAt = Math.Max(0, ToSeconds(at.X) - _grabbed);
+                if (snap) startAt = SnapStart(clip, startAt);
+                int lane = LaneAt(at.Y - (_pressed.Y - LaneTop(_originalLane)) + HeaderHeight / 2);
+                if (_dragGroup is not null) _dragGroup.Translate(startAt - _originalStart, lane - _originalLane);
+                else (clip.Start, clip.Lane) = (startAt, lane);
                 break;
             case Drag.TrimLeft:
             {
@@ -1116,13 +1160,14 @@ internal sealed class TimelineView : Control
     private double SnapStart(Clip clip, double start)
     {
         double length = MixPlan.EndOf(clip) - clip.Start, reach = 8 / _scale;
-        double[] marks = [0, Playhead, .. _document!.Mix.Clips.Where(c => c != clip).SelectMany(c => c.CuePoints.Where(q => q > c.In && q < c.Out).Select(q => MixDocument.PlaceOf(c, q)).Append(c.Start).Append(MixPlan.EndOf(c)))];
+        bool Other(Clip other) => other != clip && (_dragGroup is null || !_document!.IsSelected(other));
+        double[] marks = [0, Playhead, .. _document!.Mix.Clips.Where(Other).SelectMany(c => c.CuePoints.Where(q => q > c.In && q < c.Out).Select(q => MixDocument.PlaceOf(c, q)).Append(c.Start).Append(MixPlan.EndOf(c)))];
         // The clip takes hold with its start, its end and its cues.
         double[] holds = [0, length, .. clip.CuePoints.Where(c => c > clip.In && c < clip.Out).Select(c => MixDocument.PlaceOf(clip, c) - clip.Start)];
         double best = marks.SelectMany(m => holds.Select(h => m - h)).Where(m => m >= 0).MinBy(m => Math.Abs(m - start));
         if (Math.Abs(best - start) <= reach)
             return best;
-        double[] aligned = [.. _document.Mix.Clips.Where(c => c != clip).Select(c => Beats.Align(clip, start, c)).OfType<double>()];
+        double[] aligned = [.. _document.Mix.Clips.Where(Other).Select(c => Beats.Align(clip, start, c)).OfType<double>()];
         return aligned.Length == 0 ? start : Math.Max(0, aligned.MinBy(a => Math.Abs(a - start)));
     }
 
@@ -1173,9 +1218,18 @@ internal sealed class TimelineView : Control
         if (_drag == Drag.None)
             return;
         Drag done = _drag;
+        var target = _clip;
         (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
         _edge.Stop();
-        if (done == Drag.Range)
+        if (done == Drag.Marquee && _document is { } doc)
+        {
+            var selected = _extend ? doc.Selection.ToList() : [];
+            if (_marquee is { } box && (box.Width >= 3 || box.Height >= 3))
+                selected.AddRange(doc.Mix.Clips.Where(c => box.Intersects(Area(c))));
+            _marquee = null;
+            doc.SelectMany(selected);
+        }
+        else if (done == Drag.Range)
         {
             if (_previewRange is { } range && _document is { } document)
                 document.Edit(() => document.Mix.Range = range);
@@ -1183,7 +1237,16 @@ internal sealed class TimelineView : Control
             InvalidateVisual();
         }
         else if (done is not (Drag.Playhead or Drag.Pan))
+        {
+            if (_moved) _dragGroup?.KeepReviews(_document!.Mix);
             _document!.End();
+            if (!_moved && target is not null && done is Drag.Clip or Drag.TrimLeft or Drag.TrimRight)
+            {
+                if (_extend) _document.SelectThrough(target);
+                else if (_dragGroup is not null) _document.Select(target);
+            }
+        }
+        _dragGroup = null;
     }
 
     protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

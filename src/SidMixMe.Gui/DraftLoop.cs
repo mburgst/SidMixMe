@@ -12,6 +12,12 @@ internal sealed class DraftLoop : IDisposable
     private Mix _mix = new();
     private double _from, _to;
     private BeatClick? _click;
+    private ComparePoint? _cue;
+    private bool _match;
+    private CancellationTokenSource? _meter;
+    private long _since;
+    internal bool EightBars => _pass is { } pass && _cue is { BeatFrames: > 0 } cue &&
+        Interlocked.Read(ref pass.Written) - _since >= 32 * cue.BeatFrames && _last.Length > 0;
     private Player.PreviewPass? _pass;
     public bool Wrapped => _pass?.Wrapped == true;
     internal bool Ready => _pass is not null;
@@ -26,7 +32,17 @@ internal sealed class DraftLoop : IDisposable
     }
 
     public void Start(Mix mix, double from, double to, BeatClick? click = null)
+        => Begin(mix, from, to, click, null, false);
+
+    public void Compare(Mix mix, double from, double to, Clip incoming, bool match)
+        => Begin(mix, from, to, null, ComparePoint.For(incoming), match);
+
+    private void Begin(Mix mix, double from, double to, BeatClick? click, ComparePoint? cue, bool match)
     {
+        _meter?.Cancel();
+        _cue = cue;
+        _match = match;
+        _since = _pass is null ? 0 : Interlocked.Read(ref _pass.Written);
         _from = Math.Max(0, from);
         _to = Math.Min(AutoMix.Duration(mix.Clips), to);
         if (_to - _from < 0.05) { Stop(); Status?.Invoke("This selection is too short to loop."); return; }
@@ -61,6 +77,12 @@ internal sealed class DraftLoop : IDisposable
         if (sounds.Any(c => c.Sound is null))
         {
             _last = [];
+            if (_cue.HasValue && _pass is not null)
+            {
+                Status?.Invoke("Preparing comparison · continuing previous loop…");
+                _since = Interlocked.Read(ref _pass.Written);
+                return;
+            }
             if (_pass is not null || _document.Monitor.IsPlaying || _document.Monitor.IsAuditioning)
                 _document.Monitor.Stop();
             _pass = null;
@@ -71,13 +93,49 @@ internal sealed class DraftLoop : IDisposable
         _last = [.. sounds.Select(s => s.Sound)];
         int index = 0;
         var plan = MixPlan.Create(_mix, _ => sounds[index++]);
-        _pass = _document.Monitor.Preview(_pass, _from, _to, plan, _click);
+        _meter?.Cancel();
+        _pass = _document.Monitor.Preview(_pass, _from, _to, plan, _click, _cue);
         Status?.Invoke($"Loop  {TimelineView.Clock(_from, true)} – {TimelineView.Clock(_to, true)}");
+        if (_match && sounds.All(s => s.IsFinal)) _ = MatchLevel(plan, _meter = new());
+    }
+
+    private async Task MatchLevel(MixPlan plan, CancellationTokenSource work)
+    {
+        // Meter only the local handover, never the entire preceding mix. The
+        // preview uses a private gain, and a pending meter cannot affect a new edit.
+        long start = (long)(_from * Player.SampleRate), end = (long)(_to * Player.SampleRate);
+        if (_cue is { } cue) start = Math.Max(start, cue.Entry - 2 * Player.SampleRate);
+        end = Math.Min(end, start + 12 * Player.SampleRate);
+        try
+        {
+            double db = await Task.Run(() =>
+            {
+                var meter = new MasterCheck();
+                var renderer = new MixRenderer(Player.SampleRate);
+                var block = new float[4096];
+                for (long at = start; at < end; at += block.Length / 2)
+                {
+                    work.Token.ThrowIfCancellationRequested();
+                    var samples = block.AsSpan(0, 2 * (int)Math.Min(end - at, block.Length / 2));
+                    renderer.Render(plan, at, samples);
+                    meter.Add(samples, renderer.TakeMinimumGain());
+                }
+                return Math.Clamp(meter.Finish().GainDb(-18), -12, 6);
+            }, work.Token);
+            if (work.IsCancellationRequested || !Active || _pass is null) return;
+            var balanced = plan.PreviewGain(Math.Pow(10, db / 20));
+            _document.Monitor.Preview(_pass, _from, _to, balanced, _click, _cue);
+            Status?.Invoke($"Preview level {db:+0.0;-0.0;0} dB");
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception e) { if (!work.IsCancellationRequested) Status?.Invoke(e.Message); }
+        finally { if (_meter == work) _meter = null; work.Dispose(); }
     }
 
     public void Stop()
     {
         if (!_timer.IsEnabled) return;
+        _meter?.Cancel();
         _timer.Stop();
         _document.Monitor.Stop();
         _pass = null;

@@ -18,12 +18,14 @@ internal sealed class PlaybackBuffer(int frames)
         _active.Invalidate();
     }
 
-    internal void Fill(MixPlan plan, PlaybackLoop? loop, long frame, Span<float> stereo)
+    internal void Fill(MixPlan plan, PlaybackLoop? loop, long frame, Span<float> stereo,
+        PlaybackLoop? previousRange = null, long previousFrame = 0)
     {
-        bool change = _last is not null && _last != plan;
+        bool change = _last is not null && (_last != plan || previousRange is not null);
         if (change)
         {
-            Render(_active, _last!, loop, frame, _old.AsSpan(0, stereo.Length));
+            Render(_active, _last!, previousRange ?? loop, previousRange.HasValue ? previousFrame : frame,
+                _old.AsSpan(0, stereo.Length));
             (_active, _spare) = (_spare, _active);
             _active.Invalidate();
         }

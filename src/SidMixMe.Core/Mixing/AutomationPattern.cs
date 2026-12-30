@@ -14,6 +14,17 @@ internal sealed class BeatSpan
     public int Count => _edges.Length - 1;
     private BeatSpan(double[] edges) => _edges = edges;
 
+    internal BeatSpan? MapTo(Clip clip, Clip other)
+    {
+        var a = new TimeMap(clip.Speed, clip.Tempo);
+        var b = new TimeMap(other.Speed, other.Tempo);
+        double delta = clip.Start - a.ToHeard(clip.In) - other.Start + b.ToHeard(other.In);
+        double[] edges = [.. _edges.Select(t => b.ToArranged(delta + a.ToHeard(t)))];
+        if (edges[0] < other.In - 1e-6 || edges[^1] > other.Out + 1e-6 ||
+            delta + a.ToHeard(Start) < b.ToHeard(other.In) - 1e-6) return null;
+        return new(edges);
+    }
+
     public static BeatSpan? From(Clip clip, double position, int count)
     {
         if (count is < 1 or > 128) return null;
@@ -42,7 +53,7 @@ internal sealed class BeatSpan
     }
 }
 
-internal sealed record AutomationPattern(string Name, PatternLane Lane, int Beats, CurvePoint[][] Lines)
+internal sealed partial record AutomationPattern(string Name, PatternLane Lane, int Beats, CurvePoint[][] Lines)
 {
     public static readonly AutomationPattern[] BuiltIns =
     [
@@ -80,7 +91,10 @@ internal sealed record AutomationPattern(string Name, PatternLane Lane, int Beat
                     last = p.At;
                 }
             }
-            return true;
+            return Enum.IsDefined(Effect) && (Effect == PatternEffect.Curves || Lane == PatternLane.Voices) &&
+                (Extra is null || Extra.Length <= 6 &&
+                Extra.All(p => p is { Extra: null, Valid: true } && p.Beats == Beats) &&
+                Extra.Select(p => p.Lane).Append(Lane).Distinct().Count() == Extra.Length + 1);
         }
     }
 
@@ -94,7 +108,7 @@ internal sealed record AutomationPattern(string Name, PatternLane Lane, int Beat
         _ => []
     };
 
-    public static AutomationPattern? Capture(Clip clip, PatternLane lane, BeatSpan span)
+    public static AutomationPattern? Capture(Clip clip, PatternLane lane, BeatSpan span, int chip = 0)
     {
         var curves = lane == PatternLane.Tempo ? [Blend.OwnTempo(clip)] : Targets(clip, lane);
         CurvePoint[] Read(Curve curve)
@@ -105,15 +119,16 @@ internal sealed record AutomationPattern(string Name, PatternLane Lane, int Beat
                     .Select(p => p with { At = span.Fraction(p.At) }),
                 new(1, curve.At(span.End, neutral))];
         }
-        var result = new AutomationPattern("Clipboard", lane, span.Count, [.. curves.Take(3).Select(Read)]);
+        var result = new AutomationPattern("Clipboard", lane, span.Count,
+            [.. curves.Skip(lane == PatternLane.Voices ? Math.Max(0, chip - 1) * 3 : 0).Take(3).Select(Read)]);
         return result.Valid ? result : null;
     }
 
     public string? Problem(Clip clip, BeatSpan span)
     {
         if (!Valid) return "This pattern is invalid.";
-        if (Lane == PatternLane.Voices && clip.Tracks.Count < 3) return "This tune needs three voices.";
-        if (Lane != PatternLane.Tempo) return null;
+        if (clip.Tracks.Count < 3 && Parts.Any(p => p.Lane == PatternLane.Voices)) return "This tune needs three voices.";
+        if (Lane != PatternLane.Tempo && Extra?.Any(p => p.Lane == PatternLane.Tempo) != true) return null;
         if (clip.ProtectTempo) return "Disable original tempo protection before applying a tempo curve.";
         if (new[] { clip.FadeIn, clip.FadeOut }.Any(f => f?.Tempo is { } g &&
             g.From <= span.End + 0.005 && g.To >= span.Start - 0.005))
@@ -124,18 +139,25 @@ internal sealed record AutomationPattern(string Name, PatternLane Lane, int Beat
     public void Paste(Clip clip, BeatSpan span, bool reverse)
     {
         if (Problem(clip, span) is string message) throw new InvalidOperationException(message);
-        foreach (var (index, curve) in Targets(clip, Lane).Index())
+        Apply(clip, span, reverse, new(), false);
+    }
+
+    private static void Write(Curve curve, PatternLane lane, BeatSpan span, bool reverse, CurvePoint[] line,
+        double strength, double left, double right)
+    {
+        double neutral = lane == PatternLane.Filter ? 0 : 1;
+        var points = line.Select(point =>
         {
-            // Short ramps restore the previous curve on either side. Never erase
-            // an adjacent edit, even one closer than the ramp length.
-            double from = span.Start, to = span.End, neutral = Lane == PatternLane.Filter ? 0 : 1;
-            double left = Math.Max(0, from - 0.005), right = Math.Min(clip.ArrangedLength, to + 0.005);
-            double a = curve.At(left, neutral), b = curve.At(right, neutral);
-            curve.Points.RemoveAll(p => p.At >= from && p.At <= to);
-            if (left < from && !curve.Points.Exists(p => p.At >= left && p.At < from)) curve.Add(left, a);
-            if (right > to && !curve.Points.Exists(p => p.At <= right && p.At > to)) curve.Add(right, b);
-            foreach (var point in Lines[index % Lines.Length])
-                curve.Add(span.At(reverse ? 1 - point.At : point.At), point.Value);
-        }
+            double at = span.At(reverse ? 1 - point.At : point.At);
+            return new CurvePoint(at, strength == 1 ? point.Value : double.Lerp(curve.At(at, neutral), point.Value, strength));
+        }).OrderBy(p => p.At).ToArray();
+        // Short ramps restore the previous curve on either side. Never erase
+        // an adjacent edit, even one closer than the ramp length.
+        double from = span.Start, to = span.End;
+        double a = curve.At(left, neutral), b = curve.At(right, neutral);
+        curve.Points.RemoveAll(p => p.At >= from && p.At <= to);
+        if (left < from && !curve.Points.Exists(p => p.At >= left && p.At < from)) curve.Add(left, a);
+        if (right > to && !curve.Points.Exists(p => p.At <= right && p.At > to)) curve.Add(right, b);
+        foreach (var point in points) curve.Add(point.At, point.Value);
     }
 }

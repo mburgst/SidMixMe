@@ -1,4 +1,5 @@
 using System.Text;
+using System.Security.Cryptography;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
 
@@ -113,29 +114,66 @@ internal sealed class ExportFiles : IDisposable
                 all.Add(Path.ChangeExtension(first, Path.GetExtension(target)));
         return [.. all];
     }
-    internal readonly record struct Stamp(long Length, DateTime Written)
+    internal readonly record struct Stamp(long Length, DateTime Written, string? Digest = null)
     {
-        public static Stamp? Read(string path)
+        public static Stamp? Read(string path, bool hash = false, Action? poll = null)
         {
             var file = new FileInfo(path);
-            return file.Exists ? new(file.Length, file.LastWriteTimeUtc) : null;
+            if (!file.Exists) return null;
+            return new(file.Length, file.LastWriteTimeUtc, hash ? Convert.ToHexString(Hash(path, poll)) : null);
         }
 
-        public static Stamp? OfOutput(string path) => Directory.Exists(path)
-            ? new(new DirectoryInfo(path).EnumerateFiles().Sum(f => f.Length), Directory.GetLastWriteTimeUtc(path))
-            : Read(path);
+        private static byte[] Hash(string path, Action? poll)
+        {
+            using var input = File.OpenRead(path);
+            if (poll is null) return SHA256.HashData(input);
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            Span<byte> block = stackalloc byte[16384];
+            while (true)
+            {
+                poll();
+                int count = input.Read(block);
+                if (count == 0) return hash.GetHashAndReset();
+                hash.AppendData(block[..count]);
+            }
+        }
+
+        public static Stamp? OfOutput(string path, bool hash = true, Action? poll = null)
+        {
+            if (!Directory.Exists(path)) return Read(path, hash, poll);
+            var folder = new DirectoryInfo(path);
+            if (folder.EnumerateDirectories().Any()) return null;
+            using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            long total = 0;
+            foreach (var file in folder.EnumerateFiles().OrderBy(f => f.Name, StringComparer.Ordinal))
+            {
+                if (file.LinkTarget is not null) return null;
+                total += file.Length;
+                if (!hash) continue;
+                digest.AppendData(Encoding.UTF8.GetBytes(file.Name + "\0"));
+                digest.AppendData(Hash(file.FullName, poll));
+            }
+            return new(total, folder.LastWriteTimeUtc, hash ? Convert.ToHexString(digest.GetHashAndReset()) : null);
+        }
+
+        // Jobs saved before 0.5.9 have only size and mtime.
+        internal bool Matches(string path, Action? poll = null) => Matches(OfOutput(path, Digest is not null, poll));
+        internal bool Matches(Stamp? actual) => actual is { } stamp && Length == stamp.Length && Written == stamp.Written &&
+            (Digest is null || Digest == stamp.Digest);
     }
     private readonly Stamp? _original;
+    internal Stamp? Original => _original;
 
     internal ExportFiles(string path, AudioExportOptions options, IReadOnlyDictionary<string, Stamp>? previous = null,
-        Action<Dictionary<string, Stamp>>? ready = null)
+        Action<Dictionary<string, Stamp>>? ready = null, Action? poll = null)
     {
         _ready = ready;
         _destination = Path.GetFullPath(path);
-        _original = Stamp.Read(_destination);
+        _original = Stamp.Read(_destination, hash: true, poll);
         bool Completed(string target)
         {
-            if (previous is null || !previous.TryGetValue(target, out Stamp saved) || Stamp.OfOutput(target) != saved)
+            if (previous is null || !previous.TryGetValue(target, out Stamp saved)
+                || !(target == _destination ? saved.Matches(_original) : saved.Matches(target, poll)))
                 return false;
             _kept[target] = saved;
             return true;
@@ -236,9 +274,15 @@ internal sealed class ExportFiles : IDisposable
         return text.ToString();
     }
 
-    internal void Finish(Clip[] order, AudioTags tags, CancellationToken token)
+    internal void Finish(Clip[] order, AudioTags tags, CancellationToken token, Action? wait = null)
     {
-        token.ThrowIfCancellationRequested();
+        void Checkpoint()
+        {
+            token.ThrowIfCancellationRequested();
+            wait?.Invoke();
+            token.ThrowIfCancellationRequested();
+        }
+        Checkpoint();
         string cue = Path.Combine(_folder, "chapters.cue"), list = Path.Combine(_folder, "chapters.txt");
         var publish = new List<(string Source, string Destination)>();
         if (_cue is not null && !_kept.ContainsKey(_cue))
@@ -263,21 +307,29 @@ internal sealed class ExportFiles : IDisposable
             var outputs = new Dictionary<string, Stamp>(_kept);
             foreach (var (source, target) in publish.Append((Main, _destination)))
                 if (!outputs.ContainsKey(target))
-                    outputs[target] = Stamp.OfOutput(source) ?? throw new IOException("An export file is missing.");
+                    outputs[target] = Stamp.OfOutput(source, poll: Checkpoint) ?? throw new IOException("An export file is missing.");
             _ready(outputs);
         }
+        // Keep even the side files private while checking potentially large
+        // existing outputs. A pause here must not expose a half-published set.
+        Checkpoint();
+        if (_kept.Any(p => p.Key != _destination && !p.Value.Matches(p.Key, Checkpoint)) ||
+            Stamp.Read(_destination, hash: true, Checkpoint) != _original)
+            throw new IOException("The destination changed during export. Choose a new filename.");
+        Checkpoint();
         var moved = new List<(string Source, string Destination)>();
         try
         {
             foreach (var (source, target) in publish)
             {
+                token.ThrowIfCancellationRequested();
                 if (target == _tracks) Directory.Move(source, target);
                 else File.Move(source, target);
                 moved.Add((source, target));
             }
-            token.ThrowIfCancellationRequested();
-            if (Stamp.Read(_destination) != _original || _kept.Any(p => Stamp.OfOutput(p.Key) != p.Value))
+            if (Stamp.Read(_destination) is { } current ? !current.Matches(_original) : _original.HasValue)
                 throw new IOException("The destination changed during export. Choose a new filename.");
+            token.ThrowIfCancellationRequested();
             if (!_kept.ContainsKey(_destination)) File.Move(Main, _destination, overwrite: _original.HasValue);
         }
         catch

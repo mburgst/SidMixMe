@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.8**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.9**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -99,6 +99,17 @@ Press F2 in the search results, right-click a tune or choose **…** to pick a s
 Use **Listen** to try the songs and **Use song** to choose one for the next preview or
 addition. Its number appears beside the title.
 
+Open **Collections…** from **Filter** or press **Ctrl+Shift+F**. Choose a
+song, create a crate, tick its membership and use **Save song**. You can
+rate each subtune separately, write notes and add comma-separated tags.
+The card records how often and when you added that song. These details
+stay on this computer and follow the file path and song number.
+
+For a smart playlist, set a search and filters such as 120–135 BPM, four
+stars or **Never used**. Enter a name in **Tune filters** and choose
+**Apply**. Reopen it from **Collections** to search with those rules again.
+Deleting a crate leaves the SID files and your ratings intact.
+
 BPM and key filters use analysed songs. Each filtered search checks up to 200
 unanalysed matches in the background. Choose **Analyse more** for the next 200.
 **Prev** and **Next** move through results in pages of 400 tunes.
@@ -114,6 +125,9 @@ time remaining and errors, or to pause, resume or stop. On restart an unfinished
 scan rechecks the folder, retaining a paused state. The file counter starts over,
 but matching measurements are reused from the content cache. A new scan also
 picks up changes, including replacements with the same file size and timestamp.
+The new index groups songs by file and loads detail records on demand.
+Run a scan to populate it after upgrading. Older analysis files lack a
+machine identifier and remain separate.
 
 ### Find a tune between two others
 
@@ -146,6 +160,11 @@ The heading shows **Grid** while the player looks for the beat and key,
 then **Details** while it measures loudness, sections and oscillator roles.
 You can organise the setlist and drag tunes to the timeline during analysis.
 Making the mix waits for the full results. A measured tune can skip both stages.
+On a long uncached recording, ≈ marks an early estimate from the first 30
+seconds. Grid detection uses up to 90 seconds while recording continues
+in the same player. Manual tempo corrections take precedence. Setlist
+estimates and duration trials reuse matching transitions, checking changes
+to timing, neighbours, locks and project options.
 
 To try a replacement, select one row and press **Shift+F3**. Compare the
 incoming and outgoing transitions, listen to each original and alternative
@@ -266,6 +285,24 @@ tunes or set cues, and **Voices** for the song, chip sound and individual voice 
 For tunes with extra voices, scroll vertically with Alt + mouse wheel or use V and Shift+V
 in Volume or Loop mode. Enlarging the window brings the sections back together.
 
+### Work with a group
+
+Choose **Move** (1). Ctrl-click individual tunes, Shift-click a range or
+drag a box from empty space. Ctrl+A selects all and Esc clears the group.
+Drag the group, nudge it with the arrows or use Ctrl+Up/Down to change
+lanes. Right-click for group locking. Ctrl+D copies the block to the end
+of the timeline with internal transitions, curves and attached markers.
+The copies are independent of the setlist. Delete removes the group.
+Shift+Delete also closes a gap after a consecutive selection up to the
+next protected tune or transition.
+
+Press **Shift+L** on one tune to open **Loop assistant**. Compare passages
+of 2, 4, 8, 16 or 32 bars. The ranking considers beat spacing, repeating
+sections, changes in the voices and volume, and Loop cues. Check the
+return with **Hear seam**. A high score cannot guarantee a clean splice.
+Choose the play count and whether to shift following tunes, then apply
+the loop in one undo step.
+
 ### Tempo and transitions
 
 Click **Tempo…** or right-click a tune and open **Tempo assistant…**.
@@ -312,9 +349,20 @@ or the first available beat. A complete selection must fit before the end.
 filter over eight, **Breakdown** fades three voices in turn, **Stutter**
 gates the volume and **Slow Down** draws a tempo ramp.
 
+Try **Melody Only** to fade the backing voices, **Bass Drop** to cut and
+restore the bass, or **Energy Rise** for volume, filter and tempo together.
+**Drum Loop** repeats the first beat and ducks the accompaniment. **Echo
+Break** repeats a fragment at decreasing volume. For **Voice Exchange**,
+select the incoming tune and a passage entirely inside the overlap.
+Use **Amount** to mix the curves with the existing automation. For a loop
+it controls ducking or decay. Choose a chip or oscillator for voice edits.
+Reopen the dialog to **Bypass** or **Enable** a pattern on this tune. If
+later edits conflict, those changes are kept and the toggle is refused.
+
 Choose a lane and **Copy** to capture your own shape over the chosen
-number of beats. Voices copies the first SID's three oscillator curves
-and pastes them on each chip. Name the copy and use **Save copy** to keep
+number of beats. **All curves** combines lanes. Voice copies use the
+chosen SID, or the first SID for **All chips**, and omit the residual
+track. Name the copy and use **Save copy** to keep
 it locally for other projects. Open another tune, select the clipboard
 or a saved pattern, then change the length or tick **Reverse**. The tune's
 beat grid, including timing anchors, sets the spacing. **Hear** loops a
@@ -400,7 +448,12 @@ frequencies and **Echo Out** lets the previous tune trail away. The scores
 describe timing, key, level and overlap. Two styles can have the same score
 and sound very different.
 
-Choose **Loop** and switch rows to compare. **Apply** commits one edit.
+Choose **Loop** and switch rows to compare. Press A for the original or
+B for the last alternative. A short crossfade preserves playback as the
+position switches by beat, or by relative loop position without a grid.
+With a grid you can switch automatically every eight bars. **Match level**
+adjusts only the preview, using a short excerpt near the handover. The
+same controls are available in the transition editor. **Apply** commits one edit.
 **Find bridge…** is available for adjacent linked tunes in setlist order.
 It opens the two-sided bridge search. A chosen bridge goes into the setlist
 first. Restore project defaults on a custom handover before splitting the pair.
@@ -527,8 +580,14 @@ the current export in memory. Rendering shared with playback may continue.
 source files in place. Choose **Save queue and quit** to keep unfinished jobs.
 On the next start, including after an interruption, choose **Restore** for one job
 or **Restore all**. Closing the queue leaves interrupted jobs for later.
-An interrupted file is encoded again from the beginning. Formats already published
-by the job with matching size and timestamp are kept. If a target has changed,
+When space permits, the persistent queue saves a verified audio prefix and
+mixer state about every 12 seconds of audio. WAV restores the prefix into a
+fresh file. FLAC and MP3 re-encode that audio without synthesising it again.
+Formats share one render. A changed input, incompatible engine or damaged
+checkpoint can require a fresh render. Allow up to eight additional bytes
+per stereo frame for recovery. Cancel, discard or finish to free this space.
+The queue checks staged outputs and keeps checksums for published files.
+Select **Verify** on a completed job to check it again. If a target has changed,
 choose another filename. The queue remembers up to 50 completed jobs with their
 active time, combined size and result. **Clear finished** removes finished entries
 from the list and keeps the files.
@@ -649,6 +708,10 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   any errors and the cache limit (1–50 GiB, default 20 GiB). The counts cover distinct
   renderings, including originals and tempo or pitch changes. Files in use may temporarily
   exceed the limit. The cache lives in `SidMixMe/cache` below the local application data.
+  **Manage cache…** shows usage by type. Clear unused tracks, register
+  recordings, analysis, loudness reports or mixer checkpoints separately.
+  Personal grids, collections and queued recovery files are protected.
+  Missing or corrupt entries are rebuilt when needed.
   The variable `SIDMIXME_DIR` moves that folder. Zooming out on a long mix uses
   lower-resolution peaks for the visible waveforms. The audio itself is unchanged.
   Render workers prioritise the current and next tunes and auditions, then
@@ -711,21 +774,23 @@ The following checks use synthetic tunes unless a collection or tunes are suppli
 dotnet run --project tests/SidMixMe.Checks -c Release -- --review artifacts/review/local  # one build for the full review
 dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
 dotnet run --project tests/SidMixMe.Checks -c Release -- --benchmark         # fixed synthetic analysis and WAV export
+dotnet run --project tests/SidMixMe.Checks -c Release -- --index-benchmark   # 10k, 50k and 100k synthetic songs
 dotnet run --project tests/SidMixMe.Checks -c Release -- --setlist <folder>  # setlist and transitions without a sound device
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
 dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes>  # a whole mix of real tunes, with times
 dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # write replay against the full C64 player
 ```
 
-For a repeatable comparison with 0.5.7, copy just the 0.5.8 test files
-`PerformanceChecks.cs` and `Program.cs` into a separate checkout of that
-tag under `tests/SidMixMe.Checks`. Use the same native libraries, .NET
+For a repeatable comparison with 0.5.8, run each version's own
+`--benchmark` in a separate checkout. Use the same native libraries, .NET
 runtime and machine for both runs. Run `--benchmark` on an idle system
 several times. It reports wall time and process CPU time in milliseconds,
 managed allocations and peak working set in bytes, and the SHA-256 of
 decoded PCM samples. Analysis covers 120 seconds of synthetic pulses
 after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
+The separate index benchmark times opening and filtering a generated
+index, excluding application startup, source validation and audio analysis.
 
 For a release review, `--review <folder>` runs `core`, `mix`, `setlist` and
 `gui` in order. Append the names to run just those checks, for example

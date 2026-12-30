@@ -10,6 +10,21 @@ namespace SidMixMe.Audio;
 internal sealed class ExportReuse
 {
     private static readonly ConditionalWeakTable<StemService, History> Histories = new();
+    internal static (int Levels, int Points) Count(StemService stems)
+    {
+        if (!Histories.TryGetValue(stems, out var history)) return default;
+        lock (history.Gate) return (history.Levels.Count, history.Points.Count);
+    }
+
+    internal static void Clear(StemService stems, bool levels)
+    {
+        if (!Histories.TryGetValue(stems, out var history)) return;
+        lock (history.Gate)
+        {
+            if (levels) history.Levels.Clear();
+            else history.Points.Clear();
+        }
+    }
     private sealed class History
     {
         internal readonly Lock Gate = new();

@@ -47,7 +47,11 @@ public sealed class SidRecording
         HasOpl = HasOpl
     };
 
-    public static SidRecording Record(byte[] sid, int song, double seconds, C64Roms roms, CancellationToken cancel = default)
+    public static SidRecording Record(byte[] sid, int song, double seconds, C64Roms roms, CancellationToken cancel = default) =>
+        Record(sid, song, seconds, roms, cancel, null);
+
+    internal static SidRecording Record(byte[] sid, int song, double seconds, C64Roms roms, CancellationToken cancel,
+        Action<SidRecording>? progress)
     {
         cancel.ThrowIfCancellationRequested();
         if (sid.Length == 0 || !double.IsFinite(seconds) || seconds <= 0)
@@ -63,24 +67,40 @@ public sealed class SidRecording
         for (int i = 0; i < chips.Length; i++)
             chips[i] = SidPlayback.ModelOf(player, i);
 
-        // Keep the entire last block for analysis. Rendering applies the exact end cycle.
-        while (player.Clock < end)
+        // Snapshot the growing bus log, never the player. The emulation continues
+        // from the same clock, including the end of the last block at each cut.
+        void RunTo(long until)
         {
+            while (player.Clock < until)
+            {
+                cancel.ThrowIfCancellationRequested();
+                SidPlayback.Step(player);
+            }
             cancel.ThrowIfCancellationRequested();
-            SidPlayback.Step(player);
         }
-        cancel.ThrowIfCancellationRequested();
-        return new SidRecording
+        SidRecording Snapshot(long until) => new()
         {
             Writes = [.. builder.Writes],
             CpuHz = hz,
             StartCycle = start,
-            EndCycle = end,
+            EndCycle = until,
             Chips = chips,
             Songs = tune.Songs,
             Song = player.Song,
             HasOpl = player.InstalledOpl
         };
+        if (progress is not null)
+        {
+            foreach (int duration in new[] { 30, TuneAnalysis.GridSeconds })
+            {
+                long cut = start + (long)Math.Round(duration * hz, MidpointRounding.AwayFromZero);
+                if (cut >= end) break;
+                RunTo(cut);
+                progress(Snapshot(cut));
+            }
+        }
+        RunTo(end);
+        return Snapshot(end);
     }
 
     /// <summary>Renders the voices of a mask (bit 0 is voice 1) of one chip.</summary>

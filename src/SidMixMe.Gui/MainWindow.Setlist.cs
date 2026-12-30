@@ -222,8 +222,9 @@ internal sealed partial class MainWindow
 
     private void AddToSetlist(string file, int? index)
     {
-        if (_document.AddToSetlist(file, index, _settings.Songs.GetValueOrDefault(file)) is not { } clip)
+        if (_document.AddToSetlist(file, index, BrowserSong(file)) is not { } clip)
             return;
+        if (_settings.Library.Unused) Search();
         MarkListed(clip.Id);
         int count = _document.Mix.Setlist.Count;
         Say($"{clip.Title} added to the setlist. {(count == 1 ? "Double-click another tune to add it." : $"Press {MakeMixButton.Content} to blend the tunes.")}");
@@ -407,7 +408,11 @@ internal sealed partial class MainWindow
 
     private static readonly IBrush[] RatingColours =
         [Brushes.Transparent, Brush.Parse(Colours.Soft), Brush.Parse(Colours.Bad), Brush.Parse(Colours.Warning), Brush.Parse("#5FD38D")];
-    private (string Id, int Song, double Length, int? Limit, double? Bpm, string? Key, TuneAnalysis? Analysis, double Beat, bool Skip, bool Grid, HotCue[]? Hot, BeatAnchor[]? Anchors)[] _estimated = [];
+    private readonly Blend.PlanCache _estimateCache = new();
+    private readonly record struct EstimateInput(string Id, int Song, double Length, int? Limit, double? Bpm,
+        string? Key, TuneAnalysis? Analysis, double Beat, bool Skip, bool Grid, HotCue[]? Hot, BeatAnchor[]? Anchors,
+        double In, int? TempoLimit, bool ProtectTempo, double Speed, double Gain, TransitionSettings? Transition);
+    private EstimateInput[] _estimated = [];
     private AutoMixOptions? _estimateOptions;
     private (double Seconds, TransitionRating[] Transitions) _estimate = (0, []);
     private CancellationTokenSource? _estimating;
@@ -420,7 +425,12 @@ internal sealed partial class MainWindow
             await Task.Delay(140, cancel);
             if (_closing || cancel.IsCancellationRequested) return;
             Clip[] snapshot = [.. _document.Mix.Setlist.Select(c => c.Copy())];
-            var estimate = await Task.Run(() => AutoMix.Estimate(snapshot, options, cancel), cancel);
+            var estimate = await Task.Run(() =>
+            {
+                // A cancelled worker can still be finishing a fade. Never wait
+                // for it on the UI thread or share mutable entries concurrently.
+                lock (_estimateCache) return AutoMix.Estimate(snapshot, options, cancel, _estimateCache);
+            }, cancel);
             if (!_closing && !cancel.IsCancellationRequested && _estimating == work)
             {
                 _estimate = estimate;
@@ -443,7 +453,9 @@ internal sealed partial class MainWindow
     private void ShowSetlist()
     {
         List<Clip> setlist = _document.Mix.Setlist;
-        var state = setlist.Select(c => (c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis, c.FirstBeat, c.SkipLeveling, c.GridByHand, c.HotCues, c.GridAnchors)).ToArray();
+        var state = setlist.Select(c => new EstimateInput(c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis,
+            c.FirstBeat, c.SkipLeveling, c.GridByHand, c.HotCues, c.GridAnchors, c.In, c.TempoLimit, c.ProtectTempo,
+            c.Speed, c.Gain, c.Transition)).ToArray();
         if (_estimateOptions != _document.Options || !_estimated.SequenceEqual(state))
         {
             _estimated = state;
@@ -459,7 +471,7 @@ internal sealed partial class MainWindow
         EntryLink Link(Clip c) => _links.Entries.GetValueOrDefault(c.Id) ?? new(null, false, false, false, null);
         bool built = _document.Mix.Clips.Count != 0;
         List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", c.Title,
-            string.Join("  ", new[] { c.Bpm is double bpm ? $"{bpm:F0} BPM" : _document.IsAnalysing(c) && !_document.HasQuickResult(c) ? "…" : "no beat", c.Key,
+            string.Join("  ", new[] { c.Bpm is double bpm ? $"{(_document.IsProvisional(c) ? "≈" : "")}{bpm:F0} BPM" : _document.IsAnalysing(c) && !_document.HasQuickResult(c) ? "…" : "no beat", c.Key,
                 c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
             $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{Link(c).Explain}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
             RatingColours[Rating(i)], built ? Link(c).Status : "",
@@ -489,7 +501,7 @@ internal sealed partial class MainWindow
         _listDuration = SetlistFacts.Text ?? "";
         SetlistFacts.Foreground = RatingColours[changed ? 3 : 1];
         string changes = changed ? $"\n{_links.Summary}" : "";
-        string stages = pending == 0 ? "" : $"\nGrid pending: {pending - details} · Measuring loudness, sections and roles: {details}. You can reorder or add to the timeline now.";
+        string stages = pending == 0 ? "" : $"\nGrid pending: {pending - details} · ≈ BPM is a first estimate from 30 s. Measuring loudness, sections and roles: {details}. You can reorder or add to the timeline now.";
         ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}{target}{changes}{stages}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.\n✓ On timeline   + New   Δ Changed   ↕ Moved   ! Check transition");
         ShowSetlistButtons();
     }

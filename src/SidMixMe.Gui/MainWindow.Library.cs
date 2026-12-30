@@ -44,6 +44,8 @@ internal sealed partial class MainWindow
         };
         var use = new Button { Content = "Use song", IsDefault = true };
         var play = new Button { Content = "Listen" };
+        var card = new Button { Content = "Crates, rating and notes…", Name = "SongCard" };
+        card.Click += (_, _) => { dialog.Close(); Collections(tune, song.SelectedIndex + 1); };
         play.Click += (_, _) => _document.Audition(tune.File, song.SelectedIndex + 1);
         use.Click += (_, _) =>
         {
@@ -60,7 +62,7 @@ internal sealed partial class MainWindow
             Children =
             {
                 new TextBlock { Text = tune.Title, TextWrapping = TextWrapping.Wrap },
-                song, DialogButtons(dialog, "Cancel", play, use)
+                song, card, DialogButtons(dialog, "Cancel", play, use)
             }
         };
         await dialog.ShowDialog(this);
@@ -69,14 +71,21 @@ internal sealed partial class MainWindow
     private async void ShowFilters()
     {
         LibraryCriteria current = _settings.Library;
-        Window dialog = PanelWindow("Tune filters", 440);
+        Window dialog = PanelWindow("Tune filters", 488);
         var view = new ComboBox
         {
             ItemsSource = new[] { "All tunes", "Favourites", "Recently heard" },
-            SelectedIndex = Math.Clamp(current.View, 0, 2), HorizontalAlignment = HorizontalAlignment.Stretch
+            SelectedIndex = current.View is 1 or 2 ? current.View : 0, HorizontalAlignment = HorizontalAlignment.Stretch
         };
         var composer = new TextBox { PlaceholderText = "Composer", Text = current.Composer };
         var key = new TextBox { PlaceholderText = "Key, e.g. Am", Text = current.Key };
+        var tag = new TextBox { Name = "FilterTag", PlaceholderText = "Tag", Text = current.Tag, Width = 140 };
+        var stars = new TextBox { Name = "FilterStars", PlaceholderText = "Min stars", Width = 96,
+            Text = current.Rating > 0 ? current.Rating.ToString() : "" };
+        var unused = new CheckBox { Content = "Never used", Name = "NeverUsed", IsChecked = current.Unused };
+        var crates = new Button { Content = "Collections…", Name = "OpenCollections" };
+        crates.Click += (_, _) => { dialog.Close(); Collections(TuneList.SelectedItem as TuneItem); };
+        var smart = new TextBox { Name = "SmartName", PlaceholderText = "Optional name for a smart playlist" };
         var min = new TextBox { PlaceholderText = "Min BPM", Text = current.Minimum?.ToString(), Width = 130 };
         var max = new TextBox { PlaceholderText = "Max BPM", Text = current.Maximum?.ToString(), Width = 130 };
         var note = new TextBlock
@@ -103,7 +112,18 @@ internal sealed partial class MainWindow
                 note.Text = "Use whole BPM values from 1 to 999, minimum first.";
                 return;
             }
-            Set(new(view.SelectedIndex, composer.Text?.Trim() ?? "", lo, hi, key.Text?.Trim() ?? ""));
+            int rating = Number(stars) ?? 0;
+            if (rating is < 0 or > 5) { note.Text = "Choose 1 to 5 stars or leave blank."; return; }
+            var rule = new LibraryCriteria(view.SelectedIndex, composer.Text?.Trim() ?? "", lo, hi,
+                key.Text?.Trim() ?? "", rating, tag.Text?.Trim() ?? "", unused.IsChecked == true);
+            string title = smart.Text?.Trim() ?? "";
+            if (title.Length > 0)
+            {
+                if (!AvailableName(title)) { note.Text = "Enter a new name (up to 48 characters)."; return; }
+                _settings.Collections.Add(new Crate(title, rule, SearchBox.Text ?? ""));
+                _settings.Save();
+            }
+            Set(rule);
         };
         dialog.Content = new ScrollViewer
         {
@@ -114,7 +134,8 @@ internal sealed partial class MainWindow
                 {
                     view, composer,
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { min, max } },
-                    key, note, DialogButtons(dialog, "Cancel", apply, reset)
+                    key, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { tag, stars, unused } },
+                    smart, note, DialogButtons(dialog, "Cancel", crates, apply, reset)
                 }
             }
         };

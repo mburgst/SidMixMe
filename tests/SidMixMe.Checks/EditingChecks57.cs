@@ -5,6 +5,7 @@ internal static class EditingChecks57
 {
     internal static void Run(Action<string, bool> check)
     {
+        TimelineChecks59.Run(check);
         static Clip Source(string title, double bpm) => new()
         {
             Title = title, File = title + ".sid", Bpm = bpm, Song = 1, Length = 90, Out = 90, Key = "Am"

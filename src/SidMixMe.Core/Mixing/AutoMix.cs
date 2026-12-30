@@ -11,9 +11,10 @@ public static partial class AutoMix
     public static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, AutoMixOptions options, CancellationToken cancel = default)
         => Plan(setlist, options, null, 0, cancel);
 
-    private static (List<Clip> Clips, int Blended) BuildOnce(IReadOnlyList<Clip> setlist, AutoMixOptions options)
+    private static (List<Clip> Clips, int Blended) BuildOnce(IReadOnlyList<Clip> setlist, AutoMixOptions options,
+        Blend.PlanCache? cache, CancellationToken cancel)
     {
-        var result = Build(setlist, [.. setlist.Select(End)], options.MostSeconds, options.Blend);
+        var result = Build(setlist, [.. setlist.Select(End)], options.MostSeconds, options.Blend, cache, cancel);
         Level(result.Clips, options);
         return result;
     }
@@ -44,11 +45,16 @@ public static partial class AutoMix
     /// <param name="most">Seconds that a tune is played at most; null plays it whole.</param>
     /// <returns>The mix's tunes, and how many of the transitions could be blended.</returns>
     public static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, IReadOnlyList<double> ends, double? most, BlendOptions options)
+        => Build(setlist, ends, most, options, null, default);
+
+    private static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, IReadOnlyList<double> ends,
+        double? most, BlendOptions options, Blend.PlanCache? cache, CancellationToken cancel)
     {
         var mix = new Mix();
         double at = 0;
         for (int i = 0; i < setlist.Count; i++)
         {
+            cancel.ThrowIfCancellationRequested();
             Clip clip = setlist[i].Copy();
             clip.SourceId = setlist[i].Id;
             clip.Id = Guid.NewGuid().ToString("N");
@@ -69,7 +75,7 @@ public static partial class AutoMix
             at = MixPlan.EndOf(clip);
             mix.Clips.Add(clip);
         }
-        int blended = Blend.All(mix, options);
+        int blended = Blend.All(mix, options, cache, cancel);
         // A last tune that is cut short goes out softly.
         if (mix.Clips.LastOrDefault() is { } last && last.Out < Math.Min(ends[^1], last.Length) - 1)
         {

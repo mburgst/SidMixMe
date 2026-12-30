@@ -20,6 +20,7 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
     private bool _favourite, _used;
     private int _song;
     public int Song => _song;
+    public int? FixedSong { get; init; }
     public string Caption => (_used ? "✓ " : "") + (_song > 0 ? $"#{_song} " : "") + title;
     public IBrush Star => _favourite ? Brushes.Gold : Brushes.SlateGray;
     public string Tip => $"{title}  ·  {detail}\n{file}" + (_used ? "\nAlready in the setlist or timeline" : "") + "\nRight-click to choose a song.";
@@ -55,7 +56,7 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
         Rank = Fits ? 0 : tempo ? 1 : keys ? 2 : 3;
     }
 
-    public bool Equals(TuneItem? other) => other is not null && (File, Title, Detail) == (other.File, other.Title, other.Detail);
+    public bool Equals(TuneItem? other) => other is not null && (File, Title, Detail, FixedSong) == (other.File, other.Title, other.Detail, other.FixedSong);
     public override bool Equals(object? other) => Equals(other as TuneItem);
     public override int GetHashCode() => HashCode.Combine(File, Title, Detail);
 }
@@ -153,7 +154,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             failed = _folders.Length - pending - folders.Length;
         }
         // Keep disk access and search outside the lock so the window can reload immediately.
-        bool personal = filter?.Criteria.View is 1 or 2;
+        bool personal = filter?.Criteria.View is 1 or 2 or 3;
         if (personal)
         {
             folders = [TuneIndex.FromFiles(filter!.Personal)];
@@ -200,7 +201,9 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         foreach ((FoundTune tune, string? root) in matches.Shown.Skip(page * size).Take(size))
         {
             string path = LibrarySearch.FullPath(tune, root);
-            items.Add(Item(tune, path));
+            if (filter?.Matches.TryGetValue(path, out var songs) == true)
+                foreach (int song in songs) items.Add(Item(tune, path, song));
+            else items.Add(Item(tune, path));
         }
         string count = matches.Total == 1 ? "1 tune" : $"{matches.Total:N0} tunes";
         if (matches.Total > size) count += $", {page * size + 1:N0}–{page * size + items.Count:N0} shown";
@@ -208,9 +211,9 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         return (items, notes.Count == 0 ? count : $"{count} ({string.Join(", ", notes)})");
     }
 
-    private static TuneItem Item(FoundTune tune, string file) => new(file,
+    private static TuneItem Item(FoundTune tune, string file, int? fixedSong = null) => new(file,
         tune.Title.Length > 0 ? tune.Title : Path.GetFileNameWithoutExtension(file).Replace('_', ' '),
-        tune.Credits is { Length: > 0 } credits ? credits : Path.GetFileName(Path.GetDirectoryName(file) ?? "").Replace('_', ' '));
+        tune.Credits is { Length: > 0 } credits ? credits : Path.GetFileName(Path.GetDirectoryName(file) ?? "").Replace('_', ' ')) { FixedSong = fixedSong };
 
     public void Dispose()
     {

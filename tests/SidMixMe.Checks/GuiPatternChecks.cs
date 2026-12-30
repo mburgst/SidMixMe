@@ -50,6 +50,20 @@ internal static partial class GuiChecks
             Part<CheckBox>(editor, "PatternReverse").IsChecked = true;
             Activate(editor, "Paste");
             Check("paste edits the bass band", clip.Bass.Curve.Points.Count >= 2 && before != document.Snapshot);
+            timeline.Focus();
+            Key(PhysicalKey.A, RawInputModifiers.Control | RawInputModifiers.Shift);
+            var bypass = Dialog("Automation patterns");
+            Check("pattern routing, intensity and bypass fit the compact dialog",
+                Inside(Part<Button>(bypass, "PatternToggle"), bypass) && Inside(Part<Slider>(bypass, "PatternAmount"), bypass) &&
+                Inside(Part<ComboBox>(bypass, "PatternVoice"), bypass) && Inside(Part<ComboBox>(bypass, "PatternChip"), bypass));
+            Part<ComboBox>(bypass, "PatternList").SelectedItem = "Energy Rise";
+            Part<ComboBox>(bypass, "PatternLength").SelectedIndex = 2;
+            Part<Slider>(bypass, "PatternAmount").Value = 75;
+            Wait(0.1);
+            Picture("59-combined", bypass);
+            Activate(bypass, "Bypass");
+            Check("bypass keeps the pattern available", clip.PatternTakes is [{ Enabled: false }]);
+            document.Undo();
             document.Undo();
             Check("undo removes one entire pattern", before == document.Snapshot);
         }

@@ -3,10 +3,12 @@ using SidMixMe.Library;
 
 namespace SidMixMe.Gui;
 
-internal sealed record LibraryCriteria(int View = 0, string Composer = "", int? Minimum = null, int? Maximum = null, string Key = "")
+internal sealed record LibraryCriteria(int View = 0, string Composer = "", int? Minimum = null, int? Maximum = null, string Key = "",
+    int Rating = 0, string Tag = "", bool Unused = false, string? Crate = null)
 {
     [JsonIgnore] public bool HasMusic => Minimum.HasValue || Maximum.HasValue || !string.IsNullOrWhiteSpace(Key);
-    [JsonIgnore] public bool HasFilter => HasMusic || !string.IsNullOrWhiteSpace(Composer);
+    [JsonIgnore] public bool HasCards => Rating > 0 || !string.IsNullOrWhiteSpace(Tag) || Unused || Crate is not null;
+    [JsonIgnore] public bool HasFilter => HasMusic || HasCards || !string.IsNullOrWhiteSpace(Composer);
 }
 
 /// <summary>One snapshot per search. Filter the entire index before ranking the first page.</summary>
@@ -19,9 +21,12 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
     public LibraryCriteria Criteria { get; } = settings.Library;
     public string[] Personal { get; } = settings.Library.View switch
     {
-        1 => [.. settings.Favourites], 2 => [.. settings.ListeningHistory], _ => []
+        1 => [.. settings.Favourites], 2 => [.. settings.ListeningHistory],
+        3 => [.. settings.Cards.Where(p => p.Value.Any(c => c.Matches(settings.Library))).Select(p => p.Key)], _ => []
     };
     public Dictionary<string, int> Songs { get; } = new(settings.Songs);
+    private readonly Dictionary<string, SongCard[]> _cards = settings.Library.HasCards ? new(settings.Cards) : [];
+    internal readonly Dictionary<string, int[]> Matches = [];
     public List<string> Pending { get; } = [];
     public int Unknown { get; private set; }
 
@@ -32,11 +37,30 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
     {
         if (!string.IsNullOrWhiteSpace(Criteria.Composer) && !tune.Author.Contains(Criteria.Composer, StringComparison.OrdinalIgnoreCase))
             return false;
-        if (!Criteria.HasMusic) return true;
+        if (!Criteria.HasMusic && !Criteria.HasCards) return true;
         string file = FullPath(tune, root);
-        if (facts.Get(file, Songs.GetValueOrDefault(file)) is not { } fact)
+        int selected = Songs.GetValueOrDefault(file);
+        if (!Criteria.HasCards) return Music(file, selected);
+        var known = _cards.GetValueOrDefault(file) ?? [];
+        if (selected == 0 && known.Length > 0) selected = known[0].DefaultSong;
+        var candidates = known.AsEnumerable();
+        if (!known.Any(c => c.Song == selected)) candidates = candidates.Append(new(selected, selected));
+        int[] matched = [.. candidates.Where(c => c.Matches(Criteria) && Music(file, c.Song)).Select(c => c.Song)];
+        if (matched.Length == 0) return false;
+        Matches[file] = matched;
+        return true;
+    }
+
+    private bool Music(string file, int song)
+    {
+        if (!Criteria.HasMusic) return true;
+        if (facts.Get(file, song) is not { } fact)
         {
-            if (Pending.Count < BatchSize && attempted?.Contains(file) != true) Pending.Add(file);
+            if (Pending.Count < BatchSize && attempted?.Contains(file) != true && !Pending.Contains(file))
+            {
+                Pending.Add(file);
+                Songs[file] = song;
+            }
             Unknown++;
             return false;
         }

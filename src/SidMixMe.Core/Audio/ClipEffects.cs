@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
@@ -61,6 +62,20 @@ internal sealed class ClipEffects(int sampleRate)
     private readonly double _g1 = Math.Tan(Math.PI * LowSplit / sampleRate), _g2 = Math.Tan(Math.PI * HighSplit / sampleRate);
     private double _equaliser = -1;
     private int _side;
+
+    internal void SaveState(BinaryWriter writer)
+    {
+        writer.Write(_equaliser);
+        writer.Write(_side);
+        writer.Write(MemoryMarshal.AsBytes(_sections.AsSpan()));
+    }
+
+    internal void LoadState(BinaryReader reader)
+    {
+        _equaliser = reader.ReadDouble();
+        _side = reader.ReadInt32();
+        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(_sections.AsSpan()));
+    }
 
     internal ClipEffects Copy()
     {

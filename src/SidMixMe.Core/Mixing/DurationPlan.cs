@@ -8,12 +8,17 @@ public static partial class AutoMix
     /// Search across source lengths, never across playback speeds. Return the nearest feasible arrangement.</summary>
     public static (List<Clip> Clips, int Blended) Plan(IReadOnlyList<Clip> setlist, AutoMixOptions options,
         Mix? original, int colours, CancellationToken cancel)
+        => Plan(setlist, options, original, colours, cancel, options.TargetSeconds > 0 ? new Blend.PlanCache() : null);
+
+    internal static (List<Clip> Clips, int Blended) Plan(IReadOnlyList<Clip> setlist, AutoMixOptions options,
+        Mix? original, int colours, CancellationToken cancel, Blend.PlanCache? cache)
     {
         cancel.ThrowIfCancellationRequested();
+        cache?.Prepare(setlist);
         (List<Clip> Clips, int Blended) Make(IReadOnlyList<Clip> inputs)
         {
             cancel.ThrowIfCancellationRequested();
-            var proposal = BuildOnce(inputs, options);
+            var proposal = BuildOnce(inputs, options, cache, cancel);
             if (colours > 0)
                 for (int i = 0; i < proposal.Clips.Count; i++)
                     proposal.Clips[i].Colour = i % colours;

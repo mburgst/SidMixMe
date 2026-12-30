@@ -113,6 +113,9 @@ public static partial class Blend
 
     /// <summary>Blends every tune into the next. Returns how many could be; the others follow one after the other.</summary>
     public static int All(Mix mix, BlendOptions options)
+        => All(mix, options, null, default);
+
+    internal static int All(Mix mix, BlendOptions options, PlanCache? cache, CancellationToken cancel)
     {
         List<Clip> order = InOrder(mix);
         // A locked pair is an anchor, including both starts and both sets of curves.
@@ -121,8 +124,11 @@ public static partial class Blend
         {
             int changed = 0;
             for (int i = 1; i < order.Count; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
                 if (Between(mix, order[i - 1], order[i], options) is not null)
                     changed++;
+            }
             return changed;
         }
         double? median = options.Tempo == MixTempo.Median ? MedianTempo(order) : null;
@@ -137,8 +143,9 @@ public static partial class Blend
         int done = 0;
         for (int i = 1; i < order.Count; i++)
         {
+            cancel.ThrowIfCancellationRequested();
             Clip old = order[i - 1], next = order[i];
-            bool blended = Draw(old, next, options) is not null;
+            bool blended = cache?.Apply(old, next, options) ?? Draw(old, next, options) is not null;
             laneEnds[old.Lane] = MixPlan.EndOf(old);
             if (blended)
                 done++;

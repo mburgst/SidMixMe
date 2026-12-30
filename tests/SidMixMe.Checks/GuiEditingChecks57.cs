@@ -87,11 +87,29 @@ internal static partial class GuiChecks
             Check("audition alternatives without touching the actual transition", WaitFor(() => document.Monitor.IsLooping, 15));
         }
         choices.SelectedItem = choices.Items.OfType<TransitionChoice>().First(c => c.Name == "Echo Out");
+        choices.Focus();
+        void CompareKey(PhysicalKey key)
+        {
+            compare.KeyPressQwerty(key, RawInputModifiers.None);
+            compare.KeyReleaseQwerty(key, RawInputModifiers.None);
+            Wait(0.06);
+        }
+        CompareKey(PhysicalKey.A);
+        Check("A switches to the original transition while preserving the edit", choices.SelectedIndex == 0 &&
+            document.Snapshot == before && (_setlist || document.Monitor.IsLooping));
+        CompareKey(PhysicalKey.B);
+        var level = Part<CheckBox>(compare, "ChoiceLevel");
+        var auto = Part<CheckBox>(compare, "ChoiceAuto");
+        level.IsChecked = true;
+        auto.IsChecked = true;
+        Check("B restores the last alternative and the A/B options fit the dialog",
+            choices.SelectedItem is TransitionChoice { Name: "Echo Out" } && Inside(level, compare) && Inside(auto, compare));
         Picture("57-assistant", compare);
         Activate(compare, "Apply");
         Check("the chosen fade applies in one step and stops the private loop",
             document.Mix.Clips[0].FadeOut?.Echo == true && WaitFor(() => !document.Monitor.IsLooping, 5));
         document.Undo();
         Check("assistant undo restores the exact original arrangement", document.Snapshot == before);
+        TimelineFeatures59(timeline, document);
     }
 }

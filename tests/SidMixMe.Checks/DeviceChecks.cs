@@ -82,6 +82,15 @@ internal static class DeviceChecks
                 check("a live preview update neither restarts the device nor discards buffered frames and reports the first audible wrap",
                     ready && updated == pass && Wait(() => updated.Wrapped && AtPosition() && device.Queued >= Player.SampleRate / 10)
                     && device.Starts == baseline && device.Snapshot().AsSpan().StartsWith(buffered.AsSpan(consumed * 2)));
+                var clock = new ComparePoint(11025, 22050);
+                var a = player.Preview(updated, from, to, plan, null, clock);
+                var tail = device.Snapshot();
+                long written = Interlocked.Read(ref a.Written);
+                var b = player.Preview(a, 0.125, 0.25, plan.PreviewGain(0.8), null, new(5512, 20000));
+                device.Read(consumed);
+                check("switching loop length and level in A/B preserves the audio device and queued samples",
+                    a == b && Wait(() => Interlocked.Read(ref b.Written) > written && player.Position is >= 0.125 and < 0.25)
+                    && device.Starts == baseline && device.Snapshot().AsSpan().StartsWith(tail.AsSpan(consumed * 2)));
             }
             if (mode == "mix")
             {

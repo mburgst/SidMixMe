@@ -17,6 +17,7 @@ internal static class PlanningChecks58
 
     internal static void Run(Action<string, bool> check)
     {
+        PlanningIncrementalChecks.Run(check);
         var options = new AutoMixOptions(Bars: 4, Energy: EnergyGoal.WarmUp);
         var set = new List<Clip> { Tune(1, 0), Tune(2, 1), Tune(3, 0.45), Tune(4, 0.2), Tune(5, 0.7) };
         set[2].Pinned = true;

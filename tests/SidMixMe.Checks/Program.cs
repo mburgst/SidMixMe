@@ -21,6 +21,8 @@ if (args is ["--review", ..])
     return CheckRun.Review(args);
 
 const int Rate = 44100;
+if (args is ["--index-benchmark"])
+    return IndexChecks59.Benchmark();
 if (args is ["--benchmark"])
     return await PerformanceChecks.Run();
 if (args is ["--wav", ..])

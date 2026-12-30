@@ -1,5 +1,6 @@
 using System.IO.MemoryMappedFiles;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using Microsoft.Win32.SafeHandles;
 using SidMixMe.Sid;
 
@@ -13,7 +14,7 @@ namespace SidMixMe.Audio;
 public sealed unsafe class StemSet
 {
     public const int PeaksPerSecond = 100;
-    private const int Magic = 0x31585353;   // "SSX1"
+    private const int Magic = 0x32585353;   // "SSX2"
     private const int HeaderBytes = 64;
 
     private readonly MemoryMappedViewAccessor? _view;
@@ -112,6 +113,16 @@ public sealed unsafe class StemSet
         return (short)Math.Min(peak, short.MaxValue);
     }
 
+    // Include the timing header and each track in order. Workers verify the
+    // same mapped samples they already visit when generating the overview.
+    private static byte[] Digest(ReadOnlySpan<byte> header, byte[][] tracks)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(header[..24]);
+        foreach (var digest in tracks) hash.AppendData(digest);
+        return hash.GetHashAndReset();
+    }
+
     private StemSet(string path, StemData? justWritten = null)
     {
         // Validate before mapping: a bad entry must not stay locked when the
@@ -134,11 +145,13 @@ public sealed unsafe class StemSet
 
         Peaks = new short[TrackCount][];
         _overview = new short[TrackCount][][];
+        var digests = justWritten is null ? new byte[TrackCount][] : null;
         Parallel.For(0, TrackCount, track =>
         {
             // After a render the PCM is still in RAM. Don't fault every page of the new map in too.
             using TrackRead read = justWritten is null ? ReadTrack(track) : new TrackRead(justWritten.Tracks[track].AsSpan(0, Frames));
             ReadOnlySpan<short> all = read.Samples;
+            if (digests != null) digests[track] = SHA256.HashData(MemoryMarshal.AsBytes(all));
             var peaks = new short[(int)Math.Ceiling(Seconds * PeaksPerSecond)];
             for (int i = 0; i < peaks.Length; i++)
             {
@@ -148,6 +161,11 @@ public sealed unsafe class StemSet
             Peaks[track] = peaks;
             _overview[track] = Levels(peaks);
         });
+        if (digests != null && !Digest(header, digests).AsSpan().SequenceEqual(header[24..56]))
+        {
+            _view.Dispose();
+            throw new InvalidDataException("Cached track checksum mismatch.");
+        }
     }
 
     /// <summary>A bounded, allocation-free borrow. Never leave a permanent AcquirePointer reference on the view.</summary>
@@ -205,6 +223,8 @@ public sealed unsafe class StemSet
                 BitConverter.TryWriteBytes(header.AsSpan(8), data.Length);
                 BitConverter.TryWriteBytes(header.AsSpan(12), data.HasSamples.Select((has, chip) => has ? 1 << chip : 0).Sum());
                 BitConverter.TryWriteBytes(header.AsSpan(16), data.Seconds);
+                byte[][] digests = [.. data.Tracks.Select(track => SHA256.HashData(MemoryMarshal.AsBytes(track.AsSpan(0, data.Length))))];
+                Digest(header, digests).CopyTo(header, 24);
                 file.Write(header);
                 foreach (short[] track in data.Tracks)
                     file.Write(MemoryMarshal.AsBytes(track.AsSpan(0, data.Length)));

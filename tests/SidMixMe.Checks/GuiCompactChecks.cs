@@ -76,6 +76,7 @@ internal static partial class GuiChecks
         Press("FilterButton");
         Activate(Dialog("Tune filters"), "Reset");
         Check("reset restores the library", WaitFor(() => list.ItemCount > 0, 10));
+        TestCrates(list);
 
         document.Edit(() => document.Mix.Clips[0].Locked = true);
         Press("MakeMixButton");

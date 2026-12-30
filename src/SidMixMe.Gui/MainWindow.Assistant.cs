@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
 using Avalonia.Layout;
 using Avalonia.Media;
 using SidMixMe.Mixing;
@@ -27,6 +29,10 @@ internal sealed partial class MainWindow
         var status = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brush.Parse(Colours.Soft) };
         var bridge = new Button { Content = "Find bridge…" };
         var listen = new Button { Content = "Loop", Name = "ChoiceListen" };
+        var balance = new CheckBox { Content = "Match level", Name = "ChoiceLevel" };
+        var alternate = new CheckBox { Content = "A/B every 8 bars", Name = "ChoiceAuto" };
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
+        var comparison = choices.FirstOrDefault(c => c.Settings is not null);
         var apply = new Button { Content = "Apply", Classes = { "accent" }, IsDefault = true };
         var linked = _links.Entries;
         int incoming = _document.Mix.Setlist.FindIndex(c => linked.GetValueOrDefault(c.Id)?.First == pair.To);
@@ -44,10 +50,13 @@ internal sealed partial class MainWindow
         };
         void Show(bool play)
         {
-            session.Stop();
+            if (!play) session.Stop();
             listen.Content = "Loop";
             apply.IsEnabled = listen.IsEnabled = false;
             if (list.SelectedItem is not TransitionChoice choice) return;
+            if (choice.Settings is not null) comparison = choice;
+            alternate.IsEnabled = comparison is not null && current is not null &&
+                choice.Pair.To.Bpm.HasValue && current.Pair.To.Bpm.HasValue && comparison.Pair.To.Bpm.HasValue;
             int change = choice.Rating.Score - (current?.Rating.Score ?? 0);
             string label = choice == recommended ? "Best score" : choice.Name;
             string difference = choice == current ? "" : $"  ({change:+0;-0;0} vs current)";
@@ -57,11 +66,26 @@ internal sealed partial class MainWindow
             var (from, to) = ReviewRange(choice.Pair, 4, 4);
             listen.IsEnabled = to - from >= 0.05;
             status.Text = $"{TimelineView.Clock(from, true)} – {TimelineView.Clock(to, true)}   ·   Select a row while looping to compare.";
-            if (!play || !listen.IsEnabled) return;
-            session.Start(choice.Draft, from, to);
+            if (!play || !listen.IsEnabled) { session.Stop(); return; }
+            session.Compare(choice.Draft, from, to, choice.Pair.To, balance.IsChecked == true);
             if (session.Active) listen.Content = "Stop";
         }
         list.SelectionChanged += (_, _) => Show(session.Active);
+        balance.IsCheckedChanged += (_, _) => Show(session.Active);
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.A or Key.B)) return;
+            if ((e.Key == Key.A ? current : comparison) is { } choice)
+            {
+                list.SelectedItem = choice;
+                e.Handled = true;
+            }
+        };
+        timer.Tick += (_, _) =>
+        {
+            if (alternate.IsEnabled && alternate.IsChecked == true && session.EightBars)
+                list.SelectedItem = ReferenceEquals(list.SelectedItem, current) ? comparison : current;
+        };
         list.DoubleTapped += (_, e) => { if (e.Source is Control { DataContext: TransitionChoice }) Show(true); };
         listen.Click += (_, _) => Show(!session.Active);
         bool Unchanged()
@@ -99,13 +123,16 @@ internal sealed partial class MainWindow
                 new TextBlock { Text = "Compare estimates for the actual overlap. Apply changes only this transition.",
                     TextWrapping = TextWrapping.Wrap },
                 list, detail, status,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14,
+                    Children = { new TextBlock { Text = "A · Current    B · Alternative", VerticalAlignment = VerticalAlignment.Center }, balance, alternate } },
                 new TextBlock { Text = why, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
                 DialogButtons(dialog, "Cancel", bridge, listen, apply)
             }
         } };
         list.SelectedItem = recommended;
+        timer.Start();
         try { await dialog.ShowDialog(owner); }
-        finally { session.Stop(); Prioritize(); }
+        finally { timer.Stop(); session.Stop(); Prioritize(); }
         if (find && neighbour != null)
         {
             if (owner != this) owner.Close();

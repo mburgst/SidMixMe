@@ -112,6 +112,21 @@ internal static partial class GuiChecks
         Check("render profile changes immediately in the audio panel", profile.ItemCount == 4 &&
             document.Stems.Profile == RenderProfile.Live && profile.Bounds.Width > 0);
         profile.SelectedItem = previousProfile;
+        Activate(audio, "Manage cache…");
+        Wait(0.15);
+        var manage = audio.OwnedWindows.Single(w => w.Title?.StartsWith("Manage cache") == true);
+        var report = manage.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Name == "CacheReport");
+        var kinds = manage.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "CacheKind");
+        Check("individual disk and session caches fit and exclude queue recovery",
+            WaitFor(() => report.Text?.Contains("Export recovery") == true && kinds.IsEnabled, 10)
+            && kinds.ItemCount == 5 && Inside(report, manage) && Inside(kinds, manage));
+        Picture("59-cache", manage);
+        kinds.SelectedIndex = 3;
+        Activate(manage, "Clear selected");
+        Check("clear only loudness reports from the cache panel", WaitFor(() => kinds.IsEnabled &&
+            report.Text?.Contains("Loudness reports    0") == true, 10));
+        manage.Close();
+        Wait(0.1);
         audio.Close();
         Check("the quality labels distinguish preview, final and failed renders",
             MainWindow.RenderLabel(new ClipSound(null, false, false, 0.5, null)).StartsWith("Rendering")

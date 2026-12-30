@@ -50,6 +50,7 @@ public sealed class MixPlan
     internal ClipPlan[] Clips { get; }
     internal PlaybackIndex? Index { get; }
     internal double Gain { get; }
+    internal MixPlan PreviewGain(double factor) => new(Clips, Gain * factor, Length);
 
     /// <summary>Seconds until the last clip ends.</summary>
     public double Length { get; }

@@ -16,6 +16,8 @@ internal sealed partial class TransitionWindow : Window
 {
     private readonly MixDocument _document;
     private readonly DraftLoop _session;
+    private readonly CheckBox _balance = new() { Content = "Match level", Name = "MatchPreviewLevel" };
+    private readonly CheckBox _alternate = new() { Content = "A/B 8 bars", Name = "AutoCompare" };
     private readonly TransitionInfo _pair;
     private readonly Mix _original;
     private readonly int _fromIndex, _toIndex;
@@ -132,7 +134,9 @@ internal sealed partial class TransitionWindow : Window
         {
             Content = settings, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, [Grid.RowProperty] = 1
         };
-        var actions = Row("Auto,Auto,Auto,*,Auto,Auto", _play, _a, _b, new Border(), _apply, cancel);
+        ToolTip.SetTip(_alternate, "Alternate between A and B every eight bars when tempo is known.");
+        ToolTip.SetTip(_balance, "Match preview levels after rendering. The exported gain is unchanged.");
+        var actions = Row("Auto,Auto,Auto,Auto,Auto,*,Auto,Auto", _play, _a, _b, _balance, _alternate, new Border(), _apply, cancel);
         Grid.SetRow(actions, 2);
         Content = new Grid
         {
@@ -159,12 +163,20 @@ internal sealed partial class TransitionWindow : Window
         save.Click += (_, _) => SavePreset();
         _a.Click += (_, _) => ShowVersion(original: true);
         _b.Click += (_, _) => ShowVersion(original: false);
+        _balance.IsCheckedChanged += (_, _) => ShowVersion(_compare);
         _play.Click += (_, _) => Toggle();
         cancel.Click += (_, _) => Close();
         _apply.Click += (_, _) => Apply();
         KeyDown += (_, e) =>
         {
             if (e.Key == Key.Escape) { e.Handled = true; Close(); }
+            if (e.Key is Key.A or Key.B && e.KeyModifiers == KeyModifiers.None &&
+                FocusManager?.GetFocusedElement() is not TextBox && !_mixIn.IsKeyboardFocusWithin &&
+                !_mixOut.IsKeyboardFocusWithin && (e.Key == Key.A || _draft is not null))
+            {
+                ShowVersion(e.Key == Key.A);
+                e.Handled = true;
+            }
             if (e.Key == Key.Space && !_name.IsFocused && !_mixIn.IsKeyboardFocusWithin && !_mixOut.IsKeyboardFocusWithin
                 && FocusManager?.GetFocusedElement() is not (Button or CheckBox or ComboBox))
             {
@@ -176,6 +188,8 @@ internal sealed partial class TransitionWindow : Window
         _timer.Tick += (_, _) =>
         {
             _head.IsVisible = _document.Monitor.IsLooping;
+            if (_playing && _draft is not null && _alternate.IsChecked == true && _session.EightBars)
+                ShowVersion(!_compare);
             if (_head.IsVisible && _range.To > _range.From)
                 _position.X = Math.Clamp((_document.Monitor.Position - _range.From) / (_range.To - _range.From), 0, 1) * _upper.Bounds.Width;
         };
@@ -294,7 +308,8 @@ internal sealed partial class TransitionWindow : Window
             ? Colours.Warning : Colours.Text);
         ToolTip.SetTip(_summary, _summary.Text);
         RefreshAudio();
-        if (_playing) _session.Start(Active, _range.From, _range.To);
+        _alternate.IsEnabled = _draft is not null && ComparePoint.For(incoming).BeatFrames > 0;
+        if (_playing) _session.Compare(Active, _range.From, _range.To, incoming, _balance.IsChecked == true);
     }
 
     private void RefreshAudio()
@@ -322,7 +337,7 @@ internal sealed partial class TransitionWindow : Window
         _play.Content = "Stop";
         _timer.Start();
         RefreshAudio();
-        _session.Start(Active, _range.From, _range.To);
+        _session.Compare(Active, _range.From, _range.To, Active.Clips[_toIndex], _balance.IsChecked == true);
     }
 
     private void Stopped(string? error) => Dispatcher.UIThread.Post(() =>

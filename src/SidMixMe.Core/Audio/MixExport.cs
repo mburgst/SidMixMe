@@ -1,5 +1,6 @@
 using SidMixMe.Files;
 using SidMixMe.Mixing;
+using System.Runtime.InteropServices;
 
 namespace SidMixMe.Audio;
 
@@ -94,8 +95,8 @@ public static class MixExport
         Checkpoint();
         progress?.Invoke("Checking storage", 0);
         ExportReview.ValidateFormat(mix, path, options);
-        using var set = new ExportFiles(path, options, job?.Outputs, job is null ? null : job.Ready);
-        if (job is not null) job.VerifyDestination();
+        using var set = new ExportFiles(path, options, job?.Outputs, job is null ? null : job.Ready, Checkpoint);
+        job?.VerifyDestination(set.Original);
         double needed = set.Outputs(set.Main).Sum(p => AudioExportOptions.EstimatedMiB(mix, Path.GetExtension(p), false, options.Range));
         if (set.NeedTracks)
             needed += options.Extensions(Path.GetExtension(path)).Sum(ext =>
@@ -113,7 +114,11 @@ public static class MixExport
         double total = plan.Length + (set.NeedTracks ? order.Sum(t => MixPlan.EndOf(t.clip) - t.clip.Start) : 0);
         if (total <= 0) throw new InvalidOperationException("The mix is empty.");
         double elapsed = 0;
-        MasterReport? WritePlan(MixPlan audio, string output, AudioTags metadata, string what)
+        string identity = job?.RecoveryIdentity(stems.MachineId) ?? "";
+        bool waveOnly = options.Extensions(Path.GetExtension(path)).All(ext => ext.Equals(".wav", StringComparison.OrdinalIgnoreCase));
+        double reserve = job?.Prefix is { } prefix && string.Equals(Path.GetPathRoot(prefix), Path.GetPathRoot(path),
+            StringComparison.OrdinalIgnoreCase) ? needed : 0;
+        MasterReport? WritePlan(MixPlan audio, string output, AudioTags metadata, string what, int part)
         {
             Checkpoint();
             var outputs = set.Outputs(output);
@@ -135,13 +140,28 @@ public static class MixExport
                     ?? MasterCheck.Measure(audio, Measuring, cancel, options.Range);
                 gain = (float)Math.Pow(10, report.GainDb(target) / 20);
             }
-            Encode(audio, outputs, metadata, options.Tags is not null || options.Separate, gain, options.Range,
-                share => Update("Writing " + what, analysis + share * (1 - analysis)), Checkpoint, memo);
+            var window = ExportWindow.Of(audio.Length, options.Range);
+            using var recovery = ExportResume.Open(job?.Prefix, part, identity, window, gain, waveOnly, reserve, Checkpoint);
+            if (job?.Prefix is not null && recovery is null) job.RecoveryLimited = true;
+            if (recovery is { Next: > 0 })
+            {
+                job!.Reused(recovery.Next - window.Start);
+                Update("Restoring " + what, analysis);
+            }
+            var lengths = Encode(audio, outputs, metadata, options.Tags is not null || options.Separate, gain, window,
+                share => Update("Writing " + what, analysis + share * (1 - analysis)), Checkpoint, memo, recovery);
+            if (job is not null && recovery is { Disabled: true }) job.RecoveryLimited = true;
+            Update("Verifying " + what, 1);
+            foreach (var (index, file) in outputs.Index())
+            {
+                Checkpoint();
+                AudioIntegrity.Verify(file, window.End - window.Start, lengths[index], Checkpoint);
+            }
             elapsed += audio.Length;
             return report;
         }
 
-        var master = WritePlan(plan, set.Main, tags, "mix");
+        var master = WritePlan(plan, set.Main, tags, "mix", 0);
         if (set.NeedTracks)
         {
             for (int i = 0; i < order.Length; i++)
@@ -152,20 +172,19 @@ public static class MixExport
                 single.Start = 0;
                 var track = MixPlan.FromSounds(new Mix { Gain = mix.Gain, Clips = [single] }, [sounds[index]]);
                 WritePlan(track, set.Track(i + 1, single.Title), tags with { Title = single.Title, Artist = single.Author },
-                    $"tune {i + 1} of {order.Length}");
+                    $"tune {i + 1} of {order.Length}", i + 1);
             }
         }
         progress?.Invoke("Finishing files", 0.99);
         Checkpoint();
-        set.Finish(ExportFiles.ChaptersOf(mix, options, plan.Length), tags, cancel);
+        set.Finish(ExportFiles.ChaptersOf(mix, options, plan.Length), tags, cancel, wait);
         progress?.Invoke("Export complete", 1);
         return master;
     }
 
-    private static void Encode(MixPlan plan, string[] paths, AudioTags tags, bool tagWave, float gain, MixRange? range, Action<double> progress,
-        Action checkpoint, ExportReuse? reuse)
+    private static long[] Encode(MixPlan plan, string[] paths, AudioTags tags, bool tagWave, float gain, ExportWindow window, Action<double> progress,
+        Action checkpoint, ExportReuse? reuse, ExportResume? recovery)
     {
-        var window = ExportWindow.Of(plan.Length, range);
         long frames = window.End - window.Start;
         FileStream? Open(string extension)
         {
@@ -184,14 +203,54 @@ public static class MixExport
         }
         using FlacEncoder? flac = lossless is null ? null : new FlacEncoder(lossless, Player.SampleRate, Width, tags);
         using Mp3Encoder? mp3 = lossy is null ? null : new Mp3Encoder(lossy, Player.SampleRate, tags);
-        var renderer = new MixRenderer(Player.SampleRate);
+        var renderer = recovery?.Renderer ?? new MixRenderer(Player.SampleRate);
         var block = new float[ExportWindow.Block * 2];
         var samples = new int[block.Length];
         var bytes = new byte[block.Length * Width / 8];
-        long begin = reuse?.Resume(window.Start, ref renderer) ?? 0;
+        void Consume(Span<float> stereo)
+        {
+            int count = stereo.Length;
+            mp3?.Write(stereo);
+            if (wav is null && flac is null) return;
+            const int Full = 1 << (Width - 1);
+            for (int i = 0; i < count; i++)
+                samples[i] = (int)Math.Clamp(MathF.Round(stereo[i] * Full), -Full, Full - 1);
+            flac?.Write(samples.AsSpan(0, count));
+            if (wav is null) return;
+            WavFile.Pack(samples.AsSpan(0, count), Width, bytes);
+            wav.Write(bytes, 0, count * Width / 8);
+        }
+
+        long begin;
+        if (recovery is { Next: > 0 })
+        {
+            // A new codec needs the prefix to rebuild its own bitstream state.
+            // Preserve the original encoder call boundaries even for a range.
+            begin = recovery.Next;
+            for (long at = window.Start; at < begin;)
+            {
+                checkpoint();
+                int n = (int)Math.Min(begin - at, ExportWindow.Block - at % ExportWindow.Block);
+                if (recovery.Packed)
+                {
+                    recovery.Read(bytes.AsSpan(0, n * FrameBytes));
+                    wav!.Write(bytes, 0, n * FrameBytes);
+                }
+                else
+                {
+                    Span<float> stereo = block.AsSpan(0, n * 2);
+                    recovery.Read(MemoryMarshal.AsBytes(stereo));
+                    Consume(stereo);
+                }
+                at += n;
+                if (at % (ExportWindow.Block * 16) == 0) progress((double)(at - window.Start) / frames);
+            }
+        }
+        else begin = reuse?.Resume(window.Start, ref renderer) ?? 0;
+        long origin = Math.Min(begin, window.Start);
         for (long at = begin; at < window.End; at += ExportWindow.Block)
         {
-            if ((at - begin) % (ExportWindow.Block * 4) == 0) progress((double)(at - begin) / (window.End - begin));
+            if ((at - begin) % (ExportWindow.Block * 4) == 0) progress((double)(at - origin) / (window.End - origin));
             checkpoint();
             reuse?.Remember(at, window.Start, renderer);
             Span<float> stereo = window.Read(plan, renderer, block, at);
@@ -199,19 +258,20 @@ public static class MixExport
             if (count == 0) continue;
             if (gain != 1)
                 for (int i = 0; i < count; i++) stereo[i] *= gain;
-            mp3?.Write(stereo);
-            if (wav is null && flac is null) continue;
-            const int Full = 1 << (Width - 1);
-            for (int i = 0; i < count; i++)
-                samples[i] = (int)Math.Clamp(MathF.Round(stereo[i] * Full), -Full, Full - 1);
-            flac?.Write(samples.AsSpan(0, count));
-            if (wav is null) continue;
-            WavFile.Pack(samples.AsSpan(0, count), Width, bytes);
-            wav.Write(bytes, 0, count * Width / 8);
+            Consume(stereo);
+            if (recovery is not null)
+                recovery.Append(recovery.Packed ? bytes.AsSpan(0, count * Width / 8) : MemoryMarshal.AsBytes(stereo),
+                    Math.Min(at + ExportWindow.Block, window.End), renderer);
         }
         checkpoint();
         flac?.Finish();
         mp3?.Finish();
         if (wav is not null && tagWave) tags.AppendWaveInfo(wav);
+        return [.. paths.Select(path => Kind(path) switch
+        {
+            "FLAC" => lossless!.Length,
+            "MP3" => lossy!.Length,
+            _ => wav!.Length
+        })];
     }
 }

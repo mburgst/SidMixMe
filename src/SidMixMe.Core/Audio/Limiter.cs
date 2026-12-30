@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace SidMixMe.Audio;
 
 /// <summary>
@@ -27,6 +29,37 @@ internal sealed class Limiter
     private double _sum;
 
     public Limiter() => Reset();
+
+    internal void SaveState(BinaryWriter writer)
+    {
+        writer.Write(_first);
+        writer.Write(_count);
+        writer.Write(_at);
+        writer.Write(_gain);
+        writer.Write(_sum);
+        writer.Write(MemoryMarshal.AsBytes(_left.AsSpan()));
+        writer.Write(MemoryMarshal.AsBytes(_right.AsSpan()));
+        writer.Write(MemoryMarshal.AsBytes(_gains.AsSpan()));
+        writer.Write(MemoryMarshal.AsBytes(_wanted.AsSpan()));
+        writer.Write(MemoryMarshal.AsBytes(_places.AsSpan()));
+    }
+
+    internal void LoadState(BinaryReader reader)
+    {
+        _first = reader.ReadInt32();
+        _count = reader.ReadInt32();
+        _at = reader.ReadInt64();
+        _gain = reader.ReadSingle();
+        _sum = reader.ReadDouble();
+        if (_first is < 0 or >= Hold || _count is < 0 or > Hold || _at < 0)
+            throw new InvalidDataException("Invalid limiter history.");
+        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(_left.AsSpan()));
+        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(_right.AsSpan()));
+        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(_gains.AsSpan()));
+        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(_wanted.AsSpan()));
+        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(_places.AsSpan()));
+        _minimum = 1;
+    }
 
     internal void CopyTo(Limiter copy)
     {

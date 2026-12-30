@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.9
+
+- Switch between transition drafts with A and B while the loop keeps playing. Match preview levels or alternate every eight bars.
+- Select several timeline tunes with the Move tool, move or lock them together, duplicate the selection or close a gap up to the next lock.
+- Press Shift+L for ranked loop suggestions from two to 32 bars. Audition the seam before applying a loop.
+- Open Collections with Ctrl+Shift+F. Organise individual songs into crates, add ratings, tags and notes, or save a live filter as a smart playlist.
+- Try Melody Only, Bass Drop, Drum Loop, Voice Exchange, Echo Break and Energy Rise. Adjust the amount, route voices per chip, save combined curves and bypass individual edits.
+- See a provisional tempo after the first 30 seconds of recording. The same SID player continues through grid refinement and detailed analysis.
+- Search a compact index and load detailed results on demand. A scan can check several songs from one SID together.
+- Reuse unaffected transitions during setlist planning and duration trials. Changes to shared settings or protected pairs trigger fresh calculations when necessary.
+- Inspect and clear individual caches without losing personal beat grids or queue recovery. Stored analysis accounts for emulator and ROM changes.
+- Restore queued WAV renders from checkpoints and reuse verified PCM for FLAC and MP3. Verify finished audio against saved checksums.
+
 ## 0.5.8
 
 - Choose a Warm-up, Party, Festival, Wave or custom energy goal for Best order. Check the planned curve against the overview.

@@ -27,7 +27,7 @@ public readonly record struct RenderStatus(int Ready, int Running, int Queued, i
 /// </summary>
 public sealed class StemService : IDisposable
 {
-    private const int FormatVersion = 4;
+    private const int FormatVersion = 5;
     private readonly C64Roms _roms;
     private readonly int _sampleRate;
     private readonly string _folder = AppFolders.Cache;
@@ -70,6 +70,20 @@ public sealed class StemService : IDisposable
 
     public long CacheBytes { get => _cache.Limit; set => _cache.Limit = value; }
     public int RecordingHits => _diskRecordings.Hits;
+    public string MachineId => _machine;
+
+    internal Task ClearCache(bool registers)
+    {
+        if (registers)
+        {
+            lock (_gate)
+            {
+                foreach (var key in _recordings.Where(pair => pair.Value.Finished).Select(pair => pair.Key).ToArray())
+                    DropRecording(key);
+            }
+        }
+        return _cache.Clear(registers);
+    }
     public RenderProfile Profile { get => _budget.Profile; set => _budget.Profile = value; }
     public int RenderThreads => _budget.Limit;
     public void ObservePlayback(bool playing, bool pressure) => _budget.Observe(playing, pressure);
@@ -516,7 +530,7 @@ public sealed class StemService : IDisposable
         SidRecording.Record(data, song, seconds, _roms, cancel);
 
     // An analysis has already read and identified the SID. Record precisely those bytes.
-    internal Task<SidRecording> Record(string file, int song, double length, byte[] data)
+    internal Task<SidRecording> Record(string file, int song, double length, byte[] data, Action<SidRecording>? progress = null)
     {
         string key = RecordingKey(Identify(file, data), song, length);
         lock (_gate)
@@ -528,7 +542,7 @@ public sealed class StemService : IDisposable
                 entry.Task = Task.Run(() =>
                 {
                     SidRecording? result = null;
-                    try { return result = _diskRecordings.Get(data, song, length, _closing.Token); }
+                    try { return result = _diskRecordings.Get(data, song, length, _closing.Token, progress); }
                     finally
                     {
                         lock (_gate)

@@ -22,10 +22,10 @@ internal sealed class RecordingCache(string folder, StemCache cache, C64Roms rom
 
     private static string Hash(byte[]? data) => data is null ? "-" : Convert.ToHexString(SHA256.HashData(data));
 
-    public SidRecording Get(byte[] data, int song, double length, CancellationToken cancel)
+    public SidRecording Get(byte[] data, int song, double length, CancellationToken cancel, Action<SidRecording>? progress = null)
     {
         cancel.ThrowIfCancellationRequested();
-        if (cache.Limit == 0) return SidRecording.Record(data, song, length, roms, cancel);
+        if (cache.Limit == 0) return SidRecording.Record(data, song, length, roms, cancel, progress);
         string identity = FormattableString.Invariant($"{Version}-{MachineId}-{Hash(data)}-{song}-{length:R}");
         byte[] key = SHA256.HashData(Encoding.UTF8.GetBytes(identity));
         string path = Path.Combine(folder, Convert.ToHexStringLower(key) + ".sidrec");
@@ -44,7 +44,7 @@ internal sealed class RecordingCache(string folder, StemCache cache, C64Roms rom
             // A truncated, corrupt or incompatible entry is replaced atomically below.
         }
 
-        var result = SidRecording.Record(data, song, length, roms, cancel);
+        var result = SidRecording.Record(data, song, length, roms, cancel, progress);
         if (result.Writes.Length > MaxWrites) return result;
         string temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try

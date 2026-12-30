@@ -51,7 +51,7 @@ internal sealed partial class MainWindow
             Margin = new Thickness(18), Spacing = 16, Children =
             {
                 new TextBlock { Text = AudioQueue.Warning ??
-                    "Save open jobs for the next start or cancel them. Interrupted files will be encoded from the beginning.", TextWrapping = TextWrapping.Wrap },
+                    "Save to resume from verified audio. FLAC and MP3 rebuild their encoder state from saved PCM. Cancel removes partial audio.", TextWrapping = TextWrapping.Wrap },
                 DialogButtons(dialog, "Keep open", keep, stop)
             }
         };
@@ -75,6 +75,9 @@ internal sealed partial class MainWindow
         var another = new Button { Content = "Add export…" };
         var explanation = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var states = new List<TextBlock>();
+        AudioExportJob? audit = null;
+        bool checking = false;
+        string? verdict = null;
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
         AudioExportJob? Current() => list.SelectedIndex >= 0 && list.SelectedIndex < jobs.Count ? jobs[list.SelectedIndex] : null;
         static string Time(TimeSpan value) => TimelineView.Clock(value.TotalSeconds, false);
@@ -88,15 +91,16 @@ internal sealed partial class MainWindow
             var status = Current()?.Status;
             restore.IsVisible = jobs.Any(j => j.Status.State == ExportState.Interrupted);
             explanation.Text = AudioQueue.Warning ?? (restore.IsVisible
-                ? "Restore saved jobs to restart unfinished files. Already completed formats are kept. Close to decide later."
-                : "Each export uses the mix as it was when queued. Closing this window keeps the queue running.");
+                ? "Restore reuses verified audio checkpoints. Completed formats are checked before reuse. Discard removes recovery data."
+                : "Closing keeps the queue running. Save queue and quit keeps audio checkpoints. Cancel removes partial audio.");
             clear.IsEnabled = jobs.Any(j => !j.Status.Pending && j.Status.State != ExportState.Interrupted);
             another.IsEnabled = _document.Mix.Tunes.Any() && _export is null;
-            pause.IsEnabled = status is not null && status.State != ExportState.Complete;
+            pause.IsEnabled = status is not null && (status.State != ExportState.Complete || !checking && Current()!.CanVerify);
             pause.Content = status?.State switch
             {
                 ExportState.Paused => "Resume",
                 ExportState.Interrupted => "Restore",
+                ExportState.Complete => "Verify",
                 ExportState.Failed or ExportState.Cancelled => "Retry",
                 _ => "Pause"
             };
@@ -115,8 +119,16 @@ internal sealed partial class MainWindow
             string size = current.Bytes > 0 ? $"   ·   {current.Bytes / 1048576d:N2} MiB" : "";
             line.Text = $"{stage}   ·   {status.Fraction:P0}   ·   {status.Active.TotalSeconds:N1} s active{eta}{size}";
             timings.Text = status.Timings;
+            if (audit == current)
+            {
+                detail.Foreground = Brush.Parse(verdict is null ? Colours.Soft : Colours.Bad);
+                detail.Text = checking ? "Checking SHA-256…" : verdict ?? $"All SHA-256 checksums match. {current.Path}";
+                return;
+            }
             detail.Foreground = Brush.Parse(status.Error is null ? Colours.Soft : Colours.Bad);
-            detail.Text = status.Error ?? (status.Report is { Lufs: double level } report && Current()!.Options.TargetLufs is double target
+            string reused = current.ReusedFrames > 0 ? $"Recovered {current.ReusedFrames / (double)Player.SampleRate:N1} s of audio. " : "";
+            if (current.RecoveryLimited && status.Pending) reused += "Checkpoint storage limited. Some audio may restart. ";
+            detail.Text = status.Error ?? reused + (status.Report is { Lufs: double level } report && Current()!.Options.TargetLufs is double target
                 ? $"Master ≈{level + report.GainDb(target):F1} LUFS  ·  True peak {report.TruePeakDb + report.GainDb(target):F1} dBTP before encoding"
                 : status.State == ExportState.Paused ? "Encoding paused. Shared voice rendering for playback may continue." : current.Path);
         }
@@ -136,11 +148,20 @@ internal sealed partial class MainWindow
             Refresh();
         }
 
-        pause.Click += (_, _) =>
+        pause.Click += async (_, _) =>
         {
             if (Current() is not { } job) return;
             switch (job.Status.State)
             {
+                case ExportState.Complete:
+                    audit = job;
+                    checking = true;
+                    verdict = null;
+                    Refresh();
+                    verdict = await Task.Run(job.VerifyOutputHashes);
+                    checking = false;
+                    if (!dialog.IsVisible) return;
+                    break;
                 case ExportState.Paused: job.Resume(); break;
                 case ExportState.Interrupted:
                 case ExportState.Failed:

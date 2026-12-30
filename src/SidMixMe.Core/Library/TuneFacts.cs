@@ -21,7 +21,17 @@ public sealed class TuneFacts : IDisposable
     }
 
     private sealed record Request(string File, int Song);
-    private readonly AnalysisCache _cache = new();
+    private readonly AnalysisCache _cache;
+    internal AnalysisCache Cache => _cache;
+    internal async Task ClearCache()
+    {
+        await _cache.Loaded.ConfigureAwait(false);
+        _cache.Clear();
+        _restore = false;
+        _songs.Clear();
+        _wake.Set();
+    }
+    private volatile bool _restore = true;
     private readonly ConcurrentDictionary<string, Songs> _songs = new();
     private readonly Func<byte[], int, double> _length;
     private readonly StemService _stems;
@@ -40,6 +50,7 @@ public sealed class TuneFacts : IDisposable
     public TuneFacts(StemService stems, Func<byte[], int, double> length, CancellationToken cancel)
     {
         _stems = stems;
+        _cache = new AnalysisCache(stems.MachineId);
         _length = length;
         _stop = CancellationTokenSource.CreateLinkedTokenSource(cancel);
         Scanner = new LibraryScan(MeasureSong, _stop.Token);
@@ -89,7 +100,7 @@ public sealed class TuneFacts : IDisposable
     {
         await _cache.Loaded.ConfigureAwait(false);
         bool reused = true;
-        await Read(file, song, null, null, false, data, () => reused = false)!.ConfigureAwait(false);
+        await Read(file, song, null, null, data, () => reused = false).ConfigureAwait(false);
         return reused;
     }
 
@@ -101,13 +112,14 @@ public sealed class TuneFacts : IDisposable
     /// <summary>Run off the UI thread. Always identify the current bytes, including
     /// replacements with identical names, sizes and timestamps.</summary>
     internal Task<TuneAnalysis> Analyse(string file, int song, double length, ChipSound? sound,
-        Action<TuneAnalysis>? gridReady = null) =>
-        Read(file, song, length, sound?.Reduced, false, gridReady: gridReady)!;
+        Action<TuneAnalysis>? gridReady = null, Action<TuneAnalysis>? provisional = null) =>
+        Read(file, song, length, sound?.Reduced, gridReady: gridReady, provisional: provisional);
 
-    internal Task<TuneAnalysis> GridFor(string file, int song) => Read(file, song, null, null, false)!;
+    internal Task<TuneAnalysis> GridFor(string file, int song) => Read(file, song, null, null);
 
-    private Task<TuneAnalysis>? Read(string file, int song, double? length, ChipSound? sound, bool cachedOnly,
-        byte[]? provided = null, Action? scanned = null, Action<TuneAnalysis>? gridReady = null)
+    private Task<TuneAnalysis> Read(string file, int song, double? length, ChipSound? sound,
+        byte[]? provided = null, Action? scanned = null, Action<TuneAnalysis>? gridReady = null,
+        Action<TuneAnalysis>? provisional = null)
     {
         _stop.Token.ThrowIfCancellationRequested();
         byte[] data = provided ?? StemService.ReadSid(file);
@@ -117,15 +129,36 @@ public sealed class TuneFacts : IDisposable
         Songs index = _songs.AddOrUpdate(file, _ => new(hash, start), (_, old) => old.Content == hash ? old : new(hash, start));
         double seconds = length ?? _length(data, song), scan = Math.Min(seconds, TuneAnalysis.GridSeconds);
         var grid = new AnalysisCache.Key(hash, song, scan, false, null);
-        if (cachedOnly && !_cache.Contains(grid)) return null;
 
-        var recording = new Lazy<Task<SidRecording>>(() => _stems.Record(file, song, length ?? scan, data));
+        TaskCompletionSource<SidRecording>? first = null, gridSource = null;
+        void Partial(SidRecording part)
+        {
+            if (part.Seconds < 31) first?.TrySetResult(part);
+            else gridSource?.TrySetResult(part);
+        }
+        var recording = new Lazy<Task<SidRecording>>(() => _stems.Record(file, song, length ?? scan, data,
+            first is not null || gridSource is not null ? Partial : null));
         async Task<TuneAnalysis> FindGrid()
         {
             scanned?.Invoke();
+            if (provisional is not null && scan > 30) first = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (length > scan) gridSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            // A warm capture or a render already in progress may provide the
+            // finished recording directly. Never wait for a missed checkpoint.
+            if (first is not null && await Task.WhenAny(first.Task, recording.Value).ConfigureAwait(false) == first.Task)
+            {
+                _stop.Token.ThrowIfCancellationRequested();
+                var rough = TuneAnalysis.Of(first.Task.Result) with { ContentId = hash };
+                first = null;
+                provisional!(rough);
+            }
             // A whole-folder scan must not evict playback recordings from RAM.
-            SidRecording source = provided is null ? await recording.Value.ConfigureAwait(false)
-                : _stems.RecordForScan(data, song, scan, _stop.Token);
+            SidRecording source;
+            if (provided is not null) source = _stems.RecordForScan(data, song, scan, _stop.Token);
+            else if (gridSource is not null && await Task.WhenAny(gridSource.Task, recording.Value).ConfigureAwait(false) == gridSource.Task)
+                source = gridSource.Task.Result;
+            else source = await recording.Value.ConfigureAwait(false);
+            gridSource = null;
             _stop.Token.ThrowIfCancellationRequested();
             long until = source.StartCycle + (long)Math.Round(scan * source.CpuHz);
             return TuneAnalysis.Of(source.With(source.Writes, Math.Min(until, source.EndCycle)));
@@ -164,9 +197,9 @@ public sealed class TuneFacts : IDisposable
         return Publish();
     }
 
-    private void Scan(string file, int song, bool cachedOnly = false)
+    private void Scan(string file, int song)
     {
-        try { Read(file, song, null, null, cachedOnly)?.GetAwaiter().GetResult(); }
+        try { Read(file, song, null, null).GetAwaiter().GetResult(); }
         catch (OperationCanceledException) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException)
         {
@@ -174,11 +207,45 @@ public sealed class TuneFacts : IDisposable
         }
     }
 
+    // One SID can have hundreds of songs. Read and verify it once per path
+    // before attaching cached browser results, even if its timestamp matches.
+    private void Restore(AnalysisCache.FileSongs entry)
+    {
+        try
+        {
+            byte[] data = StemService.ReadSid(entry.File);
+            string hash = _stems.Identify(entry.File, data);
+            if (hash != entry.Content) return;
+            var songs = new Songs(hash, SidFile.Parse(data).StartSong);
+            foreach (var item in entry.Items)
+                if (item.Seconds == Math.Min(_length(data, item.Song), TuneAnalysis.GridSeconds))
+                    songs.Known[item.Song] = new(item.Grid.Bpm, item.Grid.Key);
+            if (songs.Known.IsEmpty || !_restore) return;
+            if (_songs.TryAdd(entry.File, songs)) Found?.Invoke(entry.File);
+            else if (_songs.TryGetValue(entry.File, out var existing) && existing.Content == hash)
+            {
+                bool changed = false;
+                foreach (var pair in songs.Known) changed |= existing.Known.TryAdd(pair.Key, pair.Value);
+                if (changed) Found?.Invoke(entry.File);
+            }
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException) { }
+    }
+
     private void Run()
     {
         // Reattach all known paths for filtering, even those outside the displayed
         // page. Give visible results and the selected subtune first choice.
-        using var known = _cache.Loaded.GetAwaiter().GetResult().GetEnumerator();
+        var known = _cache.Loaded.GetAwaiter().GetResult();
+        int restored = 0;
+        bool NextKnown()
+        {
+            if (!_restore) known.Clear();
+            if (restored >= known.Count) return false;
+            Restore(known[restored++]);
+            if (restored == known.Count) known.Clear();
+            return true;
+        }
         while (!_stop.IsCancellationRequested)
         {
             Request[] wanted = _wanted;
@@ -190,8 +257,7 @@ public sealed class TuneFacts : IDisposable
                     Scan(song.File, song.Song);
                 // A long queue of unknown search hits must not hide previously
                 // measured tunes from the filter until every new scan finishes.
-                for (int n = 0; n < 64 && !_stop.IsCancellationRequested && wanted == _wanted && known.MoveNext(); n++)
-                    Scan(known.Current.File, known.Current.Song, cachedOnly: true);
+                for (int n = 0; n < 64 && !_stop.IsCancellationRequested && wanted == _wanted && NextKnown(); n++) { }
                 Scan(wanted[i].File, wanted[i].Song);
             }
             BrowserBusy = false;
@@ -199,9 +265,7 @@ public sealed class TuneFacts : IDisposable
             {
                 if (Interlocked.Exchange(ref _selected, null) is { } song)
                     Scan(song.File, song.Song);
-                else if (known.MoveNext())
-                    Scan(known.Current.File, known.Current.Song, cachedOnly: true);
-                else
+                else if (!NextKnown())
                     _wake.WaitOne();
             }
         }

@@ -9,6 +9,7 @@ internal static class AnalysisChecks
     internal static async Task Run(Action<string, bool> check, string folder, StemService stems)
     {
         await LibraryScanChecks.Run(check, folder, stems);
+        await IndexChecks59.Run(check, folder, stems);
         SectionChecks56.Run(check);
         StructureChecks57.Run(check);
         const int rate = LoudnessMeter.Rate;
@@ -92,8 +93,10 @@ internal static class AnalysisChecks
         DateTime written = File.GetLastWriteTimeUtc(file);
         var sound = new ChipSound { Engine = SoundEngine.SidLite };
         TuneAnalysis initial;
+        string cache;
         using (var facts = new TuneFacts(stems, (_, _) => 12, default))
         {
+            cache = facts.Cache.Index;
             TuneAnalysis? quick = null;
             bool published = false;
             void Early(TuneAnalysis grid)
@@ -114,16 +117,18 @@ internal static class AnalysisChecks
             check("the selected subtune has independent browser results",
                 SpinWait.SpinUntil(() => facts.Get(file, 2) != null, TimeSpan.FromSeconds(15)) && facts.Get(file)?.Bpm == initial.Bpm);
         }
-        string cache = Path.Combine(AppFolders.Data, $"analysis-{AnalysisCache.Version}.jsonl");
+        byte[] intact = File.ReadAllBytes(cache);
         File.AppendAllText(cache, "{broken}\n");
-        long size = new FileInfo(cache).Length;
         using var again = new TuneFacts(stems, (_, _) => 12, default);
         check("cached browser results available before any page is requested",
             SpinWait.SpinUntil(() => again.Get(file)?.Bpm == initial.Bpm, TimeSpan.FromSeconds(15)));
         bool intermediate = false;
         var cached = await again.Analyse(file, 1, 12, sound, _ => intermediate = true);
         check("a cached full measurement skips the preliminary result", !intermediate);
-        check("persistent results survive a damaged entry and need no rewrite", initial == cached && new FileInfo(cache).Length == size);
+        check("persistent measurement survives a damaged index tail", initial == cached);
+        byte[] repaired = File.ReadAllBytes(cache);
+        check($"the repaired index preserves every intact byte ({repaired.Length} vs {intact.Length})",
+            repaired.AsSpan().SequenceEqual(intact));
         var shorter = await again.Analyse(file, 1, 6, sound);
         var changed = await again.Analyse(file, 1, 12, sound with { Chip = ChipChoice.Mos6581 });
         check("duration and chip setup are part of the key", shorter.MusicEnd <= 6.1 && shorter != cached && !ReferenceEquals(changed, cached));

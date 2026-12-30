@@ -177,7 +177,9 @@ internal sealed partial class MainWindow
                 detail
             }
         };
-        var buttons = DialogButtons(dialog, "Close");
+        var manage = new Button { Content = "Manage cache…" };
+        manage.Click += (_, _) => ShowCache(dialog);
+        var buttons = DialogButtons(dialog, "Close", manage);
         Grid.SetRow(buttons, 1);
         dialog.Content = new Grid
         {
@@ -194,6 +196,73 @@ internal sealed partial class MainWindow
         };
         ShowRenderStatus();
         _ = dialog.ShowDialog(this);
+    }
+
+    private void ShowCache(Window owner)
+    {
+        var dialog = PanelWindow("Manage cache", 530);
+        var counts = new TextBlock { Name = "CacheReport", Text = "Checking cache…", TextWrapping = TextWrapping.Wrap, MinHeight = 147 };
+        var status = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 42, Foreground = Brush.Parse(Colours.Soft) };
+        var choice = new ComboBox
+        {
+            Name = "CacheKind", Width = 235,
+            ItemsSource = new[] { "Unused rendered tracks", "Register recordings", "Analysis and browser index", "Loudness reports", "Mixer checkpoints" }
+        };
+        choice.SelectedIndex = 0;
+        var clear = new Button { Content = "Clear selected", IsEnabled = false };
+        var refresh = new Button { Content = "Refresh", IsEnabled = false };
+
+        static string Size(long bytes) => bytes switch
+        {
+            0 => "0 B",
+            < 1024 => $"{bytes} B",
+            < 1048576 => $"{bytes / 1024d:N1} KiB",
+            _ => $"{bytes / 1048576d:N1} MiB"
+        };
+        async Task Update(CacheKind? remove = null)
+        {
+            choice.IsEnabled = refresh.IsEnabled = clear.IsEnabled = false;
+            status.Text = remove == null ? "Reading…" : "Clearing…";
+            try
+            {
+                var totals = await Task.Run(async () =>
+                {
+                    if (remove is CacheKind kind) await CacheMaintenance.Clear(_document.Stems, _document.Facts, kind);
+                    return CacheMaintenance.Read(_document.Stems, _document.Facts);
+                });
+                counts.Text = $"Rendered tracks    {Size(totals.Stems)}\n" +
+                    $"Register recordings    {Size(totals.Registers)} on disk  ·  {Size(totals.RegisterMemory)} in RAM\n" +
+                    $"Browser index    {Size(totals.Index)}\n" +
+                    $"Detailed analyses    {Size(totals.Details)}\n" +
+                    $"Loudness reports    {totals.Levels} in RAM\n" +
+                    $"Mixer checkpoints    {totals.Points} in RAM\n" +
+                    $"Export recovery    {Size(totals.Recovery)}  ·  managed by the queue";
+                status.Text = remove.HasValue ? "Finished. Active files may remain. New work can repopulate the cache."
+                    : "Projects, playlists, manual grids, cue points and queued work are preserved. Missing results are regenerated on demand.";
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or ObjectDisposedException)
+            {
+                status.Text = $"Cache unavailable: {e.Message}";
+            }
+            finally { choice.IsEnabled = refresh.IsEnabled = clear.IsEnabled = true; }
+        }
+        clear.Click += async (_, _) => { if (choice.SelectedIndex >= 0) await Update((CacheKind)choice.SelectedIndex); };
+        refresh.Click += async (_, _) => await Update();
+        dialog.Content = new ScrollViewer
+        {
+            Content = new StackPanel
+            {
+                Margin = new Thickness(16), Spacing = 12,
+                Children =
+                {
+                    counts, new Separator(),
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { choice, clear } },
+                    status, DialogButtons(dialog, "Close", refresh)
+                }
+            }
+        };
+        _ = dialog.ShowDialog(owner);
+        _ = Update();
     }
 
     internal static string RenderLabel(ClipSound sound) => sound switch

@@ -29,6 +29,20 @@ internal sealed class StemCache(string folder, Func<string, bool> inUse)
         }
     }
 
+    internal Task Clear(bool registers)
+    {
+        if (Directory.Exists(folder))
+        {
+            foreach (var file in new DirectoryInfo(folder).EnumerateFiles(registers ? "*.sidrec" : "*.stems"))
+            {
+                if (file.LinkTarget != null || inUse(Path.GetFileNameWithoutExtension(file.Name))) continue;
+                try { file.Delete(); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+        }
+        return Refresh();
+    }
+
     private void Sweep()
     {
         while (true)

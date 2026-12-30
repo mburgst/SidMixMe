@@ -91,6 +91,8 @@ public sealed class Clip
 {
     /// <summary>Four for each chip: voices 1 to 3 and the rest, which holds the samples.</summary>
     public const int TracksPerChip = 4;
+    [JsonIgnore] internal int SourceDefault { get; set; } = 1;
+    [JsonInclude] internal PatternTake[]? PatternTakes { get; set; }
 
     public string Id { get; set; } = Guid.NewGuid().ToString("N");
     /// <summary>Identity of the setlist entry, independent of title, subtune or filename.</summary>
@@ -353,6 +355,8 @@ public sealed partial class Mix
                 throw new InvalidDataException("The project has an empty tune or voice entry.");
             if (!HotCue.Valid(clip.HotCues) || !BeatAnchor.Valid(clip.GridAnchors))
                 throw new InvalidDataException("The project has an invalid hot cue or grid anchor.");
+            if (clip.PatternTakes?.Any(t => t is null || !t.Valid(clip)) == true)
+                throw new InvalidDataException("A saved automation edit is invalid.");
             if (clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
                 || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)

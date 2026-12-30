@@ -297,6 +297,7 @@ internal sealed partial class MainWindow : Window
             Key.E when control && shift && !alt => ShowQueue,
             Key.E when control && !alt => () => _ = Export(),
             Key.N when control && !alt => () => _ = New(),
+            Key.F when control && shift && !alt => () => Collections(TuneList.SelectedItem as TuneItem),
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
             Key.F1 => () => _ = new HelpWindow(ClientSize).ShowDialog(this),
             Key.Enter when control && browsing => () => AddMarked(straight: shift),
@@ -327,6 +328,7 @@ internal sealed partial class MainWindow : Window
             {
                 Key.Z when shift => _document.Redo,
                 Key.A when shift && clip is not null => ShowPatterns(clip, _cursor),
+                Key.A when onTimeline && !shift && !alt => () => _document.SelectMany(_document.Mix.Clips, clip),
                 >= Key.D1 and <= Key.D8 when alt && clip is not null => () => JumpHotCue(clip, key - Key.D1),
                 Key.Z => _document.Undo,
                 Key.Y => _document.Redo,
@@ -334,7 +336,7 @@ internal sealed partial class MainWindow : Window
                 Key.Left or Key.Right when onTimeline => () => StepPlayhead(key == Key.Left ? -1 : 1, shift ? 4 : 1),
                 Key.Up or Key.Down when onTimeline && clip is not null => () =>
                 {
-                    _document.Edit(() => clip.Lane = Math.Max(0, clip.Lane + (key == Key.Up ? -1 : 1)));
+                    _document.Translate(clip, 0, key == Key.Up ? -1 : 1);
                     Timeline.Reveal(clip);
                 },
                 _ => null
@@ -355,6 +357,8 @@ internal sealed partial class MainWindow : Window
             Key.Space => TogglePlay,
             Key.Home => () => Seek(0),
             Key.End => () => Seek(_document.Mix.Clips.Select(MixPlan.EndOf).DefaultIfEmpty(0).Max()),
+            Key.Delete or Key.Back when shift && onTimeline && clip is not null => () => _document.RemoveSelection(clip, true),
+            Key.Escape when onTimeline && _document.SelectionCount > 1 => () => _document.Select(clip),
             // In the list of tunes it would look as if it took a tune out of there.
             Key.Delete or Key.Back when clip is not null && !TuneList.IsKeyboardFocusWithin && !SetlistBox.IsKeyboardFocusWithin => () => _document.Remove(clip),
             Key.F => Timeline.ZoomToFit,
@@ -371,6 +375,7 @@ internal sealed partial class MainWindow : Window
             Key.T when clip is not null => () => Tap(clip),
             Key.I or Key.O when clip is not null => () => _document.Trim(clip, _cursor, key == Key.I, snap),
             Key.D when clip is not null => () => _document.Split(clip, _cursor, snap),
+            Key.L when shift && clip is not null => () => LoopAssistant(clip, _cursor),
             Key.L when clip is not null => () => _document.ToggleLoop(clip, _cursor, snap, Timeline.Voice),
             Key.V when clip is not null => () => Say(Timeline.ChooseVoice(clip, shift ? -1 : 1)),
             Key.E when clip is not null => () => ShowSound(clip),
@@ -454,7 +459,17 @@ internal sealed partial class MainWindow : Window
         }
         bool snap = Timeline.SnapToBeat;
         Item("Play from here", () => { _document.Player.Stop(); _cursor = at; TogglePlay(); });
-        if (clip is not null)
+        if (clip is not null && _document.SelectedBlock(clip) is { } block)
+        {
+            bool allLocked = _document.Selection.All(c => c.Locked);
+            Item($"Duplicate {block.Count} tunes", () => _document.Duplicate(clip), "Ctrl+D");
+            Item(allLocked ? "Unlock selection" : "Lock selection", () => _document.LockSelection(!allLocked));
+            Item("Remove selection", () => _document.Remove(clip), "Delete", !block.Protected);
+            Item("Remove and close gap", () => _document.RemoveSelection(clip, true), "Shift+Delete",
+                !block.Protected && block.Contiguous(_document.Mix));
+            Item("Select only this tune", () => _document.Select(clip), "Escape");
+        }
+        else if (clip is not null)
         {
             Clip? before = _document.Previous(clip);
             if (clip.SourceId is { } source && _document.Mix.Setlist.Find(c => c.Id == source) is { } linked)
@@ -468,6 +483,9 @@ internal sealed partial class MainWindow : Window
             Item("Cut off what is before", () => _document.Trim(clip, at, true, snap), "I", group: edit);
             Item("Cut off what is behind", () => _document.Trim(clip, at, false, snap), "O", group: edit);
             Item("Divide here", () => _document.Split(clip, at, snap), "D", group: edit);
+            Item("Loop assistant…", () => LoopAssistant(clip, at), "Shift+L", group: edit);
+            Item("Remove and close gap", () => _document.RemoveSelection(clip, true), "Shift+Delete",
+                !Blend.Protected(_document.Mix).Contains(clip), edit);
             Item(clip.Loop is null ? "Loop 4 bars from here" : "Remove the loop", () => _document.ToggleLoop(clip, at, snap), "L", group: edit);
             Item("Cue here, or remove it", () => _document.ToggleCue(clip, at, snap), "C", group: edit);
             Item("A bar begins here", () => _document.SetBar(clip, at, snap), "B", clip.Bpm is not null, edit);
@@ -640,7 +658,7 @@ internal sealed partial class MainWindow : Window
             if (!refresh && !more) _attempted.Clear();
             var request = new LibrarySearch(_settings, _document.Facts, page, _attempted.Count == 0 ? null : new(_attempted));
             var criteria = request.Criteria;
-            FilterButton.Content = criteria.View switch { 1 => "Stars", 2 => "Recent", _ => criteria.HasFilter ? "Filter •" : "Filter" };
+            FilterButton.Content = criteria.View switch { 1 => "Stars", 2 => "Recent", 3 => "Crate", _ => criteria.HasFilter ? "Filter •" : "Filter" };
             FilterButton.Classes.Set("accent", criteria.View != 0 || criteria.HasFilter);
             (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query, request));
             if (turn != _search || _closing)
@@ -675,11 +693,12 @@ internal sealed partial class MainWindow : Window
                 ShowFacts(old);
             else
             {
-                string? marked = (TuneList.SelectedItem as TuneItem)?.File;
+                var marked = TuneList.SelectedItem as TuneItem;
                 // Nor the keys from whoever is walking through the list.
                 bool walking = TuneList.IsKeyboardFocusWithin;
                 TuneList.ItemsSource = items;
-                TuneList.SelectedItem = items.FirstOrDefault(i => i.File == marked);
+                TuneList.SelectedItem = items.FirstOrDefault(i => i.File == marked?.File && i.Song == marked?.Song)
+                    ?? items.FirstOrDefault(i => i.File == marked?.File);
                 if (moved && items.Count > 0) TuneList.ScrollIntoView(0);
                 if (walking && items.Count > 0)
                     FocusMarked();
@@ -709,7 +728,7 @@ internal sealed partial class MainWindow : Window
         var favourites = _settings.Favourites.ToHashSet();
         foreach (TuneItem item in items)
         {
-            item.ShowFlags(favourites.Contains(item.File), used.Contains(item.File), _settings.Songs.GetValueOrDefault(item.File));
+            item.ShowFlags(favourites.Contains(item.File), used.Contains(item.File), item.FixedSong ?? _settings.Songs.GetValueOrDefault(item.File));
             item.Show(_document.Facts.Get(item.File, item.Song), bpm, key);
         }
     }
@@ -750,7 +769,8 @@ internal sealed partial class MainWindow : Window
     private bool AddTune(string file, double? start, int? lane)
     {
         bool first = _document.Mix.Clips.Count == 0;
-        if (!_document.Add(file, start, lane, _settings.Songs.GetValueOrDefault(file))) return false;
+        if (!_document.Add(file, start, lane, BrowserSong(file))) return false;
+        if (_settings.Library.Unused) Search();
         if (first) Timeline.ZoomToFit();
         else ShowScroll();
         return true;
@@ -1076,14 +1096,16 @@ internal sealed partial class MainWindow : Window
 
     private void ShowClip(Clip clip)
     {
-        ClipTitle.Text = (clip.Locked ? "Locked · " : clip.LockTransition ? "Transition locked · " : "") + clip.Title;
+        string selection = _document.SelectionCount > 1 ? $"{_document.SelectionCount} selected · " : "";
+        ClipTitle.Text = selection + (clip.Locked ? "Locked · " : clip.LockTransition ? "Transition locked · " : "") + clip.Title;
         ClipFacts.Text = string.Join("  ·  ", new[]
         {
             clip.Bpm is double found ? $"Original {found:F1} BPM" : _document.IsAnalysing(clip) ? "Looking for the beat…" : "No steady beat found",
             KeyBeside(clip) ?? (clip.Key is { } key ? $"key {key}" : null), TimelineView.Clock(clip.Length, false), clip.Author
         }.Where(s => !string.IsNullOrEmpty(s)));
         ToolTip.SetTip(ClipFacts, ClipFacts.Text);
-        ToolTip.SetTip(ClipTitle, clip.File);
+        ToolTip.SetTip(ClipTitle, selection.Length == 0 ? clip.File :
+            $"Move, duplicate and delete affect the group. Other controls edit {clip.Title}. Right-click for locks.");
         ClipColour.Background = Colours.OfClip(_document.Mix, clip).Wave;
         GainSlider.Value = clip.Gain;
         GainText.Text = $"{clip.Gain:P0}";

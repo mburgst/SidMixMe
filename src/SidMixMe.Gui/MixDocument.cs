@@ -118,7 +118,9 @@ internal sealed partial class MixDocument : IDisposable
 
     public void Select(Clip? clip)
     {
-        SelectedId = clip?.Id;
+        _selection.Clear();
+        if (clip is not null) _selection.Add(clip.Id);
+        _selectionAnchor = SelectedId = clip?.Id;
         Changed?.Invoke();
     }
 
@@ -160,6 +162,7 @@ internal sealed partial class MixDocument : IDisposable
 
     private void RefreshPlan()
     {
+        if (_before is null) PruneSelection();
         Player.Plan = MixPlan.Create(Mix, Stems, preview: true);
         _settle.Stop();
         _settle.Start();
@@ -246,7 +249,7 @@ internal sealed partial class MixDocument : IDisposable
         string hash = MixFile.Md5Of(data);
         return new Clip
         {
-            File = file, Md5 = hash, Song = song, Length = length, Out = length, Author = info.Author,
+            File = file, Md5 = hash, Song = song, SourceDefault = info.StartSong, Length = length, Out = length, Author = info.Author,
             HotCues = _settings.HotCues.GetValueOrDefault(SavedGrid.Key(hash, song)),
             Title = info.Title.Length > 0 ? info.Title : Path.GetFileNameWithoutExtension(file),
             Sound = _settings.NewTunes, Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
@@ -259,6 +262,7 @@ internal sealed partial class MixDocument : IDisposable
     private void Put(Clip clip, double? start, int? lane)
     {
         Edit(() => Place(clip, start, lane), "Add to timeline");
+        _settings.Used(clip);
         Select(clip);
         if (clip.Bpm is null && clip.Key is null)
             _ = Analyse(clip, newSong: true);
@@ -307,6 +311,7 @@ internal sealed partial class MixDocument : IDisposable
         {
             Begin();
             Mix.Setlist.InsertRange(Math.Clamp(index ?? int.MaxValue, 0, Mix.Setlist.Count), added);
+            foreach (Clip clip in added) _settings.Used(clip);
             foreach (Clip clip in added) _ = Analyse(clip, newSong: true);
             End();
         }
@@ -447,6 +452,7 @@ internal sealed partial class MixDocument : IDisposable
             clip.GridAnchors = null;
             clip.HotCues = clip.Md5 is string hash ? _settings.HotCues.GetValueOrDefault(SavedGrid.Key(hash, song)) : null;
             (clip.Cues, clip.FadeIn, clip.FadeOut) = ([], null, null);
+            clip.PatternTakes = null;
             foreach (Curve curve in clip.Curves)
                 curve.Points.Clear();
             foreach (Track track in clip.Tracks)
@@ -455,7 +461,7 @@ internal sealed partial class MixDocument : IDisposable
     });
 
     private readonly record struct Source(string File, int Song, double Length, ChipSound? Sound, string? Md5);
-    private sealed record PendingAnalysis(Task<TuneAnalysis> Grid, Task<TuneAnalysis> Details);
+    private sealed record PendingAnalysis(Task<TuneAnalysis> Estimate, Task<TuneAnalysis> Grid, Task<TuneAnalysis> Details);
     private readonly Dictionary<Source, PendingAnalysis> _analysis = [];
     // At most two full measurements and two recordings ahead of them. A large
     // drop must not keep an entire folder of unmeasured recordings alive.
@@ -465,6 +471,10 @@ internal sealed partial class MixDocument : IDisposable
     public bool IsAnalysing(Clip clip) => clip.Analysis is null && _analysis.ContainsKey(AnalysisKey(clip));
     public bool HasQuickResult(Clip clip) => clip.Analysis is null &&
         _analysis.TryGetValue(AnalysisKey(clip), out var work) && work.Grid.IsCompletedSuccessfully;
+
+    public bool IsProvisional(Clip clip) => !clip.GridByHand && clip.Analysis is null &&
+        _analysis.TryGetValue(AnalysisKey(clip), out var work) && work.Estimate.IsCompletedSuccessfully &&
+        !work.Grid.IsCompleted && work.Estimate.Result.Bpm == clip.Bpm;
 
     public Task MeasureGrid(Clip clip) => Analyse(clip);
 
@@ -488,13 +498,14 @@ internal sealed partial class MixDocument : IDisposable
         }
     }
 
-    private async Task<TuneAnalysis> FindTempo(Source key, TaskCompletionSource<TuneAnalysis> grid)
+    private async Task<TuneAnalysis> FindTempo(Source key, TaskCompletionSource<TuneAnalysis> estimate,
+        TaskCompletionSource<TuneAnalysis> grid)
     {
         await _analysisSlots.WaitAsync(_closing.Token).ConfigureAwait(false);
         try
         {
             return await Task.Run(() => Facts.Analyse(key.File, key.Song, key.Length, key.Sound,
-                result => grid.TrySetResult(result)), _closing.Token).ConfigureAwait(false);
+                result => grid.TrySetResult(result), result => estimate.TrySetResult(result)), _closing.Token).ConfigureAwait(false);
         }
         finally { _analysisSlots.Release(); }
     }
@@ -506,8 +517,9 @@ internal sealed partial class MixDocument : IDisposable
         bool notify = false;
         if (!_analysis.TryGetValue(key, out var work))
         {
+            var estimate = new TaskCompletionSource<TuneAnalysis>(TaskCreationOptions.RunContinuationsAsynchronously);
             var grid = new TaskCompletionSource<TuneAnalysis>(TaskCreationOptions.RunContinuationsAsynchronously);
-            _analysis[key] = work = new(grid.Task, FindTempo(key, grid));
+            _analysis[key] = work = new(estimate.Task, grid.Task, FindTempo(key, estimate, grid));
         }
 
         void Accept(TuneAnalysis found, bool final, TuneAnalysis? early = null)
@@ -540,11 +552,19 @@ internal sealed partial class MixDocument : IDisposable
         try
         {
             TuneAnalysis? early = null;
+            if (!work.Grid.IsCompleted && !work.Details.IsCompleted &&
+                await Task.WhenAny(work.Estimate, work.Grid, work.Details) == work.Estimate)
+            {
+                early = await work.Estimate;
+                Accept(early, false);
+                if (notify) Changed?.Invoke();
+            }
             // A warm full cache needs no intermediate notification.
             if (!work.Details.IsCompleted && await Task.WhenAny(work.Grid, work.Details) == work.Grid)
             {
+                var previous = early ?? (work.Estimate.IsCompletedSuccessfully ? work.Estimate.Result : null);
                 early = await work.Grid;
-                Accept(early, false);
+                Accept(early, false, previous);
                 if (notify) Changed?.Invoke();
             }
             Accept(await work.Details, true, early);
@@ -577,10 +597,19 @@ internal sealed partial class MixDocument : IDisposable
             clip.Sound = sound.Reduced;
     });
 
-    public void Remove(Clip clip) => Edit(() => Mix.Clips.Remove(clip));
+    public void Remove(Clip clip) => RemoveSelection(clip, false);
 
     public void Duplicate(Clip clip)
     {
+        if (SelectedBlock(clip) is { } block)
+        {
+            Clip[] copies = [];
+            Edit(() => copies = block.Duplicate(Mix), "Duplicate selection");
+            SelectMany(copies);
+            foreach (var clone in copies)
+                if (clone.Analysis is null && File.Exists(clone.File)) _ = Analyse(clone);
+            return;
+        }
         Clip copy = clip.Copy();
         copy.Id = Guid.NewGuid().ToString("N");
         copy.Start = MixPlan.EndOf(clip);
@@ -823,7 +852,7 @@ internal sealed partial class MixDocument : IDisposable
     public void Nudge(Clip clip, int direction, bool fine)
     {
         double step = fine || clip.Bpm is not double bpm ? 0.005 : 60 / bpm / new TimeMap(clip.Speed, clip.Tempo).TempoAt(clip.In);
-        Edit(() => clip.Start = Math.Max(0, clip.Start + direction * step));
+        Translate(clip, direction * step, 0);
     }
 
     /// <summary>Sets a cue, or takes away the one that is there.</summary>
@@ -957,6 +986,8 @@ internal sealed partial class MixDocument : IDisposable
         _before = null;
         History.Clear();
         (Mix, FilePath, SelectedId) = (mix, path, null);
+        _selection.Clear();
+        _selectionAnchor = null;
         _snapshot = null;
         // A recovered mix always needs Save As, even if the damaged original still exists.
         _saved = recovered ? "" : Snapshot;
