@@ -24,6 +24,7 @@ internal sealed class LibraryScan(Func<string, byte[], int, Task<bool>> measure,
     public ScanRequest? Request => Volatile.Read(ref _request);
     public ScanStatus Status => _status;
     public volatile bool Busy;
+    internal volatile bool WaitingForForeground;
     public Task Completion { get; private set; } = Task.CompletedTask;
 
     public void Start(ScanRequest request)
@@ -49,7 +50,12 @@ internal sealed class LibraryScan(Func<string, byte[], int, Task<bool>> measure,
     private async Task Wait(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        while (Busy || Request is { Paused: true }) await Task.Delay(150, token).ConfigureAwait(false);
+        while (Busy || Request is { Paused: true })
+        {
+            WaitingForForeground = Busy && Request is { Paused: false };
+            await Task.Delay(150, token).ConfigureAwait(false);
+        }
+        WaitingForForeground = false;
     }
 
     private static bool Recoverable(Exception error) => error is IOException or UnauthorizedAccessException
@@ -135,7 +141,11 @@ internal sealed class LibraryScan(Func<string, byte[], int, Task<bool>> measure,
         }
         catch (OperationCanceledException) { _status = _status with { Message = "Scan stopped. Completed results are kept." }; }
         catch (Exception e) { _status = _status with { Message = $"Scan stopped. {e.Message}" }; }
-        finally { Volatile.Write(ref _request, null); }
+        finally
+        {
+            WaitingForForeground = false;
+            Volatile.Write(ref _request, null);
+        }
     }
 
     public void Dispose()

@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -43,7 +44,8 @@ public sealed class Player : IDisposable
     private Request? _request;
     private volatile MixPlan _plan = MixPlan.Empty;
     private volatile bool _closing, _playing, _auditioning, _looping;
-    private long _heardFrame;
+    private readonly Lock _clockLock = new();
+    private PlaybackClock _clock;
     private float _peak;
 
     /// <summary>Raised on the audio thread when playing has ended or failed.</summary>
@@ -123,7 +125,12 @@ public sealed class Player : IDisposable
     }
 
     /// <summary>What is heard now, in seconds of the timeline.</summary>
-    public double Position => Interlocked.Read(ref _heardFrame) / (double)SampleRate;
+    public double Position => Clock.Frame / (double)SampleRate;
+
+    // Publish a single observation of the consumer. UI scheduling must not
+    // change the interval represented by a pair of frame counts.
+    internal readonly record struct PlaybackClock(long Started, long FirstFrame, long At, long Frame);
+    internal PlaybackClock Clock { get { lock (_clockLock) return _clock; } }
 
     /// <summary>The largest magnitude since the last call.</summary>
     public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
@@ -180,6 +187,9 @@ public sealed class Player : IDisposable
         PreviewPass? preview = null;
         PreviewSlice? active = null;
         long offset = 0;
+        // A switch changes the writer immediately. The reader can still be
+        // several switches behind it, including across output reconnects.
+        var outgoingClocks = new Queue<(long Until, PlaybackLoop Range, long Offset)>(RingFrames / ChunkFrames + 1);
         BeatClick? click = null;
         long lastHeard = -1, movedAt = 0, scanAt = 0, idleAt = 0;
         bool attached = false, start = false, reconnect = false;
@@ -198,8 +208,8 @@ public sealed class Player : IDisposable
                     // unplayed tail. A refreshed A/B preview can keep its place.
                     int discarded = audio.Stop();
                     _buffer.Reset(seek: _playing);
-                    long resume = preview is not null && _playing && loop is { } previous
-                        ? previous.At(Math.Max(previous.Start, next + offset - discarded)) : -1;
+                    long resume = preview is not null && _playing ? PositionAt(next - discarded) : -1;
+                    outgoingClocks.Clear();
                     active = null;
                     offset = 0;
                     CloseTune();
@@ -232,7 +242,8 @@ public sealed class Player : IDisposable
                         if (active is not null) next = active.Range.Start;
                         if (preview is not null && loop is { } range && resume >= range.Start && resume < range.End)
                             next = resume;
-                        Interlocked.Exchange(ref _heardFrame, next);
+                        long started = Stopwatch.GetTimestamp();
+                        lock (_clockLock) _clock = new(started, next, started, next);
                         _playing = true;
                     }
                     start = true;
@@ -320,7 +331,7 @@ public sealed class Player : IDisposable
                 _underruns = underruns;
                 if (_playing)
                 {
-                    if (UpdatePosition() >= (active?.Plan ?? _plan).Length * SampleRate)
+                    if (UpdatePosition() >= (active?.Plan ?? _plan).Length * SampleRate && outgoingClocks.Count == 0)
                     {
                         audio.Stop();
                         preview = null;
@@ -353,11 +364,30 @@ public sealed class Player : IDisposable
 
         long UpdatePosition()
         {
-            long frame = next + offset - audio.Queued;
-            long at = loop is { } current ? current.At(Math.Max(current.Start, frame)) : frame;
-            if (preview is not null && frame >= loop!.Value.End) preview.Wrapped = true;
-            Interlocked.Exchange(ref _heardFrame, at);
-            return at;
+            long consumed = next - audio.Queued;
+            long timestamp = Stopwatch.GetTimestamp();
+            long frame = PositionAt(consumed);
+            lock (_clockLock) _clock = _clock with { At = timestamp, Frame = frame };
+            return frame;
+        }
+
+        long PositionAt(long consumed)
+        {
+            if (loop is not { } range) return consumed;
+            long shift = offset;
+            while (outgoingClocks.TryPeek(out var old))
+            {
+                if (consumed < old.Until)
+                {
+                    (range, shift) = (old.Range, old.Offset);
+                    break;
+                }
+                if (preview is not null && old.Until + old.Offset >= old.Range.End) preview.Wrapped = true;
+                outgoingClocks.Dequeue();
+            }
+            long frame = consumed + shift;
+            if (preview is not null && frame >= range.End) preview.Wrapped = true;
+            return range.At(Math.Max(range.Start, frame));
         }
 
         void Fill()
@@ -382,6 +412,7 @@ public sealed class Player : IDisposable
                             (active.Range != slice.Range || a != b))
                         {
                             outgoing = active.Range;
+                            outgoingClocks.Enqueue((next, active.Range, offset));
                             offset = a.Map(active.Range.At(oldFrame), active.Range, b, slice.Range) - next;
                         }
                         active = slice;

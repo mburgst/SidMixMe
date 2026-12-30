@@ -22,7 +22,9 @@ internal static class DeviceChecks
             const double from = 0.25, to = 0.3125;
             const int consumed = 3137;
             var device = new SimulatedDevice();
-            using var player = new Player(device) { Plan = mode == "loop" ? MixPlan.Empty : plan };
+            // Only Read advances this device. A descheduled test thread isn't a stalled output.
+            long now = 0;
+            using var player = new Player(device, milliseconds: () => Interlocked.Read(ref now)) { Plan = mode == "loop" ? MixPlan.Empty : plan };
             if (mode == "preview") player.Audition(MixChecks.Tune(beat: false), 0, C64Roms.None);
             else if (mode == "loop") player.PlayLoop(from, to, plan);
             else player.Play(from);
@@ -47,17 +49,37 @@ internal static class DeviceChecks
                 refilled && remaining.AsSpan().StartsWith(initial.AsSpan(consumed * 2)));
 
             device.Available = false;
-            // A silent stall in the mix, a new USB default in the other two cases.
-            if (mode != "mix")
+            // A refresh can coincide with a previous enumeration. The test
+            // clock is frozen, so there is no periodic rescan to retry it.
+            void ConnectHeadset()
             {
                 device.Headset = true;
-                player.RefreshDevices();
+                check($"{mode}: headset detected", Wait(() =>
+                {
+                    if (player.Devices is { Count: 2 }) return true;
+                    player.RefreshDevices();
+                    return false;
+                }));
             }
+            // A silent stall in the mix, a new USB default in the other two cases.
+            if (mode == "mix")
+            {
+                // Let the player observe the last read before starting the stall.
+                bool observed = device.PolledAgain();
+                Interlocked.Exchange(ref now, 1000);
+                check("the stall watchdog keeps the device at exactly 1000 ms",
+                    observed && device.PolledAgain() && device.Selected == "" && !player.WaitingForOutput);
+                Interlocked.Exchange(ref now, 1001);
+            }
+            else ConnectHeadset();
             check($"{mode}: paused at the last consumed sample after device failure",
                 Wait(() => player.WaitingForOutput) && AtPosition() && device.Snapshot().SequenceEqual(remaining));
+            if (mode == "mix") ConnectHeadset();
+            player.ConfigureOutput("usb", 100);
+            // Do not let an automatic retry open the old default between
+            // making the output available and selecting the headset.
+            check($"{mode}: reconnect requests the selected headset", Wait(() => device.Attempted == "usb"));
             device.Available = true;
-            device.Headset = true;
-            player.RefreshDevices();
             player.ConfigureOutput("usb", 100);
             check($"{mode}: the selected headset receives the untouched tail",
                 Wait(() => player.Reopened == 2 && player.Devices is { Count: 2 } && !player.WaitingForOutput)
@@ -69,8 +91,10 @@ internal static class DeviceChecks
                 player.PlayLoop(from, to, plan);
                 check("refreshing an isolated preview keeps its frame and ignores the main plan",
                     Wait(() => device.Starts > starts && player.IsLooping) && AtPosition());
+                starts = device.Starts;
                 player.PlayLoop(0.5, 0.75, plan);
-                check("an isolated preview outside the new loop starts at its new beginning", Wait(() => player.Position == 0.5));
+                check("an isolated preview outside the new loop starts at its new beginning",
+                    Wait(() => device.Starts > starts && player.Position == 0.5));
 
                 int baseline = device.Starts;
                 var pass = player.Preview(null, from, to, plan, null);
@@ -82,15 +106,42 @@ internal static class DeviceChecks
                 check("a live preview update neither restarts the device nor discards buffered frames and reports the first audible wrap",
                     ready && updated == pass && Wait(() => updated.Wrapped && AtPosition() && device.Queued >= Player.SampleRate / 10)
                     && device.Starts == baseline && device.Snapshot().AsSpan().StartsWith(buffered.AsSpan(consumed * 2)));
-                var clock = new ComparePoint(11025, 22050);
-                var a = player.Preview(updated, from, to, plan, null, clock);
+                // Commit A to the producer before requesting B. Otherwise two
+                // publications can collapse into one and skip beat mapping entirely.
+                var a = player.Preview(updated, from, to, plan, null, new(11025, 22050));
+                int lead = device.Queued;
+                device.Read(512);
+                bool primed = Wait(() => device.Queued == lead && AtFrame(expected + 512));
                 var tail = device.Snapshot();
                 long written = Interlocked.Read(ref a.Written);
                 var b = player.Preview(a, 0.125, 0.25, plan.PreviewGain(0.8), null, new(5512, 20000));
                 device.Read(consumed);
+                bool filled = Wait(() => Interlocked.Read(ref b.Written) > written && device.Queued >= Player.SampleRate / 10);
                 check("switching loop length and level in A/B preserves the audio device and queued samples",
-                    a == b && Wait(() => Interlocked.Read(ref b.Written) > written && player.Position is >= 0.125 and < 0.25)
-                    && device.Starts == baseline && device.Snapshot().AsSpan().StartsWith(tail.AsSpan(consumed * 2)));
+                    primed && a == b && filled && device.Starts == baseline
+                    && device.Snapshot().AsSpan().StartsWith(tail.AsSpan(consumed * 2)));
+
+                // Position denotes the next frame to consume. A is still audible
+                // until the very last frame of the old queue has been consumed.
+                const int startA = 11025, lengthA = 13781 - startA;
+                bool AtFrame(long frame) => Math.Round(player.Position * Player.SampleRate) == frame;
+                long lastA = startA + (written - 1) % lengthA;
+                long firstB = 5512 + (long)Math.Round((written % lengthA) * 20000.0 / 22050);
+                // Schedule the return to A before B is audible. The producer
+                // can have more than one change in the queue.
+                long endB = Interlocked.Read(ref b.Written);
+                player.Preview(b, from, to, plan, null, new(11025, 22050));
+                device.Read(lead - consumed - 1);
+                check("the return to A is buffered behind B", Wait(() => Interlocked.Read(ref b.Written) > endB));
+                bool before = Wait(() => AtFrame(lastA));
+                check($"A/B still shows A one frame before the change (expected {lastA}, got {player.Position * Player.SampleRate:F0})", before);
+                device.Read(1);
+                check($"A/B starts B at the mapped beat (frame {firstB})", Wait(() => AtFrame(firstB)));
+                device.Read(1);
+                check("B advances by exactly one frame without a restart", Wait(() => AtFrame(firstB + 1)) && device.Starts == baseline);
+                player.PlayLoop(0.125, 0.25, plan);
+                check("restarting B resumes its audible frame and discards the pending return to A",
+                    Wait(() => device.Starts > baseline) && AtFrame(firstB + 1));
             }
             if (mode == "mix")
             {
@@ -99,6 +150,7 @@ internal static class DeviceChecks
                     Wait(() => device.Queued >= Player.SampleRate / 2)
                     && device.Snapshot().AsSpan().StartsWith(remaining) && player.Reopened == 2);
                 player.ConfigureOutput("usb", 50);
+                check("the player has observed the smaller buffer", device.PolledAgain());
                 device.Read(Player.RingFrames);
                 check("the new buffer target and underrun counter update live",
                     Wait(() => player.Underruns == 1 && device.Queued is >= 2205 and < 2717));
@@ -166,16 +218,32 @@ internal static class DeviceChecks
     {
         private readonly Queue<float> _samples = new();
         public volatile bool Available, Headset;
-        public volatile string? Selected;
+        public volatile string? Selected, Attempted;
         public volatile int Starts;
         public int Queued { get { lock (_samples) return _samples.Count / 2; } }
-        public int Underruns { get; private set; }
+        private int _underruns, _polls;
+        public int Underruns
+        {
+            get
+            {
+                Interlocked.Increment(ref _polls);
+                return Volatile.Read(ref _underruns);
+            }
+        }
+        // Underruns is polled after each fill. The first poll may still
+        // belong to an iteration already in flight when the test acted.
+        public bool PolledAgain()
+        {
+            int before = Volatile.Read(ref _polls);
+            return Wait(() => Volatile.Read(ref _polls) >= before + 2);
+        }
         public AudioEndpoint[] Enumerate() => Headset
             ? [new("speakers", "Speakers", false), new("usb", "USB headset", true)]
             : [new("speakers", "Speakers", true)];
 
         public bool Start(string id)
         {
+            Attempted = id;
             if (!Available) return false;
             Selected = id;
             Starts++;
@@ -192,7 +260,7 @@ internal static class DeviceChecks
         {
             lock (_samples)
             {
-                if (frames > Queued) Underruns++;
+                if (frames > Queued) Interlocked.Increment(ref _underruns);
                 for (int i = 0; i < frames * 2 && _samples.Count > 0; ++i) _samples.Dequeue();
             }
         }

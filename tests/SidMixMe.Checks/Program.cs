@@ -81,7 +81,11 @@ if (args is ["--audio", ..])
         for (int turn = 1; all.Elapsed.TotalSeconds < double.Parse(args[2]); turn++)
         {
             player.Audition(tune, 0, C64Roms.None);
-            Within(5, () => player.IsAuditioning);
+            if (!Within(5, () => player.IsAuditioning))
+            {
+                Console.WriteLine($"FAIL  turn {turn}: did not start within 5 s");
+                return 1;
+            }
             var silent = Stopwatch.StartNew();
             for (var play = Stopwatch.StartNew(); play.Elapsed.TotalSeconds < 12; Thread.Sleep(5))
             {
@@ -90,6 +94,11 @@ if (args is ["--audio", ..])
             }
             player.Stop();
             Thread.Sleep(turn % 2 == 0 ? 500 : 13000);
+            if (player.IsAuditioning)
+            {
+                Console.WriteLine($"FAIL  turn {turn}: still playing after the stop interval");
+                return 1;
+            }
         }
         Console.WriteLine($"{(longest < 5 ? "ok   " : "FAIL ")} longest gap {longest:F2} s, device reopened {player.Reopened} times, underruns {player.Underruns}");
         return longest < 5 ? 0 : 1;

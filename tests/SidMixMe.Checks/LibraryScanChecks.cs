@@ -19,8 +19,13 @@ internal static class LibraryScanChecks
             scanner.Start(request);
             scanner.Busy = true;
             scanner.Pause(false);
+            // An unscheduled worker also has Done == 0. Start the observation
+            // only when the unpaused worker has actually yielded to Busy.
+            bool yielded = SpinWait.SpinUntil(() => scanner.WaitingForForeground || scanner.Completion.IsCompleted,
+                TimeSpan.FromSeconds(5));
             await Task.Delay(180);
-            check("library scans yield to foreground work", scanner.Status.Done == 0 && !scanner.Completion.IsCompleted);
+            check("library scans yield to foreground work", yielded && scanner.WaitingForForeground
+                && scanner.Status is { Total: 0, Done: 0 } && !scanner.Completion.IsCompleted);
             scanner.Busy = false;
             await scanner.Completion.WaitAsync(TimeSpan.FromSeconds(60));
             check("library scan finds both songs and skips one damaged file",

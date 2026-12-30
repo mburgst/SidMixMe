@@ -171,21 +171,42 @@ internal static partial class GuiChecks
             foreach (Thread thread in busy) thread.Start();
             int dry = 0, reopened = document.Player.Reopened;
             double late = 0;
-            foreach (Clip clip in clips.Skip(1))
+            var player = document.Player;
+            try
             {
-                double from = clip.Start + 2;
-                int was = document.Player.Underruns;
-                document.Player.Play(from);
-                WaitFor(() => document.Player.IsPlaying && document.Player.Position > from + 0.01, 5);
-                (double at, var clock) = (document.Player.Position, Stopwatch.StartNew());
-                Wait(6);
-                late = Math.Max(late, Math.Abs(clock.Elapsed.TotalSeconds - (document.Player.Position - at)));
-                dry += Math.Max(0, document.Player.Underruns - was);
-                document.Player.Stop();
-                WaitFor(() => !document.Player.IsPlaying, 3);
+                foreach (Clip clip in clips.Skip(1))
+                {
+                    double from = clip.Start + 2;
+                    int was = player.Underruns;
+                    long prior = player.Clock.Started;
+                    player.Play(from);
+                    bool started = WaitFor(() => player.IsPlaying && player.Clock.Started != prior && player.Position > from + 0.01, 5);
+                    Check($"{how}: playback advances at {from:F2} s", started);
+                    if (started)
+                    {
+                        var first = player.Clock;
+                        Wait(6);
+                        long observed = Stopwatch.GetTimestamp();
+                        var last = player.Clock;
+                        double elapsed = Stopwatch.GetElapsedTime(first.At, last.At).TotalSeconds;
+                        double moved = (last.Frame - first.Frame) / (double)Player.SampleRate;
+                        // A stale final reading spends the same lag budget as
+                        // slow playback. A fresh one can arrive during the read.
+                        double throughPoll = Stopwatch.GetElapsedTime(first.At, observed).TotalSeconds;
+                        Check($"{how}: the same playback is still advancing", player.IsPlaying
+                            && first.Started == last.Started && moved > 0);
+                        late = Math.Max(late, Math.Max(Math.Abs(elapsed - moved), throughPoll - moved));
+                    }
+                    dry += Math.Max(0, player.Underruns - was);
+                    player.Stop();
+                    Check($"{how}: playback stops", WaitFor(() => !player.IsPlaying, 3));
+                }
             }
-            stop.Cancel();
-            foreach (Thread thread in busy) thread.Join();
+            finally
+            {
+                stop.Cancel();
+                foreach (Thread thread in busy) thread.Join();
+            }
             Check($"{how}: {dry} underruns, device opened again {document.Player.Reopened - reopened} times, off by {late * 1000:F0} ms at most", dry == 0 && late < 0.3);
             Step("listened");
         }
@@ -340,6 +361,7 @@ internal static partial class GuiChecks
             bool previewPlaying = WaitFor(() => document.Player.IsPlaying && document.Player.Position > 0.05 && peak.Value > 0.005, 8);
             Check($"plays meanwhile, at {document.Player.Position:F2} s, peak {peak.Value:F2}", previewPlaying);
             Key(PhysicalKey.Space);
+            Check("space stops the growing preview", WaitFor(() => !document.Player.IsPlaying, 3));
             Picture("2b-growing");
         }
         bool rendered = WaitFor(() => document.Stems.Peek(a).Sound is { IsLive: false } && document.Stems.Peek(b).Sound is { IsLive: false }, 300);
@@ -481,9 +503,10 @@ internal static partial class GuiChecks
         Key(PhysicalKey.ArrowRight, RawInputModifiers.Alt);
         Check($"Alt and an arrow move it by {(b.Start - stood) * 1000:F1} ms", Math.Abs(b.Start - stood - 0.005) < 1e-9);
         Key(PhysicalKey.P);
-        Check("P plays from 4 s before it comes in", WaitFor(() => document.Player.IsPlaying, 5) && Math.Abs(document.Player.Position - (MixDocument.PlaceOf(b, b.FadeIn!.From) - 4)) < 1);
+        Check("P plays from 4 s before it comes in", WaitFor(() => document.Player.IsPlaying, 5)
+            && Math.Abs(document.Player.Clock.FirstFrame / (double)Player.SampleRate - (MixDocument.PlaceOf(b, b.FadeIn!.From) - 4)) < 1);
         Key(PhysicalKey.Space);
-        WaitFor(() => !document.Player.IsPlaying, 3);
+        Check("space stops the transition preview", WaitFor(() => !document.Player.IsPlaying, 3));
         var hand = new Random(3);
         (double Bpm, double FirstBeat)? tapped = MixDocument.FromTaps([.. new[] { 0, 1, 2, 3, 5, 6, 7, 8, 9, 10, 11, 12 }.Select(n => 7.3 + n * 0.48 + (hand.NextDouble() - 0.5) * 0.04)]);
         Check($"twelve uneven taps, one beat left out: {tapped?.Bpm:F2} BPM for 125", tapped is { } t && Math.Abs(t.Bpm - 125) < 0.7 && Math.Abs(t.FirstBeat - 7.3) < 0.02);
@@ -495,16 +518,24 @@ internal static partial class GuiChecks
         double from = timeline.ToSeconds(300);
         Key(PhysicalKey.Space);
         bool plays = WaitFor(() => document.Player.IsPlaying, 5);
-        clock.Restart();
+        long startedAt = document.Player.Clock.Started;
         // From the bar on the screen: the window takes the player's level for itself.
         double heardPeak = 0;
         for (int i = 0; i < 6; i++)
         {
             WaitFor(() => { heardPeak = Math.Max(heardPeak, Named<ProgressBar>("PeakBar").Value); return false; }, 0.5);
-            Console.WriteLine($"      after {clock.Elapsed.TotalSeconds:F2} s at {document.Player.Position - from:F2}, underruns {document.Player.Underruns}");
+            var reading = document.Player.Clock;
+            Console.WriteLine($"      after {Stopwatch.GetElapsedTime(startedAt, reading.At).TotalSeconds:F2} s at {reading.Frame / (double)Player.SampleRate - from:F2}, underruns {document.Player.Underruns}");
         }
-        double moved = document.Player.Position - from;
-        Check($"playing: {moved:F2} s in {clock.Elapsed.TotalSeconds:F2} s, peak {heardPeak:F2}", plays && heardPeak > 0.01 && clock.Elapsed.TotalSeconds - moved is > -0.3 and < 1);
+        // Count from the actual play request, including device startup and any
+        // progress made before the window first processed the key press.
+        long observedAt = Stopwatch.GetTimestamp();
+        var endClock = document.Player.Clock;
+        double elapsed = Stopwatch.GetElapsedTime(startedAt, endClock.At).TotalSeconds;
+        double moved = endClock.Frame / (double)Player.SampleRate - from;
+        Check($"playing: {moved:F2} s in {elapsed:F2} s, peak {heardPeak:F2}", plays && document.Player.IsPlaying
+            && startedAt == endClock.Started && endClock.Frame > endClock.FirstFrame && heardPeak > 0.01
+            && elapsed - moved is > -0.3 and < 1 && Stopwatch.GetElapsedTime(startedAt, observedAt).TotalSeconds - moved < 1);
         Key(PhysicalKey.Space);
         Check("space stops", WaitFor(() => !document.Player.IsPlaying, 3));
 
@@ -1035,13 +1066,13 @@ internal static partial class GuiChecks
         Key(PhysicalKey.Home);
         for (int i = 0; i < 6; i++) timeline.Zoom(1.5, 0);
         Key(PhysicalKey.Space);
-        WaitFor(() => document.Player.IsPlaying, 5);
+        Check("playback starts before scrolling", WaitFor(() => document.Player.IsPlaying, 5));
         Key(PhysicalKey.PageDown); Key(PhysicalKey.PageDown); Key(PhysicalKey.PageDown);
         double view = timeline.OffsetX;
         Wait(1);
         Check($"the view stays where it was scrolled to while playing ({view:F1} s)", view > 1 && timeline.OffsetX == view);
         Key(PhysicalKey.Space);
-        WaitFor(() => !document.Player.IsPlaying, 3);
+        Check("space stops after scrolling", WaitFor(() => !document.Player.IsPlaying, 3));
 
         // Giving up a drag.
         timeline.ZoomToFit();
