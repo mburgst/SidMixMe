@@ -288,7 +288,7 @@ internal static class MixChecks
         int note = (int)((found.FirstBeat + 8 * 60 / expected) * Rate);
         int loudest = sound.AsSpan(note + Rate / 10, Rate / 50).ToArray().Max(s => Math.Abs((int)s));
         double opened = Enumerable.Range(note, Rate / 10).First(i => Math.Abs((int)sound[i]) > loudest / 2 && i > note + Rate / 100) - note;
-        Check($"the beat is where it is heard, {soon * 1000:F0} ms behind the gate (libresidfp opens the note after {opened * 1000 / Rate:F0} ms), {later * 1000:F0} ms with 40 ms of silence",
+        Check($"the beat is where it is heard, {soon * 1000:F0} ms behind the gate (reSIDfp opens the note after {opened * 1000 / Rate:F0} ms), {later * 1000:F0} ms with 40 ms of silence",
             // A rise counts from its beginning, a little before half the loudness, and in all tunes alike.
             opened / Rate - soon is > 0 and < 0.009 && 0.04 - later is > 0 and < 0.009);
     }

@@ -16,7 +16,7 @@ public enum FilterCapacitors { Pf470, Pf2200, Pf330 }
 public enum CombinedWaveforms { Average, Weak, Strong }
 
 /// <summary>
-/// How the SID chips of a tune are emulated: everything libresidfp lets one set. The
+/// How the SID chips of a tune are emulated: everything reSIDfp lets one set. The
 /// numbers run from 0 to 1 but for the noise. SIDLite knows the engine and the chip only.
 /// </summary>
 public sealed record ChipSound

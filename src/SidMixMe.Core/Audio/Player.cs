@@ -1,4 +1,3 @@
-using SidMixMe.Interop;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -8,7 +7,7 @@ namespace SidMixMe.Audio;
 /// Plays the mix, or a single tune from the browser. One thread owns the device and
 /// computes the sound a little ahead; everything else only leaves it a request.
 /// </summary>
-public sealed unsafe class Player : IDisposable
+public sealed class Player : IDisposable
 {
     public const int SampleRate = 44100;
     /// <summary>How long the device is kept after the last sound.</summary>
@@ -171,7 +170,7 @@ public sealed unsafe class Player : IDisposable
     private void Run()
     {
         using var audio = _device;
-        nint tune = 0;
+        SidPreview? tune = null;
         long next = 0;
         PlaybackLoop? loop = null;
         PreviewPass? preview = null;
@@ -208,12 +207,7 @@ public sealed unsafe class Player : IDisposable
 
                     if (request is PlayTune play)
                     {
-                        NativeSound sound = new(play.Sound ?? ChipSound.Default);
-                        fixed (byte* data = play.Sid, kernal = play.Roms.Kernal, basic = play.Roms.Basic, chargen = play.Roms.Chargen)
-                            tune = SidMixNative.sidmix_preview_open(data, play.Sid.Length, play.Song, SampleRate, kernal, basic, chargen,
-                                play.Sound is null ? null : &sound, (int)(play.Sound?.Chip ?? 0) - 1);
-                        if (tune == 0)
-                            throw new InvalidDataException(SidMixNative.LastError);
+                        tune = new SidPreview(play.Sid, play.Song, SampleRate, play.Roms, play.Sound);
                         next = 0;
                         _auditioning = true;
                     }
@@ -355,13 +349,9 @@ public sealed unsafe class Player : IDisposable
             int ahead = SampleRate * _bufferMilliseconds / 1000;
             while (audio.Queued < ahead && Volatile.Read(ref _request) is null && !_closing)
             {
-                if (tune != 0)
+                if (tune is not null)
                 {
-                    fixed (short* output = mono)
-                    {
-                        if (SidMixNative.sidmix_preview_read(tune, output, ChunkFrames) < ChunkFrames)
-                            throw new InvalidDataException(SidMixNative.LastError);
-                    }
+                    tune.Read(mono);
                     for (int i = 0; i < ChunkFrames; i++)
                         stereo[i * 2] = stereo[i * 2 + 1] = mono[i] / 32768f;
                 }
@@ -387,9 +377,8 @@ public sealed unsafe class Player : IDisposable
 
         void CloseTune()
         {
-            if (tune != 0)
-                SidMixNative.sidmix_preview_close(tune);
-            tune = 0;
+            tune?.Dispose();
+            tune = null;
         }
     }
 

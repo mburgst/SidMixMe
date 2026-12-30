@@ -1,10 +1,13 @@
 SidMixMe is made with the work of others. This is what the package contains.
 
 GPL-2.0-or-later, see LICENSE.txt
-  libsidplayfp 3.3     https://github.com/libsidplayfp/libsidplayfp
-                       with SIDLite, based on cRSID by Hermit (Mihaly Horvath)
-  libresidfp 1.3       https://github.com/libsidplayfp/libresidfp
-  Their source is at these addresses, unchanged; scripts/ in source.zip builds them.
+  SidPlayFpNet         https://github.com/mburgst/SidPlayFpNet
+                       SidPlayFp and ReSidFp packages, with source and checksums
+                       under third-party/SidPlayFpNet in source.zip
+  The C# port is based on libsidplayfp 3.3.0 and libresidfp 1.3.1.
+  SIDLite is based on cRSID by Hermit (Mihaly Horvath).
+  See SidPlayFpNet-NOTICE.md for component credits and the MIT licence
+  in emu8950.txt for Mitsutaka Okazaki's FM synthesizer and ADPCM decoder.
 
 LGPL, https://www.gnu.org/licenses/old-licenses/lgpl-2.0.html
   LAME, the MP3 encoder

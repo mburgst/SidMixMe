@@ -26,9 +26,8 @@
 
   <Target Name="CopyNativeBridgeToOutput">
     <ItemGroup>
-      <NativeBridgeFile Include="$(NativeBridgeDir)*" />
-      <!-- What an earlier bridge left: a stale libresidfp beside the new one could
-           be the one that is loaded. -->
+      <NativeBridgeFile Include="$(NativeBridgeDir)*" Exclude="$(NativeBridgeDir)libsidplayfp*;$(NativeBridgeDir)libresidfp*" />
+      <!-- What an earlier bridge left: remove native SID DLLs left by previous builds. -->
       <NativeBridgeStale Include="$(OutDir)native/*"
                          Exclude="@(NativeBridgeFile->'$(OutDir)native/%(Filename)%(Extension)')"
                          Condition="'@(NativeBridgeFile)' != ''" />
@@ -41,7 +40,7 @@
 
   <Target Name="PublishNativeBridge" AfterTargets="Publish" Condition="'$(OutputType)' != 'Library' and '$(ChecksLauncher)' != 'true'">
     <ItemGroup>
-      <NativeBridgePublishFile Include="$(NativeBridgeDir)*" />
+      <NativeBridgePublishFile Include="$(NativeBridgeDir)*" Exclude="$(NativeBridgeDir)libsidplayfp*;$(NativeBridgeDir)libresidfp*" />
     </ItemGroup>
     <Error Condition="'@(NativeBridgePublishFile)' == ''"
            Text="No native bridge in $(NativeBridgeDir). Run scripts/build-native-msys2.sh (Windows) or build-native-unix.sh first." />

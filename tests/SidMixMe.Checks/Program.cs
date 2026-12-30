@@ -1,7 +1,6 @@
 using SidMixMe.Files;
 using System.Diagnostics;
 using SidMixMe;
-using SidMixMe.Interop;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -156,6 +155,8 @@ if (args is ["--analyse", ..])
 string hvsc = args.Length > 0 ? args[0] : @"C:\C64\C64Music";
 C64Roms roms = args.Length > 1 ? C64Roms.FromFolder(args[1]) : C64Roms.None;
 int failures = 0;
+ManagedSidChecks.Run(Check);
+if (args is ["--sid"]) return failures == 0 ? 0 : 1;
 BrowserChecks.Run(Check);
 
 SidRecording tone = Tone(0x1d45, seconds: 2);
@@ -221,7 +222,7 @@ void Tune(string name, byte[] sid)
     short[] full = recording.Render(0, 7, Rate);
     short[] reference = SidRecording.Reference(sid, 0, full.Length - 8, Rate, roms);
     int off = Enumerable.Range(0, reference.Length).Count(i => full[i] != reference[i]);
-    Check($"  replay equals libsidplayfp ({off} of {reference.Length} samples differ)", off == 0);
+    Check($"  replay equals the full SidPlayFpNet player ({off} of {reference.Length} samples differ)", off == 0);
 
     Spent(ref before);
     StemData stems = SidStems.Render(recording, Rate, null, null, null, default);
@@ -271,7 +272,7 @@ void Sounds()
             Check($"{model}, {name}: {(change == 0 ? "no change" : $"changes {Db(change):F0} dB")}, peak {other.Max(s => Math.Abs((int)s))}", change > 0 == expected);
         }
     }
-    // libresidfp keeps parts of the 6581's filter once for all chips; ours must not disturb each other.
+    // Parallel renders with different 6581 parameters must remain independent.
     SidRecording[] mixed = [busy, busy.With(d with { Range6581 = 0.9 }), busy.With(d with { Capacitors6581 = FilterCapacitors.Pf2200 }), busy];
     short[][] alone = [.. mixed.Select(r => r.Render(0, 7, Rate))], together = new short[mixed.Length * 2][];
     Thread[] threads = [.. Enumerable.Range(0, together.Length).Select(i => new Thread(() => together[i] = mixed[i % mixed.Length].Render(0, 7, Rate)))];
@@ -285,14 +286,14 @@ void Sounds()
     Check("different filters at the same time leave each other alone", Enumerable.Range(0, together.Length).All(i => together[i].AsSpan().SequenceEqual(alone[i % mixed.Length])) && alone[0].AsSpan().SequenceEqual(usual));
     Check("a 6581 tune on the 8580", busy.With(d with { Chip = ChipChoice.Mos8580 }).Render(0, 7, Rate).AsSpan().SequenceEqual(Busy(SidModel.Mos8580).Render(0, 7, Rate)));
 
-    // SIDLite against libresidfp: the same notes, equally long, about as loud, and voices that add up.
+    // SIDLite against reSIDfp: the same notes, equally long, about as loud, and voices that add up.
     ChipSound simple = d with { Engine = SoundEngine.SidLite };
     foreach (int frequency in new[] { 0x0400, 0x1d45, 0xb000 })
     {
         SidRecording note = Tone(frequency, 2);
         short[] exact = note.Render(0, 1, Rate), light = note.With(simple).Render(0, 1, Rate);
         double a = Pitch(exact, exact.Length / 2.0), b = Pitch(light, light.Length / 2.0), level = Db(Rms(light.Skip(Rate).Select(s => (double)s)) / Rms(exact.Skip(Rate).Select(s => (double)s)));
-        Check($"SIDLite plays {b:F2} Hz where libresidfp plays {a:F2}, {level:+0.0;-0.0} dB, {light.Length} samples beside {exact.Length}",
+        Check($"SIDLite plays {b:F2} Hz where reSIDfp plays {a:F2}, {level:+0.0;-0.0} dB, {light.Length} samples beside {exact.Length}",
             Math.Abs(b / a - 1) < 0.001 && Math.Abs(level) < 4 && Math.Abs(light.Length / 2.0 / Rate - 1) < 0.002);
     }
     StemData stems = SidStems.Render(busy.With(simple), Rate, null, null, null, default);

@@ -1,7 +1,8 @@
 # Changelog
 
-## 0.5.7 (unreleased)
+## 0.5.7 (2026-12-30)
 
+- SidPlayFpNet now runs the C64, records SID writes and renders voices and previews in .NET 10. Building from source needs a fresh audio device bridge for ABI 5.
 - Use **Transitions → Compare…** to audition Smooth, Quick, Bass Swap and Echo Out against the current handover or look for a bridge.
 - Switch the overview between the arrangement, tempo, loudness and SID activity. Seek or pan in any view.
 - Select several setlist entries with Ctrl or Shift. Move, duplicate, pin or remove a block, set play times and choose loudness matching in a single edit.

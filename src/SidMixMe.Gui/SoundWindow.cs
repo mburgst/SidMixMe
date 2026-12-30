@@ -37,8 +37,8 @@ internal sealed class SoundWindow : Window
         WindowStartupLocation = WindowStartupLocation.CenterOwner;
 
         var top = new StackPanel { Spacing = 5 };
-        Choice(top, "Engine", ["libresidfp, the most exact", "SIDLite, simpler and lighter"], s => (int)s.Engine, (s, i) => s with { Engine = (SoundEngine)i },
-            "libresidfp computes the analogue circuits of the chip. SIDLite, which comes from cRSID by Hermit, is an alternative with a sound of its own; it has none of the settings below.");
+        Choice(top, "Engine", ["reSIDfp, the most exact", "SIDLite, simpler and lighter"], s => (int)s.Engine, (s, i) => s with { Engine = (SoundEngine)i },
+            "reSIDfp computes the analogue circuits of the chip. SIDLite, which comes from cRSID by Hermit, is an alternative with a sound of its own; it has none of the settings below.");
         Choice(top, "Chip", ["As the tune wants it", "6581, the old one", "8580, the new one"], s => (int)s.Chip, (s, i) => s with { Chip = (ChipChoice)i }, "Which SID chip plays the tune.");
 
         Head("6581");

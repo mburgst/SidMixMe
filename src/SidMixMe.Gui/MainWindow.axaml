@@ -388,7 +388,7 @@
                     <TextBlock x:Name="SongCount" Classes="soft" VerticalAlignment="Center" />
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="6">
-                    <Button x:Name="SoundButton" Classes="tool" Content="Chip sound…" ToolTip.Tip="The emulation: libresidfp or SIDLite, 6581 or 8580, filter and more (E)" />
+                    <Button x:Name="SoundButton" Classes="tool" Content="Chip sound…" ToolTip.Tip="The emulation: reSIDfp or SIDLite, 6581 or 8580, filter and more (E)" />
                     <TextBlock x:Name="SoundText" Classes="soft" VerticalAlignment="Center" />
                   </StackPanel>
                 </WrapPanel>

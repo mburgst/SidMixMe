@@ -137,6 +137,8 @@ namespace
     };
 }
 
+int32_t sidmix_abi_version(void) { return SIDMIX_ABI_VERSION; }
+
 int32_t sidmix_audio_devices(SidMixEndpoint* devices, int32_t capacity)
 {
     // Prefer a single backend to listing each physical device several times.

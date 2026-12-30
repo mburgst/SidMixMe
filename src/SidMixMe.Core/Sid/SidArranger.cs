@@ -1,4 +1,3 @@
-using SidMixMe.Interop;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;

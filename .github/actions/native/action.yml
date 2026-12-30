@@ -1,5 +1,5 @@
 name: Native libraries
-description: Builds libresidfp, libsidplayfp, LAME and the bridge into native/out, and sets up .NET.
+description: Builds the audio device bridge and LAME into native/out and sets up .NET.
 
 runs:
   using: composite
@@ -9,13 +9,13 @@ runs:
       shell: bash
       run: |
         sudo apt-get update
-        sudo apt-get install -y --no-install-recommends autoconf automake libtool pkg-config xa65 ninja-build patchelf xvfb imagemagick
+        sudo apt-get install -y --no-install-recommends build-essential cmake ninja-build patchelf xvfb imagemagick
 
     - name: Install build tools (macOS)
       if: runner.os == 'macOS'
       shell: bash
       run: |
-        for tool in autoconf automake libtool pkgconf ninja xa; do
+        for tool in cmake ninja; do
           brew list "$tool" >/dev/null 2>&1 || brew install --quiet "$tool"
         done
         # Otherwise the libraries would ask for the very macOS they were built on.
@@ -28,40 +28,31 @@ runs:
         msystem: UCRT64
         update: false
         install: >-
-          git make autotools
+          git
           mingw-w64-ucrt-x86_64-gcc
           mingw-w64-ucrt-x86_64-cmake
           mingw-w64-ucrt-x86_64-ninja
-          mingw-w64-ucrt-x86_64-pkgconf
-          mingw-w64-ucrt-x86_64-xa65
           mingw-w64-ucrt-x86_64-lame
 
-    # A library built on a newer image needs that image's C library.
-    - name: Name the image
+    # Do not reuse a binary built on a newer OS image.
+    - name: Identify the build image
+      if: runner.os != 'Windows'
       id: image
       shell: bash
       run: echo "name=${ImageOS:-unknown}" >> "$GITHUB_OUTPUT"
 
-    - name: Cache the libraries
-      id: libs
+    - name: Cache LAME
+      if: runner.os != 'Windows'
+      id: lame
       uses: actions/cache@v6
       with:
-        path: ${{ runner.os == 'Windows' && 'C:\sidfp' || '~/.local/sidfp' }}
-        key: libs-${{ steps.image.outputs.name }}-${{ runner.arch }}-${{ hashFiles('.github/actions/native/action.yml', 'scripts/bootstrap-libsidplayfp-*.sh', 'scripts/lib/sidfp-deps.sh', 'scripts/build-lame-unix.sh') }}
+        path: ~/.local/sidmixme/lame
+        key: lame-${{ runner.os }}-${{ steps.image.outputs.name }}-${{ runner.arch }}-${{ hashFiles('.github/actions/native/action.yml', 'scripts/build-lame-unix.sh') }}
 
-    - name: Build the libraries
-      if: runner.os != 'Windows' && steps.libs.outputs.cache-hit != 'true'
+    - name: Build LAME
+      if: runner.os != 'Windows' && steps.lame.outputs.cache-hit != 'true'
       shell: bash
-      run: |
-        bash scripts/bootstrap-libsidplayfp-unix.sh
-        bash scripts/build-lame-unix.sh
-
-    - name: Build the libraries (Windows)
-      if: runner.os == 'Windows' && steps.libs.outputs.cache-hit != 'true'
-      shell: msys2 {0}
-      env:
-        SIDFP_PREFIX: /c/sidfp
-      run: bash scripts/bootstrap-libsidplayfp-msys2.sh
+      run: bash scripts/build-lame-unix.sh
 
     - name: Build the bridge
       if: runner.os != 'Windows'
@@ -71,8 +62,6 @@ runs:
     - name: Build the bridge (Windows)
       if: runner.os == 'Windows'
       shell: msys2 {0}
-      env:
-        SIDFP_PREFIX: /c/sidfp
       run: bash scripts/build-native-msys2.sh
 
     # Nothing may point back to where the libraries were built.

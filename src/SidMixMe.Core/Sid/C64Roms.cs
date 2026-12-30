@@ -1,7 +1,7 @@
 namespace SidMixMe.Sid;
 
-/// <summary>The C64 ROMs some tunes need. An image of the wrong size counts as missing:
-/// the library copies a fixed number of bytes without looking at the length.</summary>
+/// <summary>The C64 ROMs some tunes need. Only pass images of the expected
+/// size to the player. A different size counts as a missing ROM.</summary>
 public sealed class C64Roms(byte[]? kernal, byte[]? basic, byte[]? chargen)
 {
     public static readonly C64Roms None = new(null, null, null);

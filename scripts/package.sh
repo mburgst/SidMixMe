@@ -80,7 +80,11 @@ if [ "$OS" = linux ] && readelf -d "$PROGRAM"/native/* | grep -E '\((RPATH|RUNPA
   echo "WARNING: a library searches a folder of this computer. Install patchelf and build the bridge again before passing this on." >&2
 fi
 
-for stem in sidmixbridge sidplayfp residfp mp3lame; do
+if find "$PROGRAM/native" \( -iname '*sidplayfp*' -o -iname '*residfp*' \) | grep .; then
+  echo "Found obsolete native SID libraries in the package." >&2
+  exit 1
+fi
+for stem in sidmixbridge mp3lame; do
   ls "$PROGRAM"/native/*"$stem"* > /dev/null 2>&1 || { echo "$stem is missing from the package." >&2; exit 1; }
 done
 
@@ -90,6 +94,24 @@ sed "s/@VERSION@/$VERSION/" "packaging/README-$OS.txt" > "$STAGE/README.txt"
 # The licence asks for the source to go along.
 [ -z "$(git status --porcelain --untracked-files=no)" ] || echo "WARNING: uncommitted changes are missing from the source in the package." >&2
 git archive --format=zip --prefix="SidMixMe-$VERSION/" -o "$TEXTS/source.zip" HEAD
+
+# Verify the managed SID sources actually shipped in the archive and make
+# the attribution and FM licence accessible beside THIRD-PARTY.txt.
+"$(command -v python3 || command -v python)" - "$TEXTS" "$VERSION" <<'PYTHON'
+import hashlib, pathlib, sys, xml.etree.ElementTree as ET, zipfile
+texts = pathlib.Path(sys.argv[1])
+root = f'SidMixMe-{sys.argv[2]}/third-party/SidPlayFpNet/'
+version = ET.parse('Directory.Build.props').findtext('.//SidPlayFpNetVersion')
+with zipfile.ZipFile(texts / 'source.zip') as source:
+    hashes = {name: digest for digest, name in
+              (line.split() for line in source.read(root + 'SHA256SUMS').decode('utf-8-sig').splitlines() if line.strip())}
+    for name in (f'SidPlayFpNet-{version}-source.zip', f'SidPlayFpNet.SidPlayFp.{version}.nupkg',
+                 f'SidPlayFpNet.ReSidFp.{version}.nupkg'):
+        if hashlib.sha256(source.read(root + name)).hexdigest() != hashes.get(name):
+            sys.exit(f'Checksum failed for {name} in source.zip')
+    (texts / 'SidPlayFpNet-NOTICE.md').write_bytes(source.read(root + 'NOTICE.md'))
+    (texts / 'emu8950.txt').write_bytes(source.read(root + 'licenses/emu8950.txt'))
+PYTHON
 
 if [ "$OS" != windows ]; then
   find "$STAGE" -type f -exec chmod 0644 {} +

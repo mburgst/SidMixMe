@@ -1,5 +1,4 @@
 using SidMixMe.Audio;
-using SidMixMe.Interop;
 using SidMixMe.Sid;
 
 namespace SidMixMe.Mixing;

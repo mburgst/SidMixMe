@@ -1,12 +1,10 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# Builds the MP3 encoder LAME into the prefix of libsidplayfp, for a package that must
-# not depend on the system's. For use on this computer alone the system's LAME will do.
-
+# Build a redistributable MP3 encoder for the Unix packages.
 VERSION=3.100
 SHA256=ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e
-PREFIX="${SIDFP_PREFIX:-$HOME/.local/sidfp}"
+PREFIX="${LAME_PREFIX:-$HOME/.local/sidmixme/lame}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 cd "$WORK"

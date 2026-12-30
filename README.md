@@ -39,7 +39,7 @@ This guide covers **SidMixMe 0.5.7 (unreleased)**. See the [changelog](CHANGELOG
 - **Tempo.** A tune can get steadily faster or slower, or follow a curve you draw, with the pitch kept or following like on a turntable, and semitones on top. *Match tempo* takes over the tempo of the tune before and puts beat on beat, and *Reset* gives a tune its original tempo back.
 - **Loops.** For the whole tune or for one voice alone, while the others go on.
 - **Effects.** An equaliser with bass, mid and treble, and a DJ filter, as sliders and as curves.
-- **Chip sound.** 6581 or 8580, filter, combined waveforms and everything else [libresidfp](https://github.com/libsidplayfp/libresidfp) lets one set, for each tune. SIDLite, the small emulation in libsidplayfp, is there as a second engine.
+- **Chip sound.** Choose reSIDfp or SIDLite, a 6581 or 8580, filter settings and combined waveforms for each tune. Both engines run in C# through [SidPlayFpNet](https://github.com/mburgst/SidPlayFpNet).
 - **Browser.** Search [HVSC](https://www.hvsc.c64.org/) and your own folders by title, author, year and STIL text. Star favourites, filter by tempo and key, and listen to individual songs within a SID file.
 - **Tempo and key** are estimated for every tune, for search hits too. Tunes that go with your mix are highlighted, and *Match key* shifts the pitch just enough to make two keys fit. If the beat is wrong or was not found, tap it.
 - **Export** as WAV or FLAC with 24 bits, or as MP3 with 320 kbit/s. Add tags, chapter times and separate files for individual tunes.
@@ -593,12 +593,12 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
 
 ## How it works
 
-1. **Record.** [libsidplayfp](https://github.com/libsidplayfp/libsidplayfp) runs the tune
+1. **Record.** SidPlayFpNet runs the C64 program
    once, without sound, and every write to the SID registers is noted with its clock cycle.
 2. **Change.** Tempo and pitch are changed in that recording, each without the other. The
    tempo only stretches the idle time between two calls of the play routine, as if the C64
    called it more slowly.
-3. **Render.** [libresidfp](https://github.com/libsidplayfp/libresidfp) plays the recording
+3. **Render.** The selected SID engine plays the recording
    once for each voice. The voices that are not heard keep running, so sync and ring
    modulation survive. A further track per chip holds the rest: samples played through the
    volume register, and what the voices do to each other in the filter. All tracks
@@ -606,25 +606,40 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
 4. **Mix.** Volume, equaliser and filter work on the voices in floating point. A limiter
    that hears peaks coming keeps the sum below full scale.
 
+The standard preview uses the full player, including FM. A custom sound
+uses the recorded writes as they arrive, with up to three SID chips.
+To reproduce the first samples of SidMixMe 0.5.6, a standard preview starts
+with the preceding 6581 filter range and capacitor setting during warm-up.
+It returns to the defaults for playback. The chips in each render are independent.
+
 ## Building
 
-The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) is needed, and the
-native libraries, which these scripts fetch and build once. They say which tools are missing.
+Use the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0).
+The two managed SID packages, their source and the pinned version are in
+[third-party/SidPlayFpNet](third-party/SidPlayFpNet). The SID checks need
+no native bridge, audio device, HVSC or ROMs.
 
 ```bash
-# Windows: in an MSYS2 UCRT64 shell, with mingw-w64-ucrt-x86_64-lame for MP3
-./scripts/bootstrap-libsidplayfp-msys2.sh && ./scripts/build-native-msys2.sh
+dotnet run --project tests/SidMixMe.Checks -c Release -- --sid
+```
 
-# Linux and macOS; the second is only needed when the system has no LAME
-./scripts/bootstrap-libsidplayfp-unix.sh
+For playback through an audio device, build the miniaudio bridge once.
+Rebuild it if upgrading from 0.5.6. ABI 5 contains only device functions.
+MP3 export also needs LAME.
+
+```bash
+# Windows in MSYS2 UCRT64, with mingw-w64-ucrt-x86_64-lame for MP3
+./scripts/build-native-msys2.sh
+
+# Linux and macOS. Skip the first step if LAME is installed.
 ./scripts/build-lame-unix.sh
 ./scripts/build-native-unix.sh
 
-# then, everywhere
+# All platforms
 dotnet run --project src/SidMixMe.Gui -c Release
 ```
 
-The checks make their own tunes, so they need neither HVSC nor ROMs:
+The following checks use synthetic tunes unless a collection or tunes are supplied.
 
 ```bash
 dotnet run --project tests/SidMixMe.Checks -c Release -- --review artifacts/review/local  # one build for the full review
@@ -632,7 +647,7 @@ dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # m
 dotnet run --project tests/SidMixMe.Checks -c Release -- --setlist <folder>  # setlist and transitions without a sound device
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
 dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes>  # a whole mix of real tunes, with times
-dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # the core, against libsidplayfp
+dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # write replay against the full C64 player
 ```
 
 For a release review, `--review <folder>` runs `core`, `mix`, `setlist` and

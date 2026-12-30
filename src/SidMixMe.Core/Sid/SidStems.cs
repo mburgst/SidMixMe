@@ -1,4 +1,3 @@
-using SidMixMe.Interop;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;
@@ -70,43 +69,39 @@ public static class SidStems
         }
         return new StemData([.. plain.Select((samples, i) => looped[i] ?? samples)], hasSamples, mixed.Seconds, plain[0].Length);
 
-        unsafe void RunJobs()
+        void RunJobs()
         {
             var done = new long[jobs.Count];
             double total = jobs.Count * mixed.Seconds * sampleRate;
-            fixed (long* counters = done)
+            using var ended = new ManualResetEvent(false);
+            var timer = new Timer(_ =>
             {
-                long* at = counters;
-                using var ended = new ManualResetEvent(false);
-                var timer = new Timer(_ =>
+                progress?.Invoke(Math.Min(1, done.Sum(d => Math.Min(d, total / jobs.Count)) / total));
+                growing?.Advance(done);
+            }, null, 100, 100);
+            try
+            {
+                OnOwnThreads(jobs.Count, cancel, i =>
                 {
-                    progress?.Invoke(Math.Min(1, done.Sum(d => Math.Min(d, total / jobs.Count)) / total));
-                    growing?.Advance(done);
-                }, null, 100, 100);
-                try
-                {
-                    OnOwnThreads(jobs.Count, cancel, i =>
+                    var job = jobs[i];
+                    if (job.Voices == 0)
                     {
-                        var job = jobs[i];
-                        if (job.Voices == 0)
-                        {
-                            Volatile.Write(ref at[i], long.MaxValue / jobs.Count);
-                            if (growing is not null)
-                                growing.Lengths[i] = int.MaxValue;
-                            return;
-                        }
+                        Volatile.Write(ref done[i], long.MaxValue / jobs.Count);
                         if (growing is not null)
-                            growing.Lengths[i] = job.Source.RenderInto(growing.Tracks[job.Track], job.Track / PerChip, job.Voices, sampleRate, at + i, cancel);
-                        else
-                            (job.Plain ? plain : looped)[job.Track] = job.Source.RenderWithProgress(job.Track / PerChip, job.Voices, sampleRate, at + i, cancel);
-                    });
-                }
-                finally
-                {
-                    // A last call may still be running, and it reads the tracks.
-                    if (timer.Dispose(ended))
-                        ended.WaitOne();
-                }
+                            growing.Lengths[i] = int.MaxValue;
+                        return;
+                    }
+                    if (growing is not null)
+                        growing.Lengths[i] = ManagedChip.Render(job.Source, job.Track / PerChip, job.Voices, sampleRate, growing.Tracks[job.Track], ref done[i], cancel);
+                    else
+                        (job.Plain ? plain : looped)[job.Track] = job.Source.RenderWithProgress(job.Track / PerChip, job.Voices, sampleRate, ref done[i], cancel);
+                });
+            }
+            finally
+            {
+                // A last call may still be running, and it reads the tracks.
+                if (timer.Dispose(ended))
+                    ended.WaitOne();
             }
         }
     }

@@ -4,7 +4,6 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using SidMixMe.Interop;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -28,7 +27,7 @@ public readonly record struct RenderStatus(int Ready, int Running, int Queued, i
 /// </summary>
 public sealed class StemService : IDisposable
 {
-    private const int FormatVersion = 3;
+    private const int FormatVersion = 4;
     private readonly C64Roms _roms;
     private readonly int _sampleRate;
     private readonly string _folder = AppFolders.Cache;

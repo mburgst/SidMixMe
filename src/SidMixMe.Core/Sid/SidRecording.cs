@@ -1,4 +1,4 @@
-using SidMixMe.Interop;
+using SidPlayFp;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;
@@ -9,7 +9,7 @@ public enum SidModel { Mos6581, Mos8580 }
 /// Everything a tune wrote to its SID chips. Each voice is rendered from this, at
 /// any tempo and pitch, without running the tune again.
 /// </summary>
-public sealed unsafe class SidRecording
+public sealed class SidRecording
 {
     public required SidWrite[] Writes { get; init; }
     public required double CpuHz { get; init; }
@@ -49,86 +49,65 @@ public sealed unsafe class SidRecording
 
     public static SidRecording Record(byte[] sid, int song, double seconds, C64Roms roms, CancellationToken cancel = default)
     {
-        int stop = 0;
-        int* stopAt = &stop;
-        using CancellationTokenRegistration registration = cancel.Register(() => Volatile.Write(ref *stopAt, 1));
+        cancel.ThrowIfCancellationRequested();
+        if (sid.Length == 0 || !double.IsFinite(seconds) || seconds <= 0)
+            throw new InvalidDataException("Nothing to record.");
 
-        nint handle;
-        fixed (byte* data = sid, kernal = roms.Kernal, basic = roms.Basic, chargen = roms.Chargen)
-            handle = SidMixNative.sidmix_record(data, sid.Length, song, seconds, kernal, basic, chargen, stopAt);
-        if (handle == 0)
+        var tune = SidTune.Parse(sid);
+        using var builder = new RecordingBuilder(cancel);
+        using var player = SidPlayback.Start(tune, song, 44100, roms, builder);
+        double hz = SidPlayback.ClockRate(player);
+        long start = player.Clock;
+        long end = checked(start + (long)Math.Round(seconds * hz, MidpointRounding.AwayFromZero));
+        var chips = new SidModel[Math.Min(3, player.ChipCount)];
+        for (int i = 0; i < chips.Length; i++)
+            chips[i] = SidPlayback.ModelOf(player, i);
+
+        // Keep the entire last block for analysis. Rendering applies the exact end cycle.
+        while (player.Clock < end)
         {
             cancel.ThrowIfCancellationRequested();
-            throw new InvalidDataException(SidMixNative.LastError);
+            SidPlayback.Step(player);
         }
-
-        try
+        cancel.ThrowIfCancellationRequested();
+        return new SidRecording
         {
-            NativeRecordingInfo info;
-            SidMixNative.sidmix_recording_info(handle, &info);
-            var chips = new SidModel[info.Chips];
-            for (int i = 0; i < chips.Length; i++)
-                chips[i] = info.Models[i] == 1 ? SidModel.Mos8580 : SidModel.Mos6581;
-            return new SidRecording
-            {
-                Writes = new ReadOnlySpan<SidWrite>(SidMixNative.sidmix_recording_writes(handle), checked((int)info.WriteCount)).ToArray(),
-                CpuHz = info.CpuHz,
-                StartCycle = info.StartCycle,
-                EndCycle = info.EndCycle,
-                Chips = chips,
-                Songs = info.Songs,
-                Song = info.Song,
-                HasOpl = info.HasOpl != 0
-            };
-        }
-        finally
-        {
-            SidMixNative.sidmix_recording_free(handle);
-        }
+            Writes = [.. builder.Writes],
+            CpuHz = hz,
+            StartCycle = start,
+            EndCycle = end,
+            Chips = chips,
+            Songs = tune.Songs,
+            Song = player.Song,
+            HasOpl = player.InstalledOpl
+        };
     }
 
     /// <summary>Renders the voices of a mask (bit 0 is voice 1) of one chip.</summary>
-    public short[] Render(int chip, uint voices, int sampleRate, CancellationToken cancel = default) =>
-        RenderWithProgress(chip, voices, sampleRate, null, cancel);
-
-    /// <param name="progress">Holds the number of samples done so far; may be null.</param>
-    internal short[] RenderWithProgress(int chip, uint voices, int sampleRate, long* progress, CancellationToken cancel)
+    public short[] Render(int chip, uint voices, int sampleRate, CancellationToken cancel = default)
     {
+        long progress = 0;
+        return RenderWithProgress(chip, voices, sampleRate, ref progress, cancel);
+    }
+
+    internal short[] RenderWithProgress(int chip, uint voices, int sampleRate, ref long progress, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
         short[] samples = NewBuffer(sampleRate);
-        Array.Resize(ref samples, RenderInto(samples, chip, voices, sampleRate, progress, cancel));
+        int count = ManagedChip.Render(this, chip, voices, sampleRate, samples, ref progress, cancel);
+        Array.Resize(ref samples, count);
         return samples;
     }
 
-    /// <summary>Room for a rendering of the whole recording; SIDLite gives up to 0.2 % more than asked for.</summary>
+    /// <summary>Room for a whole recording including SIDLite's fractional sample clock.</summary>
     internal short[] NewBuffer(int sampleRate) => new short[(long)Math.Ceiling(Seconds * sampleRate * 1.003) + 64];
 
-    /// <summary>Renders into a buffer others may already read up to the progress. Returns the number of samples.</summary>
-    internal int RenderInto(short[] samples, int chip, uint voices, int sampleRate, long* progress, CancellationToken cancel)
-    {
-        int stop = 0;
-        int* stopAt = &stop;
-        using CancellationTokenRegistration registration = cancel.Register(() => Volatile.Write(ref *stopAt, 1));
-
-        long count;
-        NativeSound sound = new(Sound ?? ChipSound.Default);
-        fixed (SidWrite* writes = Writes)
-        fixed (short* output = samples)
-            count = SidMixNative.sidmix_render(writes, Writes.Length, CpuHz, StartCycle, EndCycle,
-                chip, (int)Chips[chip], voices, sampleRate, Sound is null ? null : &sound, output, samples.Length, stopAt, progress);
-        cancel.ThrowIfCancellationRequested();
-        if (count < 0)
-            throw new InvalidOperationException(SidMixNative.LastError);
-        return (int)count;
-    }
-
-    /// <summary>The first chip as libsidplayfp plays it by itself, for the checks.</summary>
+    /// <summary>The first chip through the full C64 player for comparison with the write replay.</summary>
     public static short[] Reference(byte[] sid, int song, int samples, int sampleRate, C64Roms roms)
     {
+        using var player = new SidPreview(sid, song, sampleRate, roms, null, firstChipOnly: true);
         var buffer = new short[samples];
-        long count;
-        fixed (byte* data = sid, kernal = roms.Kernal, basic = roms.Basic, chargen = roms.Chargen)
-        fixed (short* output = buffer)
-            count = SidMixNative.sidmix_reference(data, sid.Length, song, sampleRate, kernal, basic, chargen, output, samples);
-        return count == samples ? buffer : throw new InvalidDataException(SidMixNative.LastError);
+        player.Read(buffer);
+        return buffer;
     }
 }
