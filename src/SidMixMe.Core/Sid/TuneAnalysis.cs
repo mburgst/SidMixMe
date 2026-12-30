@@ -122,17 +122,27 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         if (Bpm is null)
             return this;
         SidRecording light = recording.With(ChipSound.Default with { Engine = SoundEngine.SidLite });
-        short[][] chips = [.. Enumerable.Range(0, recording.Chips.Count).Select(chip => light.Render(chip, 7, LoudnessMeter.Rate))];
-        return RefineBeat(chips, recording.Seconds);
+        var changes = new BeatChanges();
+        var readers = Enumerable.Range(0, light.Chips.Count).Select(c => new ManagedChip.Reader(light, c, 7, LoudnessMeter.Rate)).ToArray();
+        short[][] chips = [.. readers.Select(_ => new short[LoudnessMeter.Rate / 10])];
+        while (chips.Length != 0)
+        {
+            int count = chips[0].Length;
+            for (int i = 0; i < chips.Length; i++)
+                count = Math.Min(count, readers[i].Read(chips[i], default));
+            changes.Add(chips, count);
+            if (count < chips[0].Length) break;
+        }
+        return RefineBeat(changes, recording.Seconds);
     }
 
     /// <summary>Analyse the same chip mix heard by the listener, with the requested chip and filter settings.</summary>
     internal TuneAnalysis Measure(SidRecording recording, CancellationToken cancel)
     {
-        short[][] chips = [.. Enumerable.Range(0, recording.Chips.Count).Select(chip => recording.Render(chip, 7, LoudnessMeter.Rate, cancel))];
+        var changes = new BeatChanges();
         double[] powers = [];
-        var (loudness, peak, first, last) = LoudnessMeter.Measure(chips, recording.Seconds, cancel, p => powers = p);
-        var grid = RefineBeat(chips, recording.Seconds);
+        var (loudness, peak, first, last) = LoudnessMeter.Measure(recording, cancel, p => powers = p, changes.Add);
+        var grid = RefineBeat(changes, recording.Seconds);
         double end = last > 0 ? Math.Min(last + 0.3, recording.Seconds) : AutoMix.MusicEnd(recording);
         double entry = first, exit = end;
         if (Bpm is double bpm)
@@ -148,7 +158,7 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         {
             Loudness = loudness, Peak = peak, MusicEnd = end, Entry = entry >= exit ? first : entry, Exit = exit,
             RhythmStart = rhythmStart, RhythmEnd = rhythmEnd,
-            Sections = AnalyseSections(recording, grid.FirstBeat - FirstBeat, cancel, powers)
+            Sections = AnalyseSections(recording, grid.FirstBeat - FirstBeat, cancel, powers, Tuning)
         };
     }
 
@@ -187,25 +197,44 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         return (start, stop);
     }
 
-    private TuneAnalysis RefineBeat(short[][] chips, double duration)
+    private const int Hop = LoudnessMeter.Rate / 400;
+
+    // Keep only the first 90 s of onset energy. Hops span PCM blocks, so carry
+    // the previous sample and the unfinished hop across each boundary.
+    private sealed class BeatChanges
     {
-        if (Bpm is not double bpm || chips.Length == 0 || chips[0].Length == 0)
+        public int Count { get; private set; }
+        public readonly List<double> Values = [];
+        private int _previous;
+        private double _sum;
+
+        public void Add(short[][] chips, int count)
+        {
+            int limit = Math.Min(count, (int)(GridSeconds * LoudnessMeter.Rate * 1.003 + Hop) - Count);
+            for (int i = 0; i < limit; i++)
+            {
+                int sample = 0;
+                foreach (short[] chip in chips) sample += chip[i];
+                double change = (sample - _previous) / 32768.0;
+                _previous = sample;
+                _sum += change * change;
+                if ((Count + i + 1) % Hop != 0) continue;
+                Values.Add(Values.Count == 0 ? 0 : _sum);
+                _sum = 0;
+            }
+            Count += count;
+        }
+    }
+
+    private TuneAnalysis RefineBeat(BeatChanges input, double duration)
+    {
+        if (Bpm is not double bpm || input.Count == 0)
             return this;
-        const int Hop = LoudnessMeter.Rate / 400;
-        double seconds = duration * Hop / chips[0].Length;
-        int hops = Math.Min(chips.Min(c => c.Length) / Hop, (int)(GridSeconds / seconds));
+        double seconds = duration * Hop / input.Count;
+        var changes = input.Values;
+        int hops = Math.Min(changes.Count, (int)(GridSeconds / seconds));
 
         // The loudness of the changes, over 10 ms each.
-        var changes = new double[hops];
-        for (int hop = 1; hop < hops; hop++)
-            for (int i = hop * Hop; i < (hop + 1) * Hop; i++)
-            {
-                double change = 0;
-                foreach (short[] chip in chips)
-                    change += chip[i] - chip[i - 1];
-                change /= 32768;
-                changes[hop] += change * change;
-            }
         const int Window = 4;
         double[] loudness = [.. Enumerable.Range(0, Math.Max(0, hops - Window)).Select(h => Math.Log(1e-5 + changes[h] + changes[h + 1] + changes[h + 2] + changes[h + 3]))];
 

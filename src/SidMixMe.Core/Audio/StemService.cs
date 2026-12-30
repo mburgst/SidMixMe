@@ -32,11 +32,14 @@ public sealed class StemService : IDisposable
     private readonly int _sampleRate;
     private readonly string _folder = AppFolders.Cache;
     private readonly StemCache _cache;
+    private readonly RecordingCache _diskRecordings;
+    private readonly string _machine;
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _closing = new();
     private readonly Dictionary<string, Job> _jobs = [];
     private readonly Task?[] _workers = new Task?[2];
     private readonly RenderPriority _priority = new();
+    private readonly RenderBudget _budget = new();
     private readonly Dictionary<string, int> _exports = [];
     private readonly Dictionary<object, HashSet<string>> _previews = [];
     private HashSet<string>? _wanted;
@@ -60,10 +63,16 @@ public sealed class StemService : IDisposable
         _roms = roms;
         _sampleRate = sampleRate;
         _cache = new StemCache(_folder, key => { lock (_gate) return _jobs.ContainsKey(key); });
+        _diskRecordings = new RecordingCache(_folder, _cache, roms);
+        _machine = _diskRecordings.MachineId[..24];
         CacheBytes = cacheBytes;
     }
 
     public long CacheBytes { get => _cache.Limit; set => _cache.Limit = value; }
+    public int RecordingHits => _diskRecordings.Hits;
+    public RenderProfile Profile { get => _budget.Profile; set => _budget.Profile = value; }
+    public int RenderThreads => _budget.Limit;
+    public void ObservePlayback(bool playing, bool pressure) => _budget.Observe(playing, pressure);
 
     public RenderStatus Status
     {
@@ -227,15 +236,19 @@ public sealed class StemService : IDisposable
             Keys keys = KeysOf(clip);
             wanted.Add(keys.Original);
             wanted.Add(keys.Requested);
-            recordings.Add(RecordingKey(clip.File, clip.Song, clip.Length));
+            recordings.Add(RecordingKey(Fingerprint(clip.File), clip.Song, clip.Length));
         }
         lock (_gate)
         {
             _wanted = wanted;
             DropUnused();
-            foreach (string key in _recordings.Keys)
-                if (!recordings.Contains(key))
-                    DropRecording(key);
+            foreach (var (key, entry) in _recordings)
+            {
+                // Keep unfinished writes visible to Dispose and to other callers.
+                // They can still be released from RAM as soon as the task ends.
+                entry.Discard = !recordings.Contains(key);
+                if (entry.Discard && entry.Finished) DropRecording(key);
+            }
         }
     }
 
@@ -474,7 +487,7 @@ public sealed class StemService : IDisposable
                 lock (_gate)
                     job.Live = new StemSet(live);
                 Changed?.Invoke();
-            });
+            }, _budget);
         cancel.ThrowIfCancellationRequested();
         StemSet result = StemSet.Save(path, data);
         _ = _cache.Refresh();
@@ -491,19 +504,21 @@ public sealed class StemService : IDisposable
     {
         public Task<SidRecording> Task = null!;
         public long Bytes, LastUsed;
+        public bool Discard, Finished;
     }
 
-    private string RecordingKey(string file, int song, double length) => $"{Fingerprint(file)}-{song}-{Text(length)}";
+    private static string RecordingKey(string fingerprint, int song, double length) =>
+        FormattableString.Invariant($"{fingerprint}-{song}-{length:R}");
 
-    public Task<SidRecording> Record(string file, int song, double length) => Record(file, song, length, null);
+    public Task<SidRecording> Record(string file, int song, double length) => Record(file, song, length, ReadSid(file));
 
     internal SidRecording RecordForScan(byte[] data, int song, double seconds, CancellationToken cancel) =>
         SidRecording.Record(data, song, seconds, _roms, cancel);
 
     // An analysis has already read and identified the SID. Record precisely those bytes.
-    internal Task<SidRecording> Record(string file, int song, double length, byte[]? data)
+    internal Task<SidRecording> Record(string file, int song, double length, byte[] data)
     {
-        string key = data is null ? RecordingKey(file, song, length) : $"{Identify(file, data)}-{song}-{Text(length)}";
+        string key = RecordingKey(Identify(file, data), song, length);
         lock (_gate)
         {
             _closing.Token.ThrowIfCancellationRequested();
@@ -513,7 +528,7 @@ public sealed class StemService : IDisposable
                 entry.Task = Task.Run(() =>
                 {
                     SidRecording? result = null;
-                    try { return result = SidRecording.Record(data ?? ReadSid(file), song, length, _roms, _closing.Token); }
+                    try { return result = _diskRecordings.Get(data, song, length, _closing.Token); }
                     finally
                     {
                         lock (_gate)
@@ -524,6 +539,7 @@ public sealed class StemService : IDisposable
                     }
                 });
             }
+            entry.Discard = false;
             entry.LastUsed = ++_sequence;
             return entry.Task;
         }
@@ -531,7 +547,8 @@ public sealed class StemService : IDisposable
 
     private void Retain(string key, Recording entry, SidRecording? result)
     {
-        if (result is null)
+        entry.Finished = true;
+        if (result is null || entry.Discard)
         {
             DropRecording(key);
             return;
@@ -585,7 +602,7 @@ public sealed class StemService : IDisposable
     private static string Text(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 
     private string OriginalKey(Clip clip, double semitones) =>
-        $"{Fingerprint(clip.File)}-{clip.Song}-{Text(clip.Length)}-{Text(semitones)}-{_sampleRate}-v{FormatVersion}{SoundName(clip)}";
+        $"{Fingerprint(clip.File)}-{clip.Song}-{Text(clip.Length)}-{Text(semitones)}-{_sampleRate}-v{FormatVersion}-{_machine}{SoundName(clip)}";
 
     private static string SoundName(Clip clip) => clip.Sound?.Reduced is { } sound ? "-" + ShortHash(JsonSerializer.Serialize(sound)) : "";
 

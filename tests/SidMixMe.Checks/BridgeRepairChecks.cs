@@ -6,6 +6,7 @@ internal static class BridgeRepairChecks
 {
     internal static void Run(Action<string, bool> check)
     {
+        PlanningChecks58.Run(check);
         Clip Tune(string title, double bpm, double lu = -18) => new()
         {
             Title = title, File = title + ".sid", Song = 1, Length = 120, Out = 120, Bpm = bpm, Key = "Am",

@@ -28,6 +28,9 @@ internal sealed record TransitionChoice(string Name, TransitionSettings? Setting
         Add("Smooth", new(Math.Min(8, options.Bars), TransitionShape.Smooth, TransitionTempo.Match, false));
         Add("Quick", new(2, TransitionShape.Linear, TransitionTempo.Original, false));
         Add("Bass Swap", new(Math.Min(8, options.Bars), TransitionShape.Mixer, TransitionTempo.Match, true));
+        if (pair.From.Analysis?.Sections != null && pair.To.Analysis?.Sections != null)
+            Add("Melody Swap", new(Math.Min(8, options.Bars), TransitionShape.Smooth, TransitionTempo.Match, true,
+                Voices: VoiceTransition.MelodySwap));
         Add("Echo Out", new(Math.Min(4, options.Bars), TransitionShape.EchoOut, TransitionTempo.Keep, false));
         return [.. results.OrderByDescending(c => c.Settings is null).ThenByDescending(c => c.Rating.Score)];
     }

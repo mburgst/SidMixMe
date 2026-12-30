@@ -6,6 +6,7 @@ internal static class StructureChecks57
 {
     internal static void Run(Action<string, bool> check)
     {
+        TempoChecks58.Run(check);
         const int cpu = 1000000;
         List<SidWrite> writes = [];
         void Write(double time, int register, int value) => writes.Add(new SidWrite

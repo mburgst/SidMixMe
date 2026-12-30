@@ -74,52 +74,62 @@ internal sealed class ManagedChip
             _lite.Write(reg, value);
     }
 
-    /// <summary>Render the selected chip from reset. Only publish samples after the start cycle.</summary>
-    internal static int Render(SidRecording rec, int chip, uint voices, int sampleRate,
-        Span<short> output, ref long progress, CancellationToken cancel)
+    /// <summary>A block boundary must never split a SIDLite clock step. Carry any
+    /// unused samples into the next read, keeping the chip and bus cursor alive.</summary>
+    internal sealed class Reader(SidRecording rec, int chip, uint voices, int sampleRate)
     {
-        cancel.ThrowIfCancellationRequested();
-        var sid = new ManagedChip(rec.Chips[chip], voices, rec.CpuHz, sampleRate, rec.Sound);
-        Span<short> scratch = stackalloc short[StepCycles];
-        long now = 0;
-        int written = 0;
-        for (int i = 0; ; i++)
+        private readonly ManagedChip _sid = new(rec.Chips[chip], voices, rec.CpuHz, sampleRate, rec.Sound);
+        private readonly short[] _scratch = new short[StepCycles];
+        private long _now;
+        private int _index, _offset, _remaining;
+
+        public int Read(Span<short> output, CancellationToken cancel)
         {
-            if ((i & 4095) == 0)
-                cancel.ThrowIfCancellationRequested();
-            // The final recording block may include writes past the requested end.
-            bool done = i == rec.Writes.Length || rec.Writes[i].Cycle >= rec.EndCycle;
-            if (!done && rec.Writes[i].Chip != chip)
-                continue;
-            long target = done ? rec.EndCycle : rec.Writes[i].Cycle;
-            while (now < target)
+            cancel.ThrowIfCancellationRequested();
+            int written = 0;
+            while (written < output.Length)
             {
+                if (_remaining > 0)
+                {
+                    int take = Math.Min(output.Length - written, _remaining);
+                    _scratch.AsSpan(_offset, take).CopyTo(output[written..]);
+                    written += take;
+                    _offset += take;
+                    _remaining -= take;
+                    continue;
+                }
+                // The last recording block may include writes past the requested end.
+                bool done = _index == rec.Writes.Length || rec.Writes[_index].Cycle >= rec.EndCycle;
+                if (!done && rec.Writes[_index].Chip != chip)
+                {
+                    if ((++_index & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                    continue;
+                }
+                long target = done ? rec.EndCycle : rec.Writes[_index].Cycle;
+                if (_now >= target)
+                {
+                    if (done) break;
+                    SidWrite write = rec.Writes[_index++];
+                    _sid.Write(write.Register, write.Value);
+                    if ((_index & 4095) == 0) cancel.ThrowIfCancellationRequested();
+                    continue;
+                }
                 cancel.ThrowIfCancellationRequested();
-                bool warming = now < rec.StartCycle;
+                bool warming = _now < rec.StartCycle;
                 long through = warming ? Math.Min(target, rec.StartCycle) : target;
-                int step = (int)Math.Min(through - now, StepCycles);
-                // At most one sample per cycle. Only the warm-up and a short
-                // destination tail need scratch space.
-                if (!warming && output.Length - written >= step)
-                    written += sid.Clock(step, output[written..]);
+                int step = (int)Math.Min(through - _now, StepCycles);
+                if (warming)
+                    _sid.Clock(step, _scratch);
+                else if (output.Length - written >= step)
+                    written += _sid.Clock(step, output[written..]);
                 else
                 {
-                    int count = sid.Clock(step, scratch);
-                    if (!warming)
-                    {
-                        int take = Math.Min(count, output.Length - written);
-                        scratch[..take].CopyTo(output[written..]);
-                        written += take;
-                    }
+                    _remaining = _sid.Clock(step, _scratch);
+                    _offset = 0;
                 }
-                now += step;
-                Volatile.Write(ref progress, written);
+                _now += step;
             }
-            if (done)
-                break;
-            sid.Write(rec.Writes[i].Register, rec.Writes[i].Value);
+            return written;
         }
-        cancel.ThrowIfCancellationRequested();
-        return written;
     }
 }

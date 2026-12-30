@@ -310,7 +310,7 @@ internal sealed partial class MainWindow : Window
             _ => null
         };
         // The rest are plain keys, which a text field needs for itself.
-        Action? act = always ?? (SetlistBox.IsKeyboardFocusWithin ? SetlistAction(e.Key, control, alt) : null) ?? (FocusManager?.GetFocusedElement() is TextBox ? null : ActionOf(e.Key, control, shift, alt));
+        Action? act = always ?? (SetlistBox.IsKeyboardFocusWithin ? SetlistAction(e.Key, control, alt, shift) : null) ?? (FocusManager?.GetFocusedElement() is TextBox ? null : ActionOf(e.Key, control, shift, alt));
         if (act is null)
             return;
         e.Handled = true;
@@ -326,6 +326,7 @@ internal sealed partial class MainWindow : Window
             return key switch
             {
                 Key.Z when shift => _document.Redo,
+                Key.A when shift && clip is not null => ShowPatterns(clip, _cursor),
                 >= Key.D1 and <= Key.D8 when alt && clip is not null => () => JumpHotCue(clip, key - Key.D1),
                 Key.Z => _document.Undo,
                 Key.Y => _document.Redo,
@@ -449,6 +450,8 @@ internal sealed partial class MainWindow : Window
         if (clip is not null)
         {
             Clip? before = _document.Previous(clip);
+            if (clip.SourceId is { } source && _document.Mix.Setlist.Find(c => c.Id == source) is { } linked)
+                Item("Replace tune…", () => FindBridge(linked, replace: true, timeline: true));
             Item(clip.Locked ? "Unlock tune" : "Lock tune", () => _document.Edit(() => clip.Locked = !clip.Locked));
             Item(clip.LockTransition ? "Unlock transition" : "Lock transition", () => _document.Edit(() => clip.LockTransition = !clip.LockTransition), null, before is not null || clip.LockTransition);
             Item(clip.Mute ? "Mute off" : "Mute", () => _document.Edit(() => clip.Mute = !clip.Mute), "M");
@@ -457,6 +460,7 @@ internal sealed partial class MainWindow : Window
             Item("Cut off what is before", () => _document.Trim(clip, at, true, snap), "I");
             Item("Cut off what is behind", () => _document.Trim(clip, at, false, snap), "O");
             Item("Divide here", () => _document.Split(clip, at, snap), "D");
+            Item("Automation patterns…", ShowPatterns(clip, at), "Ctrl+Shift+A");
             Item(clip.Loop is null ? "Loop 4 bars from here" : "Remove the loop", () => _document.ToggleLoop(clip, at, snap), "L");
             Item("Cue here, or remove it", () => _document.ToggleCue(clip, at, snap), "C");
             Item("A bar begins here", () => _document.SetBar(clip, at, snap), "B", clip.Bpm is not null);
@@ -464,7 +468,8 @@ internal sealed partial class MainWindow : Window
             Item("Blend in from the tune before", () => _document.BlendIn(clip), "X", before is not null);
             Item("Hear the way in", () => Hear(clip), "P");
             Item("Loop transition", () => HearLoop(clip), "Shift+P");
-            Item("Match the beat", () => _document.MatchLeader(clip), "H", clip.Bpm is not null && _document.Leader(clip) is not null);
+            Item("Tempo assistant…", () => TempoAssistant(clip));
+            Item("Match the beat", () => _document.MatchLeader(clip), "H", !clip.ProtectTempo && clip.Bpm is not null && _document.Leader(clip) is not null);
             Item("Original tempo", () => _document.ResetTempo(clip), "R", !MixDocument.HasOwnTempo(clip));
             Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null);
             menu.Items.Add(new Separator());
@@ -915,6 +920,8 @@ internal sealed partial class MainWindow : Window
         }
         WireSlider(SpeedSlider, 1, value => OnClip(c =>
         {
+            if (c.ProtectTempo) return;
+            c.SpeedFromLeader = false;
             c.Speed = Math.Abs(value - 1) < 0.002 ? 1 : value;
             (c.SpeedByHand, retimed) = (c.Speed != 1, true);
         }), KeepInStep);
@@ -924,6 +931,7 @@ internal sealed partial class MainWindow : Window
             retimed = true;
         }), KeepInStep);
         OriginalTempoButton.Click += (_, _) => OnClip(_document.ResetTempo);
+        TempoAssistantButton.Click += (_, _) => OnClip(TempoAssistant);
         WireSlider(PitchSlider, 0, value => OnClip(c => c.Semitones = Math.Round(value)));
         WireSlider(BassSlider, 1, value => OnClip(c => c.Bass.Gain = Centred(value, 1)));
         WireSlider(MidSlider, 1, value => OnClip(c => c.Mid.Gain = Centred(value, 1)));
@@ -1072,6 +1080,7 @@ internal sealed partial class MainWindow : Window
         GainSlider.Value = clip.Gain;
         GainText.Text = $"{clip.Gain:P0}";
         ToolTip.SetTip(GainText, $"Manual volume · loudness correction {clip.LevelDb:+0.0;-0.0;0} dB");
+        SpeedSlider.IsEnabled = DriftSlider.IsEnabled = !clip.ProtectTempo;
         SpeedSlider.Value = clip.Speed;
         double drift = Blend.Drift(clip);
         ShowSpeed(clip);
@@ -1086,7 +1095,7 @@ internal sealed partial class MainWindow : Window
         FilterText.Text = TimelineView.FilterText(clip.Filter);
         KeepPitchBox.IsChecked = clip.KeepPitch;
         SoundText.Text = clip.Sound?.Reduced is not { } sound ? "" : sound.Engine == SoundEngine.SidLite ? "SIDLite" : "own settings";
-        MatchButton.IsEnabled = clip.Bpm is not null && _document.Leader(clip) is not null;
+        MatchButton.IsEnabled = !clip.ProtectTempo && clip.Bpm is not null && _document.Leader(clip) is not null;
         Clip? before = _document.Previous(clip);
         BlendButton.IsEnabled = before is not null;
         MatchKeyButton.IsEnabled = before is not null && clip.Key is not null && before.Key is not null;

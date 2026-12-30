@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.7**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.8**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -142,6 +142,18 @@ to the setlist. Apply **Update mix…** when you're ready to change the timeline
 
 ### Plan the setlist
 
+The heading shows **Grid** while the player looks for the beat and key,
+then **Details** while it measures loudness, sections and oscillator roles.
+You can organise the setlist and drag tunes to the timeline during analysis.
+Making the mix waits for the full results. A measured tune can skip both stages.
+
+To try a replacement, select one row and press **Shift+F3**. Compare the
+incoming and outgoing transitions, listen to each original and alternative
+and check the change in total duration. **Replace** in the setlist edits
+the list only. Start from a linked tune's timeline menu to update the mix
+and the setlist together. This requires an editable automatic slot.
+Undo restores the previous state.
+
 Use **Shift-click** for a range or **Ctrl-click** to add and remove individual
 entries. **Ctrl+A** selects the setlist. Right-click a selection or press **F2**
 to change its play times, pins and loudness choices. Leave any field on
@@ -164,6 +176,13 @@ shows the duration of the mix you actually built.
 tempo and the chosen limit, room to overlap, key and loudness. It tries to separate
 repeated tunes. Press F2 in the setlist to pin an entry or choose its length. Each copy
 can follow the project setting, play whole or have a limit in seconds of source music.
+
+Use **Options… → Energy goal…** to guide Best order. Choose **Warm-up** for
+a steady rise, **Party** for sustained energy, **Festival** for a peak and
+cool-down, **Wave** for alternating peaks or **Custom** for five levels of
+your own. A goal is a preference. Pins, protected transitions and the
+duration target can leave a gap between the goal and the result.
+Choose **Off** to return to the usual ordering.
 
 **Options… → Match loudness** balances perceived volume when building the mix. It applies
 one correction per tune, allowing headroom for peaks. Manual volume and curves stay
@@ -249,6 +268,13 @@ in Volume or Loop mode. Enlarging the window brings the sections back together.
 
 ### Tempo and transitions
 
+Click **Tempo…** or right-click a tune and open **Tempo assistant…**.
+Check the source tempo, base speed, local tempo, percentage change and
+target at the playhead. You can set a different automatic limit for this
+tune or protect its original speed. **Reset automatic** keeps your own
+tempo edits. For instance, if a 94 BPM intro is followed by 120 BPM,
+protect the faster tune and use a free fade when the tempos cannot meet.
+
 With **Glide**, a set of 94, 120 and 120 BPM plays at those three base tempos. The first
 transition gradually moves from 94 to 120. **Median** targets 120 BPM for all three.
 Half and double time count as equivalent. The cyan BPM display follows the playhead,
@@ -276,6 +302,24 @@ speed up or slow down. Use **Tempo** (3) to draw a custom curve.
 
 If the bars do not meet, place the playhead on the first beat of a bar, press **Bar starts
 here**, then **Blend in**.
+
+### Reuse an automation curve
+
+Select a timeline tune and press **Ctrl+Shift+A** or right-click at the
+desired start and choose **Automation patterns…**. Choose the closest beat
+or the first available beat. A complete selection must fit before the end.
+**Bass Kill** fades the bass over four bars, **Filter Build-up** opens a
+filter over eight, **Breakdown** fades three voices in turn, **Stutter**
+gates the volume and **Slow Down** draws a tempo ramp.
+
+Choose a lane and **Copy** to capture your own shape over the chosen
+number of beats. Voices copies the first SID's three oscillator curves
+and pastes them on each chip. Name the copy and use **Save copy** to keep
+it locally for other projects. Open another tune, select the clipboard
+or a saved pattern, then change the length or tick **Reverse**. The tune's
+beat grid, including timing anchors, sets the spacing. **Hear** loops a
+private draft. **Paste** changes the project in one undo step. To use a
+tempo pattern over an automatic glide, reset that glide first.
 
 ### Check the beat grid
 
@@ -311,6 +355,9 @@ detected local beat. Use the preview metronome to check it by ear.
 Open **Beat grid → Hot cues & anchors…**. Enter a time in the original
 recording, or choose a suggested 4-, 8- or 16-bar phrase. **Snap** uses
 the current grid. **Hear** loops up to eight seconds with a metronome.
+Choose **Mix In** or **Mix Out** for automatic entry and exit suggestions.
+**Drop**, **Break**, **Loop** and **Jump** are personal landmarks. Use
+**Auto** to keep the previous behaviour.
 
 - Pick **A** to **H**, enter a name, choose a colour and press **Set cue**.
   Select a filled slot to recall it, or use **Clear** to remove it. In the
@@ -328,6 +375,12 @@ local defaults for later additions of the same SID content and subtune.
 leaving the local defaults in place.
 
 ### Listen through the transitions
+
+The assistant compares local activity during the actual overlap when
+section data is available. Strong bass lines, two busy lead voices, a
+change in key, rhythmic fit, energy and drift can change the ranking and
+suggest a **Melody Swap**. These estimates depend on what the SID driver
+does with the oscillators. Compare the alternatives by ear.
 
 Choose **Transitions → Guided check…**. Select **Warnings only** to focus on
 trouble spots, or **Hide checked** to resume where you left off. Set the time
@@ -399,6 +452,11 @@ project. **Blend all** keeps individual choices. Choose **Project defaults** in 
 editor and apply it to follow the mix settings again.
 
 ### Markers and time ranges
+
+An absolute project marker stays at a fixed mix time. To follow a tune,
+choose it when setting a marker. Its source position follows moves and
+tempo changes. Trimming past the marker parks it at the nearest edge.
+Removing the tune leaves the marker at its last mix time.
 
 Shift-drag the time ruler in either direction to select a passage. Press **Ctrl+L**
 to repeat it and **Space** to stop. Right-click the ruler or press **Ctrl+Shift+M**
@@ -579,6 +637,14 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   It identifies a tune by file contents and song number. Detailed measurements also
   take duration and chip settings into account. They include beat confidence, key,
   tuning, loudness, peak level and the end of the music.
+- **Render profile.** Open the rendering status panel. **Balanced** reserves
+  processor time for the editor and playback. **Eco** uses up to two render
+  workers. **Performance** favours throughput. **Live** uses a single worker
+  during playback. When the audio buffer runs low the shared pool can slow
+  background work. Profiles do not change the export quality.
+- **Register recordings.** Compressed SID writes share the disk budget with
+  rendered tracks. A matching file, song, duration, ROM set and emulator can
+  reuse the recording after a restart, even for a different tempo or pitch.
 - **Audio and cache.** The audio status panel shows each tune's rendering progress,
   any errors and the cache limit (1–50 GiB, default 20 GiB). The counts cover distinct
   renderings, including originals and tempo or pitch changes. Files in use may temporarily
@@ -644,11 +710,22 @@ The following checks use synthetic tunes unless a collection or tunes are suppli
 ```bash
 dotnet run --project tests/SidMixMe.Checks -c Release -- --review artifacts/review/local  # one build for the full review
 dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
+dotnet run --project tests/SidMixMe.Checks -c Release -- --benchmark         # fixed synthetic analysis and WAV export
 dotnet run --project tests/SidMixMe.Checks -c Release -- --setlist <folder>  # setlist and transitions without a sound device
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
 dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes>  # a whole mix of real tunes, with times
 dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # write replay against the full C64 player
 ```
+
+For a repeatable comparison with 0.5.7, copy just the 0.5.8 test files
+`PerformanceChecks.cs` and `Program.cs` into a separate checkout of that
+tag under `tests/SidMixMe.Checks`. Use the same native libraries, .NET
+runtime and machine for both runs. Run `--benchmark` on an idle system
+several times. It reports wall time and process CPU time in milliseconds,
+managed allocations and peak working set in bytes, and the SHA-256 of
+decoded PCM samples. Analysis covers 120 seconds of synthetic pulses
+after recording. Export includes two overlapping sources, a tempo change,
+EQ and a volume curve. Each invocation starts with a fresh profile.
 
 For a release review, `--review <folder>` runs `core`, `mix`, `setlist` and
 `gui` in order. Append the names to run just those checks, for example

@@ -11,13 +11,18 @@ internal sealed partial class MainWindow
 {
     private volatile BridgePlans? _bridgePlans;
 
-    internal async void FindBridge(Clip next)
+    internal async void FindBridge(Clip next, bool replace = false, bool timeline = false)
     {
         var mix = _document.Mix;
         int index = mix.Setlist.IndexOf(next);
-        if (index <= 0) { Say("Choose the second tune of the pair to bridge."); return; }
-        var previous = mix.Setlist[index - 1];
-        if (mix.Clips.Any(c => c.SourceId == next.Id && (c.LockTransition || c.Transition != null)))
+        if (replace && (!BridgeFinder.CanReplace(mix, index, timeline) || timeline && _links.NeedsUpdate))
+        {
+            Say(timeline ? "Replace requires a linked automatic tune. Update the mix first or replace in the setlist."
+                : "Choose a tune with a neighbour outside a locked or custom transition.");
+            return;
+        }
+        if (!replace && index <= 0) { Say("Choose the second tune of the pair to bridge."); return; }
+        if (!replace && mix.Clips.Any(c => c.SourceId == next.Id && (c.LockTransition || c.Transition != null)))
         {
             Say("Keep the edited pair together. Unlock the transition and restore project defaults before adding a bridge.");
             return;
@@ -26,12 +31,20 @@ internal sealed partial class MainWindow
         Clip[] setlist = [.. mix.Setlist.Select(c => c.Copy())];
         var options = _document.Options;
         double gain = mix.Gain;
+        int colours = Colours.Tunes.Length;
+        Mix? original = timeline ? new Mix
+        {
+            Clips = [.. mix.Clips.OrderBy(c => c.Start).Select(c => c.Copy())], Setlist = [.. setlist], Options = options, Gain = gain
+        } : null;
+        var a = setlist.ElementAtOrDefault(index - 1);
+        var b = setlist.ElementAtOrDefault(index + (replace ? 1 : 0));
+        BridgeTrial? baseline = null;
         var songs = new Dictionary<string, int>(_settings.Songs);
-        var dialog = PanelWindow("Find a bridge", 680);
+        var dialog = PanelWindow(replace ? "Replace tune" : "Find a bridge", 748);
         using var lifetime = new CancellationTokenSource();
         var cancel = lifetime.Token;
         using var session = new DraftLoop(_document);
-        var list = new ListBox { Name = "BridgeList", Height = 122 };
+        var list = new ListBox { Name = "BridgeList", Height = replace ? 88 : 112 };
         var allSongs = new CheckBox { Content = "Analysed subtunes", Name = "BridgeSubtunes", IsChecked = _settings.BridgeSubtunes };
         var favouritesFirst = new CheckBox { Content = "Prefer favourites", Name = "BridgeStars", IsChecked = _settings.PreferFavourites };
         var skipRepeats = new CheckBox { Content = "Skip repeats", Name = "BridgeSkip", IsChecked = _settings.ExcludeRepeats };
@@ -39,37 +52,61 @@ internal sealed partial class MainWindow
         ToolTip.SetTip(favouritesFirst, "Use your stars to break ties between equally suitable songs.");
         ToolTip.SetTip(skipRepeats, "Ignore songs already in this setlist, even copies under different names.");
         bool updating = false, selected = false;
-        var intro = new TextBlock { Name = "BridgeIn", TextWrapping = TextWrapping.Wrap };
-        var exit = new TextBlock { Name = "BridgeOut", TextWrapping = TextWrapping.Wrap };
+        var intro = new TextBlock { Name = "BridgeIn", TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+        var exit = new TextBlock { Name = "BridgeOut", TextWrapping = TextWrapping.Wrap, MaxLines = 2, TextTrimming = TextTrimming.CharacterEllipsis };
+        var compare = new TextBlock { Name = "ReplacementFacts", IsVisible = replace, TextWrapping = TextWrapping.Wrap };
         var progress = new TextBlock { Name = "BridgeProgress", TextTrimming = TextTrimming.CharacterEllipsis };
         var status = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
         session.Status = text => status.Text = text;
         var left = new Button { Content = "Hear first" };
         var right = new Button { Content = "Hear second" };
+        var oldLeft = new Button { Content = "Original in", IsVisible = replace && a != null };
+        var oldRight = new Button { Content = "Original out", IsVisible = replace && b != null };
+        if (replace)
+        {
+            left.Content = "New in";
+            right.Content = "New out";
+        }
+        left.IsVisible = a != null;
+        right.IsVisible = b != null;
         var stop = new Button { Content = "Stop" };
         var more = new Button { Content = "Find more" };
-        var insert = new Button { Content = "Insert", Classes = { "accent" } };
+        var insert = new Button { Content = replace ? "Replace" : "Insert", Classes = { "accent" } };
         List<BridgeTrial> results = [];
         BridgeTrial? Choice() => results.ElementAtOrDefault(list.SelectedIndex);
+        static string Facts(BridgeTrial trial)
+        {
+            var c = trial.Candidate;
+            string bpm = c.Bpm is double tempo ? $"{tempo:0.#} BPM" : "No grid";
+            string energy = trial.Energy is double value ? $"{value:P0}" : "unknown";
+            return $"{bpm}  ·  {c.Key ?? "Key unknown"}  ·  Energy {energy}  ·  Plays {TimelineView.Clock(trial.PlayTime, true)}  ·  Mix {TimelineView.Clock(trial.Duration, true)}";
+        }
         void Explain()
         {
             session.Stop();
             var pick = Choice();
             left.IsEnabled = right.IsEnabled = insert.IsEnabled = pick != null;
-            intro.Text = pick == null ? "" : $"First   {pick.Into.Score}/100   ·   {pick.Into.Reason}";
-            exit.Text = pick == null ? "" : $"Second   {pick.Out.Score}/100   ·   {pick.Out.Reason}";
+            oldLeft.IsEnabled = oldRight.IsEnabled = baseline != null;
+            string Score(int? old, TransitionRating current) =>
+                (old == null ? "" : $"{old} → ") + $"{current.Score}/100   ·   {current.Reason}";
+            intro.Text = pick is not { HasInto: true } ? "" : $"In   {Score(baseline?.Into.Score, pick.Into)}";
+            exit.Text = pick is not { HasOut: true } ? "" : $"Out   {Score(baseline?.Out.Score, pick.Out)}";
+            compare.Text = baseline == null || pick == null ? "" :
+                $"Original   {Facts(baseline)}\nNew         {Facts(pick)}   ({pick.Duration - baseline.Duration:+0.0;-0.0;0.0} s)";
             ToolTip.SetTip(intro, intro.Text);
             ToolTip.SetTip(exit, exit.Text);
             ToolTip.SetTip(list, pick?.Candidate.File);
         }
-        void Hear(bool second)
+        void Hear(bool second, bool previous = false)
         {
-            if (Choice() is not { } choice) return;
+            if ((previous ? baseline : Choice()) is not { } choice) return;
             var (from, to) = PreviewRange(choice.Plan.Clips[index + (second ? 1 : 0)]);
             session.Start(choice.Plan, from, to);
         }
         left.Click += (_, _) => Hear(false);
         right.Click += (_, _) => Hear(true);
+        oldLeft.Click += (_, _) => Hear(false, true);
+        oldRight.Click += (_, _) => Hear(true, true);
         stop.Click += (_, _) => session.Stop();
         list.SelectionChanged += (_, _) =>
         {
@@ -79,15 +116,32 @@ internal sealed partial class MainWindow
         };
         insert.Click += (_, _) =>
         {
-            if (Choice() is not { Candidate: var candidate }) return;
+            if (Choice() is not { Candidate: var candidate } choice) return;
             if (project != _document.Revision || _document.IsEditing)
             {
-                progress.Text = "The setlist changed. Find a bridge again.";
+                progress.Text = "The project changed. Reopen this search.";
                 return;
             }
             if (MixFile.Md5Of(candidate.File) != candidate.Md5)
             {
-                progress.Text = "The selected file changed. Find a bridge again.";
+                progress.Text = "The selected file changed. Reopen this search.";
+                return;
+            }
+            if (replace)
+            {
+                if (!BridgeFinder.CanReplace(mix, index, timeline) || mix.Setlist[index] != next) return;
+                session.Stop();
+                _document.Edit(() =>
+                {
+                    mix.Setlist[index] = candidate;
+                    if (!timeline) return;
+                    mix.Clips = choice.Plan.Clips;
+                    mix.AppliedSetlist = SetlistState.Capture(mix);
+                }, $"Replace {next.Title} with {candidate.Title}");
+                MarkListed(candidate.Id);
+                if (timeline) { _document.Select(choice.Played); Timeline.Reveal(choice.Played); }
+                dialog.Close();
+                Say($"Replaced {next.Title} with {candidate.Title}. " + (timeline ? "Mix updated." : "The timeline is unchanged."));
                 return;
             }
             if (_document.AddToSetlist(candidate.File, index, candidate.Song) is not { } added) return;
@@ -99,13 +153,15 @@ internal sealed partial class MainWindow
         {
             Content = new StackPanel
             {
-                Margin = new Thickness(16), Spacing = 8, Children =
+                Margin = new Thickness(14), Spacing = 6, Children =
                 {
-                    new TextBlock { Text = $"{previous.Title}   →   ?   →   {next.Title}", FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                    new TextBlock { Text = "Both transitions use an automatic setlist preview. Insert changes only the setlist.", TextWrapping = TextWrapping.Wrap },
+                    new TextBlock { Text = $"{a?.Title ?? "Start"}   →   {(replace ? next.Title : "?")}   →   {b?.Title ?? "End"}", FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
+                    new TextBlock { Text = timeline ? "Replace updates the setlist and timeline together. One undo restores both."
+                        : replace ? "Automatic preview. Replace changes only the setlist. To update both, start from the timeline."
+                        : "Both transitions use an automatic setlist preview. Insert changes only the setlist.", TextWrapping = TextWrapping.Wrap },
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { allSongs, favouritesFirst, skipRepeats } },
-                    list, intro, exit, progress,
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { left, right, stop, more } },
+                    list, compare, intro, exit, progress,
+                    new WrapPanel { ItemSpacing = 6, LineSpacing = 4, Children = { oldLeft, left, oldRight, right, stop, more } },
                     status, DialogButtons(dialog, "Cancel", insert)
                 }
             }
@@ -133,12 +189,12 @@ internal sealed partial class MainWindow
             if (cancel.IsCancellationRequested) return;
             var old = Choice();
             results.Add(trial);
-            results = [.. results.OrderByDescending(t => t.Score)
+            results = [.. results.OrderByDescending(t => t.Fit(baseline))
                 .ThenByDescending(t => _settings.PreferFavourites && favourites.Contains(t.Candidate.File))
                 .ThenBy(t => t.Candidate.Title, StringComparer.Ordinal).ThenBy(t => t.Candidate.Song)];
             updating = true;
             list.ItemsSource = results.Select(t =>
-                $"{t.Into.Score,3} → {t.Out.Score,3}   ·   {(t.Candidate.Bpm is double bpm ? $"{bpm:0.#} BPM" : "No grid")}  {t.Candidate.Key}   ·   {(favourites.Contains(t.Candidate.File) ? "★ " : "")}{t.Candidate.Title}   ·   Song {t.Candidate.Song}   {t.Candidate.Author}").ToArray();
+                $"{(t.HasInto ? t.Into.Score.ToString() : "—"),3} → {(t.HasOut ? t.Out.Score.ToString() : "—"),3}   ·   {(t.Candidate.Bpm is double bpm ? $"{bpm:0.#} BPM" : "No grid")}  {t.Candidate.Key}   ·   {(favourites.Contains(t.Candidate.File) ? "★ " : "")}{t.Candidate.Title}   ·   Song {t.Candidate.Song}   {t.Candidate.Author}").ToArray();
             list.SelectedIndex = old is not null && (session.Active || selected) ? results.IndexOf(old) : 0;
             updating = false;
             if (!ReferenceEquals(old, Choice())) Explain();
@@ -157,12 +213,16 @@ internal sealed partial class MainWindow
             {
                 await Task.Run(async () =>
                 {
-                    var a = setlist[index - 1];
-                    var b = setlist[index];
-                    if (a.Analysis is null) await Measure(a, false);
-                    if (b.Analysis is null) await Measure(b, false);
-                    var plans = BridgePlans.Prepare(_bridgePlans, setlist, index, options, gain);
-                    _bridgePlans = plans;
+                    if (a is { Analysis: null }) await Measure(a, false);
+                    if (b is { Analysis: null }) await Measure(b, false);
+                    BridgePlans? plans = null;
+                    if (!replace) _bridgePlans = plans = BridgePlans.Prepare(_bridgePlans, setlist, index, options, gain);
+                    else if (baseline == null)
+                    {
+                        if (setlist[index].Analysis == null) await Measure(setlist[index], false);
+                        baseline = original == null ? BridgeFinder.Build(setlist, index, options, gain, cancel)
+                            : BridgeFinder.Rate(setlist[index], index, original, options);
+                    }
                     IEnumerable<(string File, int Song)> Sort(List<(string File, int Song, double Cost)> entries) =>
                         entries.OrderBy(t => t.Cost).ThenByDescending(t => prefer && favourites.Contains(t.File))
                             .ThenBy(t => t.File, StringComparer.Ordinal).ThenBy(t => t.Song).Select(t => (t.File, t.Song));
@@ -173,6 +233,7 @@ internal sealed partial class MainWindow
                         files ??= [.. _browser.BridgeFiles(cancel).Distinct()];
                         var measured = new List<(string File, int Song, double Cost)>();
                         unknown.Clear();
+                        if (replace) considered.Add((next.Md5 ?? setlist[index].Analysis?.ContentId ?? MixFile.Md5Of(next.File), next.Song));
                         if (_settings.ExcludeRepeats)
                             foreach (var existing in setlist)
                                 considered.Add((existing.Md5 ?? existing.Analysis?.ContentId ?? MixFile.Md5Of(existing.File), existing.Song));
@@ -219,7 +280,8 @@ internal sealed partial class MainWindow
                             if (row.Song != 0 && row.Song != candidate.Song || !considered.Add((candidate.Md5, candidate.Song))) continue;
                             report.Report($"Checking both transitions…   {found + 1}   ·   {candidate.Title}");
                             await Measure(candidate, true);
-                            var trial = plans.Evaluate(candidate, cancel);
+                            var trial = plans != null ? plans.Evaluate(candidate, cancel) :
+                                BridgeFinder.Replace(setlist, index, candidate, options, gain, original, colours, cancel);
                             await Avalonia.Threading.Dispatcher.UIThread.InvokeAsync(() => ShowResult(trial));
                             found++;
                         }

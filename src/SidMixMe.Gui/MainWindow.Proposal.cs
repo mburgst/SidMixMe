@@ -111,6 +111,9 @@ internal sealed partial class MainWindow
         }
         else Row("Protected tunes", $"{a.Locked}", $"{b.Locked}");
         string difference = TargetDifference(b.Duration, result.After.Options!);
+        var goal = result.After.Options!.Energy;
+        var chart = new EnergyChart { Name = "ProposedEnergy", Height = 38, IsVisible = goal != null };
+        if (goal != null) chart.Show(goal, result.After.Clips);
         var status = new TextBlock { Name = "DraftStatus", TextTrimming = TextTrimming.CharacterEllipsis };
         session.Status = text => status.Text = text;
         var current = new Button { Content = "Hear current" };
@@ -145,18 +148,20 @@ internal sealed partial class MainWindow
         proposed.Click += (_, _) => Hear(result.After);
         stop.Click += (_, _) => session.Stop();
         use.Click += (_, _) => dialog.Close(true);
-        dialog.Content = new StackPanel
+        dialog.Content = new ScrollViewer { Content = new StackPanel
         {
-            Margin = new Thickness(16), Spacing = 10, Children =
+            Margin = new Thickness(16), Spacing = 7, Children =
             {
                 new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
                 grid,
+                new TextBlock { Text = $"Energy   ·   {EnergyName(goal)} goal (dashed) and estimated tune activity", IsVisible = goal != null },
+                chart,
                 new TextBlock { Text = difference.TrimStart(' ', '·'), IsVisible = difference != "", TextWrapping = TextWrapping.Wrap },
                 list,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { current, proposed, stop } },
                 status, DialogButtons(dialog, "Cancel", use)
             }
-        };
+        } };
         return await dialog.ShowDialog<bool>(this);
     }
 }

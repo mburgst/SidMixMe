@@ -9,6 +9,7 @@ using SidMixMe.Sid;
 //    or: SidMixMe.Checks --mix             the time line, with tunes made here
 //    or: SidMixMe.Checks --gui folder [a.sid b.sid]   the window, with pictures in the folder
 //    or: SidMixMe.Checks --time tune.sid   how fast it renders
+//    or: SidMixMe.Checks --benchmark       synthetic analysis and PCM comparison
 //    or: SidMixMe.Checks --audio tune.sid  the audio device, starting and stopping
 //    or: SidMixMe.Checks --analyse tune.sid ...
 //    or: SidMixMe.Checks --wav tune.sid output-folder [seconds]
@@ -20,6 +21,8 @@ if (args is ["--review", ..])
     return CheckRun.Review(args);
 
 const int Rate = 44100;
+if (args is ["--benchmark"])
+    return await PerformanceChecks.Run();
 if (args is ["--wav", ..])
 {
     SidRecording tune = SidRecording.Record(File.ReadAllBytes(args[1]), 0, args.Length > 3 ? double.Parse(args[3]) : 20, C64Roms.None);

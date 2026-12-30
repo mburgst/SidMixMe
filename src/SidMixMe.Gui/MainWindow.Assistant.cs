@@ -22,6 +22,8 @@ internal sealed partial class MainWindow
             Height = Math.Min(158, ClientSize.Height - 325)
         };
         var detail = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 38, Name = "ChoiceReason" };
+        var current = choices.FirstOrDefault(c => c.Settings == null);
+        var recommended = choices.MaxBy(c => c.Rating.Score);
         var status = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis, Foreground = Brush.Parse(Colours.Soft) };
         var bridge = new Button { Content = "Find bridge…" };
         var listen = new Button { Content = "Loop", Name = "ChoiceListen" };
@@ -46,7 +48,10 @@ internal sealed partial class MainWindow
             listen.Content = "Loop";
             apply.IsEnabled = listen.IsEnabled = false;
             if (list.SelectedItem is not TransitionChoice choice) return;
-            detail.Text = choice.Rating.Reason;
+            int change = choice.Rating.Score - (current?.Rating.Score ?? 0);
+            string label = choice == recommended ? "Best score" : choice.Name;
+            string difference = choice == current ? "" : $"  ({change:+0;-0;0} vs current)";
+            detail.Text = $"{label}{difference}   ·   {choice.Rating.Reason}";
             detail.Foreground = Brush.Parse(choice.Pair.HasIssue ? Colours.Warning : Colours.Text);
             apply.IsEnabled = choice.Settings != null;
             var (from, to) = ReviewRange(choice.Pair, 4, 4);
@@ -85,20 +90,20 @@ internal sealed partial class MainWindow
             find = true;
             dialog.Close();
         };
-        dialog.Content = new StackPanel
+        dialog.Content = new ScrollViewer { Content = new StackPanel
         {
             Margin = new Thickness(16), Spacing = 9, Children =
             {
                 new TextBlock { Text = $"{pair.From.Title}  →  {pair.To.Title}", TextTrimming = TextTrimming.CharacterEllipsis,
                     FontWeight = FontWeight.SemiBold },
-                new TextBlock { Text = "Current mix and available alternatives, ranked by fit. Apply changes one transition.",
+                new TextBlock { Text = "Compare estimates for the actual overlap. Apply changes only this transition.",
                     TextWrapping = TextWrapping.Wrap },
                 list, detail, status,
                 new TextBlock { Text = why, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
                 DialogButtons(dialog, "Cancel", bridge, listen, apply)
             }
-        };
-        list.SelectedIndex = choices.Count > 1 ? 1 : 0;
+        } };
+        list.SelectedItem = recommended;
         try { await dialog.ShowDialog(owner); }
         finally { session.Stop(); Prioritize(); }
         if (find && neighbour != null)

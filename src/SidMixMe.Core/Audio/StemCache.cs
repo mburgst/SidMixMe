@@ -55,7 +55,7 @@ internal sealed class StemCache(string folder, Func<string, bool> inUse)
         {
             if (!Directory.Exists(folder))
                 return 0;
-            FileInfo[] files = new DirectoryInfo(folder).GetFiles("*.stems");
+            FileInfo[] files = [.. new DirectoryInfo(folder).EnumerateFiles().Where(f => f.Extension is ".stems" or ".sidrec")];
             bytes = files.Sum(f => f.Length);
             if (bytes <= limit)
                 return bytes;

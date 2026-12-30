@@ -94,7 +94,17 @@ internal static class AnalysisChecks
         TuneAnalysis initial;
         using (var facts = new TuneFacts(stems, (_, _) => 12, default))
         {
-            var both = await Task.WhenAll(facts.Analyse(file, 1, 12, sound), facts.Analyse(file, 1, 12, sound));
+            TuneAnalysis? quick = null;
+            bool published = false;
+            void Early(TuneAnalysis grid)
+            {
+                quick = grid;
+                published = facts.Get(file, 1) == new TuneFact(grid.Bpm, grid.Key);
+            }
+            var both = await Task.WhenAll(facts.Analyse(file, 1, 12, sound, Early), facts.Analyse(file, 1, 12, sound, Early));
+            check("browser and setlist share the register grid before the full measurement",
+                published && quick is { ContentId: not null, Loudness: null, Sections: null } &&
+                quick.ContentId == both[0].ContentId && quick.Bpm == both[0].Bpm && both[0].Loudness is not null);
             initial = both[0];
             check("one detailed analysis including sections shared by duplicate requests", ReferenceEquals(initial, both[1])
                 && initial.Sections?.At(5) is { Stable: true }
@@ -110,7 +120,9 @@ internal static class AnalysisChecks
         using var again = new TuneFacts(stems, (_, _) => 12, default);
         check("cached browser results available before any page is requested",
             SpinWait.SpinUntil(() => again.Get(file)?.Bpm == initial.Bpm, TimeSpan.FromSeconds(15)));
-        var cached = await again.Analyse(file, 1, 12, sound);
+        bool intermediate = false;
+        var cached = await again.Analyse(file, 1, 12, sound, _ => intermediate = true);
+        check("a cached full measurement skips the preliminary result", !intermediate);
         check("persistent results survive a damaged entry and need no rewrite", initial == cached && new FileInfo(cache).Length == size);
         var shorter = await again.Analyse(file, 1, 6, sound);
         var changed = await again.Analyse(file, 1, 12, sound with { Chip = ChipChoice.Mos6581 });

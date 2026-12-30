@@ -9,7 +9,7 @@ using SidMixMe.Sid;
 namespace SidMixMe.Gui;
 
 /// <summary>The open mix with its selection, undo and sound. Used on the UI thread only.</summary>
-internal sealed class MixDocument : IDisposable
+internal sealed partial class MixDocument : IDisposable
 {
     private const double DefaultSeconds = 180;
 
@@ -153,6 +153,7 @@ internal sealed class MixDocument : IDisposable
     /// <summary>To be called after each step.</summary>
     public void Touch()
     {
+        Mix.FollowMarkers();
         _snapshot = null;
         RefreshPlan();
     }
@@ -169,6 +170,7 @@ internal sealed class MixDocument : IDisposable
     {
         if (_before is null)
             return;
+        Mix.FollowMarkers();
         _snapshot = Mix.ToJson();
         if (_before != _snapshot)
         {
@@ -373,7 +375,7 @@ internal sealed class MixDocument : IDisposable
         }, copies.Length > 1 ? "Add block to timeline" : "Add to timeline");
         Select(copies[0]);
         foreach (Clip clip in copies)
-            if (clip.Bpm is null && clip.Key is null) _ = Analyse(clip, newSong: true);
+            if (clip.Analysis is null) _ = Analyse(clip, newSong: true);
     }
 
     /// <summary>Makes a finished mix of the setlist in place of the one there is. That is one step to undo.</summary>
@@ -422,7 +424,9 @@ internal sealed class MixDocument : IDisposable
         Player.Stop();
         Edit(() =>
         {
+            var previous = Mix.Clips;
             Mix.Clips = clips;
+            Mix.FollowMarkers(previous);
             Mix.AppliedSetlist = SetlistState.Capture(Mix);
         }, update ? "Update mix" : "Build mix");
         Select(null);
@@ -451,11 +455,16 @@ internal sealed class MixDocument : IDisposable
     });
 
     private readonly record struct Source(string File, int Song, double Length, ChipSound? Sound, string? Md5);
-    private readonly Dictionary<Source, Task<TuneAnalysis>> _analysis = [];
-    private readonly SemaphoreSlim _analysisSlots = new(2);
+    private sealed record PendingAnalysis(Task<TuneAnalysis> Grid, Task<TuneAnalysis> Details);
+    private readonly Dictionary<Source, PendingAnalysis> _analysis = [];
+    // At most two full measurements and two recordings ahead of them. A large
+    // drop must not keep an entire folder of unmeasured recordings alive.
+    private readonly SemaphoreSlim _analysisSlots = new(4);
     private static Source AnalysisKey(Clip clip) => new(clip.File, clip.Song, clip.Length, clip.Sound?.Reduced, clip.Md5);
 
     public bool IsAnalysing(Clip clip) => clip.Analysis is null && _analysis.ContainsKey(AnalysisKey(clip));
+    public bool HasQuickResult(Clip clip) => clip.Analysis is null &&
+        _analysis.TryGetValue(AnalysisKey(clip), out var work) && work.Grid.IsCompletedSuccessfully;
 
     public Task MeasureGrid(Clip clip) => Analyse(clip);
 
@@ -479,12 +488,13 @@ internal sealed class MixDocument : IDisposable
         }
     }
 
-    private async Task<TuneAnalysis> FindTempo(Source key)
+    private async Task<TuneAnalysis> FindTempo(Source key, TaskCompletionSource<TuneAnalysis> grid)
     {
         await _analysisSlots.WaitAsync(_closing.Token).ConfigureAwait(false);
         try
         {
-            return await Task.Run(() => Facts.Analyse(key.File, key.Song, key.Length, key.Sound), _closing.Token).ConfigureAwait(false);
+            return await Task.Run(() => Facts.Analyse(key.File, key.Song, key.Length, key.Sound,
+                result => grid.TrySetResult(result)), _closing.Token).ConfigureAwait(false);
         }
         finally { _analysisSlots.Release(); }
     }
@@ -494,21 +504,26 @@ internal sealed class MixDocument : IDisposable
     {
         var key = AnalysisKey(clip);
         bool notify = false;
-        if (!_analysis.TryGetValue(key, out Task<TuneAnalysis>? work))
-            _analysis[key] = work = FindTempo(key);
-        try
+        if (!_analysis.TryGetValue(key, out var work))
         {
-            TuneAnalysis found = await work;
+            var grid = new TaskCompletionSource<TuneAnalysis>(TaskCreationOptions.RunContinuationsAsynchronously);
+            _analysis[key] = work = new(grid.Task, FindTempo(key, grid));
+        }
+
+        void Accept(TuneAnalysis found, bool final, TuneAnalysis? early = null)
+        {
             if (_closing.IsCancellationRequested) return;
             // Undo may replace the object. A new song or a beat tapped in the meantime takes precedence.
             if (Mix.Tunes.FirstOrDefault(c => c.Id == clip.Id && AnalysisKey(c) == key) is not { } current)
                 return;
-            TuneAnalysis? old = current.Analysis;
-            if (old == found) return;
+            if (!final && (factsOnly || current.Analysis is not null)) return;
+            if (current.Analysis == found) return;
+            TuneAnalysis? old = current.Analysis ?? early;
             notify = true;
             bool clean = !IsModified;
             var before = (current.Bpm, current.FirstBeat, current.Key, current.Tuning);
-            current.Analysis = found;
+            // Only a complete measurement may be used for levelling and smart transitions.
+            if (final) current.Analysis = found;
             if (factsOnly) return;
             if (newSong && !current.GridByHand && current.Bpm is null && found.ContentId is { } hash
                 && _settings.Grids.TryGetValue(SavedGrid.Key(hash, current.Song), out var saved))
@@ -521,6 +536,18 @@ internal sealed class MixDocument : IDisposable
             _snapshot = null;
             if (clean) _saved = Snapshot;
             if (Mix.Clips.Contains(current) && !_settle.IsEnabled) _settle.Start();
+        }
+        try
+        {
+            TuneAnalysis? early = null;
+            // A warm full cache needs no intermediate notification.
+            if (!work.Details.IsCompleted && await Task.WhenAny(work.Grid, work.Details) == work.Grid)
+            {
+                early = await work.Grid;
+                Accept(early, false);
+                if (notify) Changed?.Invoke();
+            }
+            Accept(await work.Details, true, early);
         }
         catch (OperationCanceledException)
         {
@@ -567,14 +594,21 @@ internal sealed class MixDocument : IDisposable
     /// <summary>Gives a clip the tempo its leader has where this one starts, and puts beat on beat.</summary>
     public void MatchLeader(Clip clip)
     {
+        if (clip.ProtectTempo || Blend.Protected(Mix).Contains(clip))
+        {
+            Failed?.Invoke("Tempo is protected. Open Tempo assistant or unlock the tune first.");
+            return;
+        }
         if (clip.Bpm is not double own || Leader(clip) is not { Bpm: double bpm } leader)
             return;
         var time = new TimeMap(leader.Speed, leader.Tempo);
         double heard = time.ToHeard(leader.In) + clip.Start - leader.Start;
         double speed = Beats.Fold(bpm * time.TempoAt(Math.Clamp(time.ToArranged(heard), leader.In, leader.Out)) / own);
+        speed = Blend.LimitedSpeed(clip, speed, Options.Blend);
         Edit(() =>
         {
             (clip.Speed, clip.SpeedByHand) = (speed, false);
+            clip.SpeedFromLeader = speed != 1;
             if (clip.FadeIn is null)
                 clip.Start = Math.Max(0, Beats.Align(clip, clip.Start, leader) ?? clip.Start);
             Blend.Again(Mix, clip, Options.Blend);
@@ -706,6 +740,9 @@ internal sealed class MixDocument : IDisposable
             (rest.Start, rest.In, rest.FadeIn) = (PlaceOf(clip, at), at, null);
             (clip.Out, clip.FadeOut) = (at, null);
             Mix.Clips.Insert(Mix.Clips.IndexOf(clip) + 1, rest);
+            for (int i = 0; i < Mix.Markers.Count; i++)
+                if (Mix.Markers[i].Anchor is { } link && link.ClipId == clip.Id && link.Position(clip) >= at)
+                    Mix.Markers[i] = Mix.Markers[i] with { Anchor = link with { ClipId = rest.Id } };
         });
         Select(rest);
     }

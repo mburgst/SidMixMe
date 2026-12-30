@@ -86,15 +86,9 @@ public sealed class SidRecording
     /// <summary>Renders the voices of a mask (bit 0 is voice 1) of one chip.</summary>
     public short[] Render(int chip, uint voices, int sampleRate, CancellationToken cancel = default)
     {
-        long progress = 0;
-        return RenderWithProgress(chip, voices, sampleRate, ref progress, cancel);
-    }
-
-    internal short[] RenderWithProgress(int chip, uint voices, int sampleRate, ref long progress, CancellationToken cancel)
-    {
         cancel.ThrowIfCancellationRequested();
         short[] samples = NewBuffer(sampleRate);
-        int count = ManagedChip.Render(this, chip, voices, sampleRate, samples, ref progress, cancel);
+        int count = new ManagedChip.Reader(this, chip, voices, sampleRate).Read(samples, cancel);
         Array.Resize(ref samples, count);
         return samples;
     }

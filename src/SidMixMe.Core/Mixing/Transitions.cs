@@ -8,11 +8,21 @@ public enum TransitionKind { Matched, Faded, Sequential, Manual, HardCut }
 public enum FadeCause { MissingBeat, TempoLimit, ManualTempo, NoGlideRoom, ByChoice, UncertainBeat, LargeGap }
 
 /// <summary>Why a timed fade was drawn. Keep this with the fade when project defaults change.</summary>
-public sealed record TimedFade(FadeCause Cause, int Bars, int MaxTempoPercent)
+public sealed record TimedFade(FadeCause Cause, int Bars, int MaxTempoPercent, int? ExitLimit = null, int? EntryLimit = null)
 {
+    // Per-tune overrides at the time of the fade. Zero means protected and -1 unlimited.
+    internal string Limits()
+    {
+        string Label(int? value) => (value ?? (MaxTempoPercent > 0 ? MaxTempoPercent : -1)) switch
+        { -1 => "unlimited", 0 => "protected", int percent => $"±{percent}%" };
+        string left = Label(ExitLimit), right = Label(EntryLimit);
+        return left == right ? left : $"{left} → {right}";
+    }
+
     [JsonIgnore]
     internal bool IsValid => Enum.IsDefined(Cause) && Bars is > 0 and <= int.MaxValue / 4
-        && MaxTempoPercent is >= 0 and < 100 && (MaxTempoPercent > 0 || Cause is FadeCause.MissingBeat or FadeCause.ByChoice
+        && ExitLimit is not (< -1 or >= 100) && EntryLimit is not (< -1 or >= 100)
+        && MaxTempoPercent is >= 0 and < 100 && (MaxTempoPercent > 0 || ExitLimit >= 0 || EntryLimit >= 0 || Cause is FadeCause.MissingBeat or FadeCause.ByChoice
             or FadeCause.UncertainBeat or FadeCause.LargeGap);
 }
 
@@ -34,13 +44,9 @@ public static partial class Blend
         return result;
     }
 
-    // Same ordering and rating inputs as Transitions, without building
-    // time maps and explanations for every other pair in a long set.
-    internal static (TransitionInfo Into, TransitionInfo Out) BridgeTransitions(Mix mix, int index)
-    {
-        List<Clip> order = InOrder(mix);
-        return (Describe(order[index - 1], order[index]), Describe(order[index], order[index + 1]));
-    }
+    // The bridge planner already has the clips in playback order.
+    internal static TransitionRating Edge(Clip old, Clip next, AutoMixOptions options) =>
+        AutoMix.Rate(Describe(old, next), options);
 
     private static TransitionInfo Describe(Clip old, Clip next)
     {
@@ -76,7 +82,7 @@ public static partial class Blend
     private static string CutReason(Clip old, Clip next)
     {
         double bar = BeatsPerBar * 60 / old.Bpm!.Value;
-        if (old.CuePoints.Any(c => c >= (old.In + old.Out) / 2 && c < old.Out && c + bar > old.Out))
+        if (old.TransitionCue(false, (old.In + old.Out) / 2, old.Out) + bar > old.Out)
             return "The exit cue leaves less than one bar.";
         if (old.Out - old.In < 2 * bar || next.Out - next.In < 2 * BeatsPerBar * 60 / next.Bpm!.Value)
             return "Too little room for a full bar.";
@@ -93,9 +99,9 @@ public static partial class Blend
 
     private static string Reason(Clip old, Clip next, TimedFade fade) => fade.Cause switch
     {
-        FadeCause.TempoLimit => $"No common tempo within ±{fade.MaxTempoPercent}% of both original tempos.",
-        FadeCause.ManualTempo => $"The manual tempo lies outside ±{fade.MaxTempoPercent}%.",
-        FadeCause.NoGlideRoom => $"Too little room to glide within ±{fade.MaxTempoPercent}%.",
+        FadeCause.TempoLimit => $"No common tempo within {fade.Limits()}. Try a bridge tune or a free fade.",
+        FadeCause.ManualTempo => $"The manual tempo lies outside {fade.Limits()}. Check the base tempo and curve.",
+        FadeCause.NoGlideRoom => $"Too little room to glide within {fade.Limits()}. Try fewer bars.",
         FadeCause.UncertainBeat => "Uncertain beat grid. Check the beat before synchronising.",
         FadeCause.LargeGap => "Widely different tempos. A short free fade keeps both speeds.",
         _ => MissingBeat(old, next) ?? "No steady beat when this fade was made. Try blending again."

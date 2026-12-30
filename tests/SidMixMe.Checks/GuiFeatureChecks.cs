@@ -106,6 +106,12 @@ internal static partial class GuiChecks
         cache.SelectedIndex = 1;
         Check("changing the cache limit takes immediate effect", document.Stems.CacheBytes == 5L << 30);
         cache.SelectedIndex = 3;
+        var profile = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "RenderProfile");
+        var previousProfile = document.Stems.Profile;
+        profile.SelectedItem = RenderProfile.Live;
+        Check("render profile changes immediately in the audio panel", profile.ItemCount == 4 &&
+            document.Stems.Profile == RenderProfile.Live && profile.Bounds.Width > 0);
+        profile.SelectedItem = previousProfile;
         audio.Close();
         Check("the quality labels distinguish preview, final and failed renders",
             MainWindow.RenderLabel(new ClipSound(null, false, false, 0.5, null)).StartsWith("Rendering")

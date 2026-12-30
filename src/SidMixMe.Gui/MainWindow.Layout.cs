@@ -87,6 +87,7 @@ internal sealed partial class MainWindow
     {
         string full = Tempo(clip, clip.Speed);
         SpeedText.Text = _compact && clip.Bpm is double bpm ? $"{bpm * clip.Speed:F1} BPM" : full;
-        ToolTip.SetTip(SpeedText, full);
+        ToolTip.SetTip(SpeedText, clip.ProtectTempo ? $"{full} · Original tempo protected" : full);
+        TempoAssistantButton.Content = clip.ProtectTempo ? "Protected" : "Tempo…";
     }
 }

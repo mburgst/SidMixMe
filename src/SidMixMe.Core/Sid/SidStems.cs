@@ -1,3 +1,4 @@
+using SidMixMe.Audio;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;
@@ -18,7 +19,12 @@ public static class SidStems
     /// <param name="live">Is given the tracks while they grow, for an unarranged tune.</param>
     public static StemData Render(SidRecording recording, int sampleRate,
         Func<SidRecording, int?, SidRecording>? arrange, Func<int, bool>? hasOwnLoop, Action<double>? progress, CancellationToken cancel,
-        Action<LiveStems>? live = null)
+        Action<LiveStems>? live = null) =>
+        Render(recording, sampleRate, arrange, hasOwnLoop, progress, cancel, live, RenderPool.Default);
+
+    internal static StemData Render(SidRecording recording, int sampleRate,
+        Func<SidRecording, int?, SidRecording>? arrange, Func<int, bool>? hasOwnLoop, Action<double>? progress,
+        CancellationToken cancel, Action<LiveStems>? live, RenderBudget budget)
     {
         const int PerChip = Clip.TracksPerChip, Rest = PerChip - 1;
         const uint All = 7;
@@ -81,20 +87,31 @@ public static class SidStems
             }, null, 100, 100);
             try
             {
-                OnOwnThreads(jobs.Count, cancel, i =>
+                var readers = new ManagedChip.Reader?[jobs.Count];
+                RenderPool.Run(jobs.Count, budget, cancel, i =>
                 {
+                    cancel.ThrowIfCancellationRequested();
                     var job = jobs[i];
                     if (job.Voices == 0)
                     {
                         Volatile.Write(ref done[i], long.MaxValue / jobs.Count);
                         if (growing is not null)
                             growing.Lengths[i] = int.MaxValue;
-                        return;
+                        return false;
                     }
+                    var reader = readers[i] ??= new ManagedChip.Reader(job.Source, job.Track / PerChip, job.Voices, sampleRate);
+                    ref short[] samples = ref (job.Plain ? plain : looped)[job.Track];
+                    samples ??= job.Source.NewBuffer(sampleRate);
+                    int at = (int)done[i];
+                    int length = Math.Min(8192, samples.Length - at);
+                    int count = reader.Read(samples.AsSpan(at, length), cancel);
+                    Volatile.Write(ref done[i], at + count);
+                    if (count == length && at + count < samples.Length) return true;
                     if (growing is not null)
-                        growing.Lengths[i] = ManagedChip.Render(job.Source, job.Track / PerChip, job.Voices, sampleRate, growing.Tracks[job.Track], ref done[i], cancel);
+                        growing.Lengths[i] = at + count;
                     else
-                        (job.Plain ? plain : looped)[job.Track] = job.Source.RenderWithProgress(job.Track / PerChip, job.Voices, sampleRate, ref done[i], cancel);
+                        Array.Resize(ref samples, at + count);
+                    return false;
                 });
             }
             finally
@@ -116,32 +133,6 @@ public static class SidStems
                 return false;
         }
         return true;
-    }
-
-    private static readonly SemaphoreSlim Cores = new(Math.Max(1, Environment.ProcessorCount - 2));
-
-    /// <summary>
-    /// Runs minutes of computing beside the thread pool, which the search and everything
-    /// else in the program needs, and below the priority of the user interface.
-    /// </summary>
-    private static void OnOwnThreads(int count, CancellationToken cancel, Action<int> work)
-    {
-        var errors = new System.Collections.Concurrent.ConcurrentQueue<Exception>();
-        Thread[] threads = [.. Enumerable.Range(0, count).Select(i => new Thread(() =>
-        {
-            try
-            {
-                Cores.Wait(cancel);
-                try { work(i); }
-                finally { Cores.Release(); }
-            }
-            catch (Exception e) { errors.Enqueue(e); }
-        }) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "Rendering" })];
-        foreach (Thread thread in threads) thread.Start();
-        foreach (Thread thread in threads) thread.Join();
-        cancel.ThrowIfCancellationRequested();
-        if (errors.TryDequeue(out Exception? first))
-            throw new InvalidOperationException(first.Message, first);
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double, int, SoundEngine), double> Rates = new();

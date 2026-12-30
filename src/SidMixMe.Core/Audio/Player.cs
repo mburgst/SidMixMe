@@ -37,6 +37,7 @@ public sealed class Player : IDisposable
     private int _scanning;
     private volatile bool _waiting;
     private volatile int _underruns, _reopened;
+    private long _pressureUntil;
     private readonly AutoResetEvent _wake = new(false);
     private readonly PlaybackBuffer _buffer = new(ChunkFrames);
     private Request? _request;
@@ -82,6 +83,9 @@ public sealed class Player : IDisposable
 
     /// <summary>How often the device asked for sound that was not ready, across all devices.</summary>
     public int Underruns => _underruns;
+
+    /// <summary>Hold the warning across UI polls and allow time for the queue to recover.</summary>
+    public bool BufferLow => (_playing || _auditioning) && _milliseconds() < Interlocked.Read(ref _pressureUntil);
 
     /// <summary>Successful reconnects, including changes of output during playback.</summary>
     public int Reopened => _reopened;
@@ -269,7 +273,10 @@ public sealed class Player : IDisposable
                 // Compare the consumer clock, even when a callback ran during Fill.
                 // Preview emulation cannot seek backwards. Keep the queue itself
                 // across every reconnect, including a failure on the first Start.
-                long heard = next - audio.Queued;
+                int queued = audio.Queued;
+                long heard = next - queued;
+                if (!start && queued < SampleRate * _bufferMilliseconds / 4000)
+                    Interlocked.Exchange(ref _pressureUntil, now + 3000);
                 if (heard != lastHeard)
                     (lastHeard, movedAt) = (heard, now);
                 string requested = _deviceId;
@@ -301,7 +308,9 @@ public sealed class Player : IDisposable
                     start = reconnect = _waiting = false;
                     movedAt = _milliseconds();
                 }
-                _underruns = audio.Underruns;
+                int underruns = audio.Underruns;
+                if (underruns > _underruns) Interlocked.Exchange(ref _pressureUntil, now + 3000);
+                _underruns = underruns;
                 if (_playing)
                 {
                     if (UpdatePosition() >= (preview?.Plan ?? _plan).Length * SampleRate)

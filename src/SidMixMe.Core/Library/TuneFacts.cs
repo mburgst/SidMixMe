@@ -25,6 +25,7 @@ public sealed class TuneFacts : IDisposable
     private readonly ConcurrentDictionary<string, Songs> _songs = new();
     private readonly Func<byte[], int, double> _length;
     private readonly StemService _stems;
+    private readonly SemaphoreSlim _details = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 2));
     private readonly CancellationTokenSource _stop;
     private readonly AutoResetEvent _wake = new(false);
     private readonly Thread _thread;
@@ -99,13 +100,14 @@ public sealed class TuneFacts : IDisposable
 
     /// <summary>Run off the UI thread. Always identify the current bytes, including
     /// replacements with identical names, sizes and timestamps.</summary>
-    internal Task<TuneAnalysis> Analyse(string file, int song, double length, ChipSound? sound) =>
-        Read(file, song, length, sound?.Reduced, false)!;
+    internal Task<TuneAnalysis> Analyse(string file, int song, double length, ChipSound? sound,
+        Action<TuneAnalysis>? gridReady = null) =>
+        Read(file, song, length, sound?.Reduced, false, gridReady: gridReady)!;
 
     internal Task<TuneAnalysis> GridFor(string file, int song) => Read(file, song, null, null, false)!;
 
     private Task<TuneAnalysis>? Read(string file, int song, double? length, ChipSound? sound, bool cachedOnly,
-        byte[]? provided = null, Action? scanned = null)
+        byte[]? provided = null, Action? scanned = null, Action<TuneAnalysis>? gridReady = null)
     {
         _stop.Token.ThrowIfCancellationRequested();
         byte[] data = provided ?? StemService.ReadSid(file);
@@ -132,8 +134,13 @@ public sealed class TuneFacts : IDisposable
         async Task<TuneAnalysis> FindFull()
         {
             TuneAnalysis beat = await _cache.Find(file, grid, FindGrid).ConfigureAwait(false);
+            _stop.Token.ThrowIfCancellationRequested();
+            PublishFact(beat);
+            gridReady?.Invoke(beat);
             SidRecording source = await recording.Value.ConfigureAwait(false);
-            return beat.Measure(source.With(sound), _stop.Token);
+            await _details.WaitAsync(_stop.Token).ConfigureAwait(false);
+            try { return beat.Measure(source.With(sound), _stop.Token); }
+            finally { _details.Release(); }
         }
 
         async Task<TuneAnalysis> Publish()
@@ -141,13 +148,18 @@ public sealed class TuneFacts : IDisposable
             TuneAnalysis result = length is null
                 ? await _cache.Find(file, grid, FindGrid).ConfigureAwait(false)
                 : await _cache.Find(file, new(hash, song, seconds, true, sound), FindFull).ConfigureAwait(false);
+            PublishFact(result);
+            return result;
+        }
+
+        void PublishFact(TuneAnalysis result)
+        {
             var fact = new TuneFact(result.Bpm, result.Key);
             if (index.Known.GetValueOrDefault(song) != fact)
             {
                 index.Known[song] = fact;
                 Found?.Invoke(file);
             }
-            return result;
         }
         return Publish();
     }

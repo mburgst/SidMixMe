@@ -53,6 +53,7 @@ internal static partial class GuiChecks
             && document.Mix.Setlist[2].Id == ids[1] && document.Mix.Clips.Count == timeline);
         document.Undo();
         Check("one undo removes the bridge", ids.SequenceEqual(document.Mix.Setlist.Select(c => c.Id)));
+        PlanningFeatures58(document);
 
         string missing = Path.Combine(_folder, "moved.sid");
         string expected = MixFile.Md5Of(File.ReadAllBytes(fixture));

@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace SidMixMe.Gui;
 
-internal sealed class Settings
+internal sealed partial class Settings
 {
     public string? HvscFolder { get; set; }
     public List<string> Folders { get; set; } = [];
@@ -59,6 +59,7 @@ internal sealed class Settings
 
     /// <summary>The sound tunes begin with; null is the usual one.</summary>
     public Mixing.ChipSound? NewTunes { get; set; }
+    public List<Mixing.AutomationPattern> Patterns { get; set; } = [];
 
     [System.Text.Json.Serialization.JsonIgnore]
     public Mixing.AutoMixOptions Defaults
@@ -80,6 +81,7 @@ internal sealed class Settings
         if (!settings.Defaults.IsValid)
             settings.Defaults = new();
         settings.Folders ??= [];
+        settings.Patterns = [.. (settings.Patterns ?? []).Where(p => p is { Valid: true }).Take(128)];
         settings.Grids ??= new();
         settings.HotCues ??= new();
         foreach (var (key, cues) in settings.HotCues)

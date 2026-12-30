@@ -88,6 +88,14 @@ internal sealed partial class MainWindow
             Name = "MarkerColour", Width = 110, ItemsSource = Colours.Tunes.Select(c => c.Name).ToArray(), SelectedIndex = markers.Count % Colours.Tunes.Length
         };
         var add = new Button { Content = "Add" };
+        var clips = mix.Clips.OrderBy(c => c.Start).ToList();
+        var anchor = new ComboBox
+        {
+            Name = "MarkerAnchor", Width = 370,
+            ItemsSource = clips.Select((c, i) => $"{i + 1}.  {Time(c.Start)}  ·  {c.Title}").Prepend("Project time (fixed)").ToArray()
+        };
+        anchor.SelectedIndex = 0;
+        ToolTip.SetTip(anchor, "A marker inside a tune follows the same note through moves, loops and tempo edits.");
         var change = new Button { Content = "Update" };
         var remove = new Button { Content = "Remove" };
         var useFrom = new Button { Content = "Set start" };
@@ -102,12 +110,15 @@ internal sealed partial class MainWindow
             title.Text = mark.Name;
             position.Text = Time(mark.At);
             colour.SelectedIndex = mark.Colour;
+            anchor.SelectedIndex = clips.FindIndex(c => c.Id == mark.Anchor?.ClipId) + 1;
         }
         void Reload(int selection)
         {
             rows.ItemsSource = markers.Select(m => Row(
                 new Border { Background = Colours.Tunes[m.Colour].Wave, Width = 10, Height = 14 },
-                Label(Time(m.At)), new TextBlock { Width = 390, Text = m.Name, TextTrimming = TextTrimming.CharacterEllipsis })).ToArray();
+                Label(Time(m.At)), new TextBlock { Width = 390,
+                    Text = m.Anchor is null ? m.Name : $"{m.Name}  ·  follows #{clips.FindIndex(c => c.Id == m.Anchor.ClipId) + 1}",
+                    TextTrimming = TextTrimming.CharacterEllipsis })).ToArray();
             rows.SelectedIndex = selection;
             if (selection >= 0) rows.ScrollIntoView(selection);
             Selected();
@@ -120,6 +131,18 @@ internal sealed partial class MainWindow
             if (!Read(position, out double when) || when > length + 0.00051) { Warn("Choose a position within the mix."); return; }
             var marker = new MixMarker(Math.Min(when, length), name, Math.Max(0, colour.SelectedIndex));
             int index = replace ? rows.SelectedIndex : -1;
+            if (anchor.SelectedIndex > 0)
+            {
+                var clip = clips[anchor.SelectedIndex - 1];
+                var time = new TimeMap(clip.Speed, clip.Tempo);
+                double end = clip.Start + time.ToHeard(clip.Out) - time.ToHeard(clip.In);
+                if (when < clip.Start - 0.00051 || when > end + 0.00051)
+                { Warn($"Choose a position inside this tune ({Time(clip.Start)} – {Time(end)})."); return; }
+                var link = index >= 0 && Time(markers[index].At) == Time(when) && markers[index].Anchor?.ClipId == clip.Id
+                    ? markers[index].Anchor
+                    : MarkerAnchor.At(clip, Math.Clamp(time.ToArranged(when - clip.Start + time.ToHeard(clip.In)), clip.In, clip.Out));
+                marker = marker with { Anchor = link };
+            }
             if (markers.Where((_, i) => i != index).Any(m => Time(m.At) == Time(marker.At)))
             { Warn("A marker already exists here. Select it and choose Update."); return; }
             if (index >= 0) markers.RemoveAt(index);
@@ -167,6 +190,7 @@ internal sealed partial class MainWindow
                 Label("Shift-drag the ruler or enter minutes:seconds. Export can use this range."),
                 Row(Label("Start"), from, Label("End"), to, clear),
                 rows, Row(Label("At"), position, title, colour, add),
+                Row(Label("Follow"), anchor),
                 Row(change, remove, jump, useFrom, useTo),
                 new TextBlock { Text = "Add or update a marker, then apply. Ctrl+, and Ctrl+. jump between markers.", TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft), FontSize = 12 },
                 error, DialogButtons(dialog, "Cancel", loop, apply)

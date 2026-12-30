@@ -157,6 +157,17 @@ public sealed class Clip
 
     /// <summary>Somebody has chosen the speed; blending leaves it alone then.</summary>
     public bool SpeedByHand { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool SpeedFromLeader { get; set; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool ProtectTempo { get; set; }
+
+    /// <summary>Maximum automatic deviation in percent. Null follows the project, zero removes the limit.</summary>
+    public int? TempoLimit { get; set; }
+
+    public double EffectiveTempoLimit(int projectPercent) => ProtectTempo ? 0
+        : (TempoLimit ?? projectPercent) == 0 ? double.PositiveInfinity : (TempoLimit ?? projectPercent) / 100.0;
+
     public Curve Tempo { get; set; } = new();
     public bool KeepPitch { get; set; } = true;
     public double Semitones { get; set; }
@@ -207,6 +218,24 @@ public sealed class Clip
 
     internal IEnumerable<double> CuePoints => HotCues is { Length: > 0 }
         ? Cues.Concat(HotCues.Where(c => c.At < Length).Select(ArrangedCue)).Distinct().Order() : Cues;
+
+    /// <summary>Prefer a named entry or exit over a generic cue. Musical landmarks and jumps are personal.</summary>
+    public double? TransitionCue(bool incoming, double low, double high, double? genericBoundary = null)
+    {
+        if (Cues.Count == 0 && HotCues is not { Length: > 0 }) return null;
+        double? Pick(IEnumerable<double> points) => incoming
+            ? points.Where(t => t >= low && t < high).Min(t => (double?)t)
+            : points.Where(t => t >= low && t < high).Max(t => (double?)t);
+        IEnumerable<double> Of(HotCueKind kind) => (HotCues ?? []).Where(c => c.Kind == kind && c.At < Length).Select(ArrangedCue);
+        if (Pick(Of(incoming ? HotCueKind.MixIn : HotCueKind.MixOut)) is double preferred) return preferred;
+        // Only generic cues rely on which half of the tune they are in.
+        if (genericBoundary is double split)
+        {
+            if (incoming) high = Math.Min(high, split);
+            else low = Math.Max(low, split);
+        }
+        return Pick(Cues.Concat(Of(HotCueKind.Auto)));
+    }
 
     public BlendMark? FadeIn { get; set; }
     public BlendMark? FadeOut { get; set; }
@@ -327,6 +356,7 @@ public sealed partial class Mix
             if (clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
                 || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)
+                || clip.TempoLimit is < 0 or >= 100 || clip.ProtectTempo && clip.ChangesTempo
                 || clip.LevelDb is < -60 or > 12 || !double.IsFinite(clip.LevelDb)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
                 || clip.Sound is { IsValid: false }
@@ -348,6 +378,7 @@ public sealed partial class Mix
                 Blend.MarkTempo(clip);
             mix.Version = Newest;
         }
+        mix.FollowMarkers();
         return mix;
     }
 }

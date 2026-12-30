@@ -43,10 +43,11 @@ public static partial class AutoMix
             TransitionKind.Matched => 30 * Math.Clamp(1 - bars / requested, 0, 1),
             _ => 0
         };
-        penalty += tempo * 85 + (distance is int d ? 2 * d : x is null || y is null ? 8 : 26);
+        double harmony = distance is int d ? 2 * d : x is null || y is null ? 8 : 26;
+        penalty += tempo * 85 + OverlapFit.Cost(a, b, overlap, harmony, explain, out string local);
         if (difference is double db) penalty += Math.Min(30, 2 * Math.Abs(db));
         int score = (int)Math.Clamp(Math.Round(100 - penalty), 0, 100);
-        if (!explain) return new(score, "", overlap);
+        if (!explain) return new(repeated ? 0 : score, "", overlap);
         string why = pair.Reason ?? pair.Kind switch
         {
             TransitionKind.Matched => $"Beat matched for {bars:0.#} bars.",
@@ -57,7 +58,7 @@ public static partial class AutoMix
         if (x != null && y != null) why += $" {x} to {y}.";
         if (difference is double delta) why += $" {Math.Abs(delta):0.#} LU apart.";
         if (overlap > 0) why += $" {overlap:0.#} s overlap.";
-        return new(repeated ? 0 : score, why, overlap);
+        return new(repeated ? 0 : score, why + local, overlap);
     }
 
     /// <summary>Test pairs in playback order: the bars that fit from A into B
@@ -79,6 +80,18 @@ public static partial class AutoMix
             blend = blend with { Tempo = MixTempo.Kept };
         }
         string?[] keys = [.. prepared.Select(MusicKey.OfClip)];
+        double Seconds(Clip c) => Math.Min(End(c) - c.In, (c.MaxSeconds ?? options.MostSeconds) is > 0 and int n ? n : c.Length);
+        // Compare tune activity within this selection. A silent or unmeasured
+        // passage must never become an ideal high-energy match by default.
+        double?[] activity = options.Energy is null ? [] : [.. prepared.Select(c => EnergyGoal.Activity(c, c.In + Seconds(c)))];
+        double low = activity.Min() ?? 0, span = (activity.Max() ?? 0) - low;
+        double Profile(int position, int tune)
+        {
+            if (span < 0.01 || options.Energy is not { } goal) return 0;
+            if (activity[tune] is not double measured) return 16;
+            double miss = (measured - low) / span - goal.At((double)position / (count - 1));
+            return 65 * miss * miss;
+        }
         var costs = new Dictionary<(int, int), double>();
         // Repetition costs more than every other improvement together. Keep
         // working by slot so distinct copies of a SID can have different trims.
@@ -115,7 +128,7 @@ public static partial class AutoMix
                 for (int i = 1; i < count; i++)
                 {
                     if ((used & (1 << i)) != 0 || (tunes[at].Pinned || tunes[i].Pinned) && i != at) continue;
-                    double value = Exact(from, i) + Solve(used | (1 << i), i, at + 1).Value;
+                    double value = Exact(from, i) + Profile(at, i) + Solve(used | (1 << i), i, at + 1).Value;
                     if (value < best.Value - 1e-8) best = (value, i);
                 }
                 return memo[(used, from)] = best;
@@ -140,9 +153,8 @@ public static partial class AutoMix
             for (int j = 0; j < names.Length; j++)
                 harmony[i, j] = MusicKey.Distance(names[i], names[j]) is int d ? 2 * d : 24;
         double?[] levels = [.. prepared.Select(Volume)];
-        double Seconds(Clip c) => Math.Min(End(c) - c.In, (c.MaxSeconds ?? options.MostSeconds) is > 0 and int n ? n : c.Length);
         double[] seconds = [.. prepared.Select(Seconds)];
-        double limit = options.MaxTempoPercent / 100.0;
+        double[] limits = [.. prepared.Select(c => c.EffectiveTempoLimit(options.MaxTempoPercent))];
         double Rough(int i, int j)
         {
             double cost = RepeatCost(i, j) + harmony[keyIndex[i], keyIndex[j]];
@@ -153,7 +165,8 @@ public static partial class AutoMix
             double folded = Beats.Fold(a / b);
             double bar = 240 / a * Math.Max(1, folded);
             if (room < bar) cost += 190;
-            else if (limit > 0 && Math.Max(folded, 1 / folded) * (1 - limit) > 1 + limit + 1e-9) cost += 160;
+            else if (folded * (1 - limits[i]) > 1 + limits[j] + 1e-9 ||
+                     (1 - limits[j]) / folded > 1 + limits[i] + 1e-9) cost += 160;
             else cost += 30 * Math.Clamp(1 - room / (bar * (prepared[j].Transition?.Bars ?? options.Bars)), 0, 1);
             return cost + 85 * Math.Abs(Math.Log2(folded));
         }
@@ -165,8 +178,8 @@ public static partial class AutoMix
             cancel.ThrowIfCancellationRequested();
             if (tunes[i].Pinned) continue;
             bool pinAfter = i < count - 1 && tunes[i + 1].Pinned;
-            double Predicted(int t) => Rough(order[i - 1], t) + (pinAfter ? Rough(t, i + 1) : 0);
-            double Actual(int t) => Exact(order[i - 1], t) + (pinAfter ? Exact(t, i + 1) : 0);
+            double Predicted(int t) => Profile(i, t) + Rough(order[i - 1], t) + (pinAfter ? Rough(t, i + 1) : 0);
+            double Actual(int t) => Profile(i, t) + Exact(order[i - 1], t) + (pinAfter ? Exact(t, i + 1) : 0);
             int next = left.OrderBy(Predicted).Take(5).MinBy(Actual);
             left.Remove(next);
             order[i] = next;
@@ -175,7 +188,8 @@ public static partial class AutoMix
         // the affected real transitions before changing the order.
         double Edges(int i, int j, Func<int, int, double> cost) => cost(order[i - 1], order[i])
             + cost(order[i], order[i + 1]) + (i + 1 == j ? 0 : cost(order[j - 1], order[j]))
-            + (j + 1 < count ? cost(order[j], order[j + 1]) : 0);
+            + (j + 1 < count ? cost(order[j], order[j + 1]) : 0)
+            + Profile(i, order[i]) + Profile(j, order[j]);
         Func<int, int, double> rough = Rough, exact = Exact;
         for (int i = 1; i < count; i++)
             for (int j = i + 1; j < count; j++)

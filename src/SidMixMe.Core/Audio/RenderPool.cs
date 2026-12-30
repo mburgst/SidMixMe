@@ -1,0 +1,119 @@
+namespace SidMixMe.Audio;
+
+public enum RenderProfile { Eco, Balanced, Performance, Live }
+
+/// <summary>One budget for all jobs of a document. The audio thread never waits for a renderer.</summary>
+internal sealed class RenderBudget
+{
+    private volatile RenderProfile _profile = RenderProfile.Balanced;
+    private volatile bool _playing, _pressure;
+    internal int Active; // protected by RenderPool's lock
+
+    public RenderProfile Profile
+    {
+        get => _profile;
+        set => _profile = Enum.IsDefined(value) ? value : RenderProfile.Balanced;
+    }
+
+    public void Observe(bool playing, bool pressure) => (_playing, _pressure) = (playing, pressure);
+    public int Limit => Workers(Profile, Environment.ProcessorCount, _playing, _pressure);
+
+    internal static int Workers(RenderProfile profile, int cores, bool playing, bool pressure)
+    {
+        int target = profile switch
+        {
+            RenderProfile.Eco => Math.Min(2, cores / 4),
+            RenderProfile.Performance => cores - (playing ? 1 : 0),
+            RenderProfile.Live => playing ? 1 : cores / 2,
+            _ => cores - (playing ? 2 : 1)
+        };
+        target = Math.Clamp(target, 1, RenderPool.Maximum);
+        return playing && pressure ? Math.Max(1, target / 2) : target;
+    }
+}
+
+/// <summary>Reusable, low-priority workers outside the application thread pool.
+/// A track takes one block at a time, so even one core can produce a live
+/// preview of all voices. A profile change applies at the next block.</summary>
+internal static class RenderPool
+{
+    internal const int Maximum = 16;
+    private static readonly object Gate = new();
+    private static readonly Queue<(Batch Batch, int Track)> Queue = [];
+    private static int _threads, _busy;
+    internal static readonly RenderBudget Default = new();
+
+    private sealed class Batch(RenderBudget budget, Func<int, bool> step, int count)
+    {
+        public readonly RenderBudget Budget = budget;
+        public readonly Func<int, bool> Step = step;
+        public int Remaining = count;
+        public Exception? Error;
+    }
+
+    public static void Run(int count, RenderBudget budget, CancellationToken cancel, Func<int, bool> step)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var batch = new Batch(budget, step, count);
+        lock (Gate)
+        {
+            int demand = Math.Min(Maximum, Math.Min(Environment.ProcessorCount, count + Queue.Count + _busy));
+            while (_threads < demand)
+            {
+                var thread = new Thread(Worker)
+                {
+                    Name = "SID render", IsBackground = true, Priority = ThreadPriority.BelowNormal
+                };
+                thread.Start();
+                _threads++;
+            }
+            for (int i = 0; i < count; i++) Queue.Enqueue((batch, i));
+            Monitor.PulseAll(Gate);
+            while (batch.Remaining > 0) Monitor.Wait(Gate);
+        }
+        cancel.ThrowIfCancellationRequested();
+        if (batch.Error is { } e) throw new InvalidOperationException(e.Message, e);
+    }
+
+    private static bool Take(out (Batch Batch, int Track) work)
+    {
+        for (int i = Queue.Count; i > 0; i--)
+        {
+            work = Queue.Dequeue();
+            var budget = work.Batch.Budget;
+            if (budget.Active < budget.Limit)
+            {
+                budget.Active++;
+                _busy++;
+                return true;
+            }
+            Queue.Enqueue(work);
+        }
+        work = default;
+        return false;
+    }
+
+    private static void Worker()
+    {
+        while (true)
+        {
+            (Batch Batch, int Track) work;
+            lock (Gate)
+                while (!Take(out work)) Monitor.Wait(Gate);
+            Batch batch = work.Batch;
+            bool more = false;
+            Exception? error = null;
+            try { more = batch.Step(work.Track); }
+            catch (Exception e) { error = e; }
+            lock (Gate)
+            {
+                _busy--;
+                batch.Budget.Active--;
+                batch.Error ??= error;
+                if (more && batch.Error is null) Queue.Enqueue(work);
+                else batch.Remaining--;
+                Monitor.PulseAll(Gate);
+            }
+        }
+    }
+}

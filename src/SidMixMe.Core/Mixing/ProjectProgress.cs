@@ -24,10 +24,13 @@ public sealed record SetlistState(AutoMixOptions? Options, Dictionary<string, Se
 public sealed record SetlistChoice(int Song, double Length, int? Limit, bool SkipLeveling, double? ManualTempo, double Origin)
 {
     public string? Guides { get; init; }
+    public int? TempoLimit { get; init; }
+    public bool? ProtectTempo { get; init; }
     internal static string? GuideStamp(Clip c) => c.HotCues is null && c.GridAnchors is null ? null :
         JsonSerializer.Serialize(new { c.HotCues, c.GridAnchors });
     internal static SetlistChoice Of(Clip c) => new(c.Song, c.Length, c.MaxSeconds, c.SkipLeveling,
-        c.GridByHand ? c.Bpm : null, c.GridByHand ? c.FirstBeat : 0) { Guides = GuideStamp(c) };
+        c.GridByHand ? c.Bpm : null, c.GridByHand ? c.FirstBeat : 0)
+        { Guides = GuideStamp(c), TempoLimit = c.TempoLimit, ProtectTempo = c.ProtectTempo ? true : null };
 }
 
 internal sealed record EntryLink(Clip? First, bool Moved, bool Changed, bool Locked, string? Warning)
@@ -89,7 +92,10 @@ internal sealed record SetlistLinks(Dictionary<string, EntryLink> Entries, int R
         foreach (var c in mix.Setlist)
             if (links[c.Id].First is not null && (n >= common.Length || c.Id != common[n++]))
                 links[c.Id] = links[c.Id] with { Moved = true };
-        return new(links, removed, input is not null && input.Options != mix.Options && mix.Setlist.Count != 0);
+        // An energy goal guides the sort only. Until the user accepts a new
+        // order it does not change any setting applied by Build or Update.
+        static AutoMixOptions? Playback(AutoMixOptions? options) => options is null ? null : options with { Energy = null };
+        return new(links, removed, input is not null && Playback(input.Options) != Playback(mix.Options) && mix.Setlist.Count != 0);
     }
 }
 

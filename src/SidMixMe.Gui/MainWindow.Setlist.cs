@@ -49,6 +49,7 @@ internal sealed partial class MainWindow
             if (!_showing) _document.SetOptions(_document.Options with { SmartTransitions = SmartBox.IsChecked == true });
         };
         TargetButton.Click += (_, _) => ChooseTarget();
+        EnergyButton.Click += (_, _) => ChooseEnergy();
         TransitionsButton.Click += (_, _) => ShowTransitions();
         LevelBox.IsCheckedChanged += (_, _) =>
         {
@@ -167,6 +168,7 @@ internal sealed partial class MainWindow
         LevelBox.IsChecked = options.LevelVolumes;
         SmartBox.IsChecked = options.SmartTransitions;
         TargetButton.Content = options.TargetSeconds > 0 ? TimelineView.Clock(options.TargetSeconds, false) + "…" : "No target…";
+        EnergyButton.Content = EnergyName(options.Energy) + "…";
         LengthBox.SelectedIndex = Array.FindIndex(Lengths, l => l.Seconds == options.MostSeconds);
         TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.MedianTempo ? 1 : 0;
         BarsBox.SelectedIndex = MixBarsBox.SelectedIndex = Array.IndexOf(BarChoices, options.Bars);
@@ -204,7 +206,7 @@ internal sealed partial class MainWindow
     }
 
     /// <summary>What a key does in the setlist.</summary>
-    private Action? SetlistAction(Key key, bool control, bool alt) => key switch
+    private Action? SetlistAction(Key key, bool control, bool alt, bool shift) => key switch
     {
         Key.D when control => DuplicateListed,
         Key.A when control => () => MarkBlock(_document.Mix.Setlist.Select(c => c.Id)),
@@ -212,7 +214,7 @@ internal sealed partial class MainWindow
         Key.Enter => ListenToListed,
         Key.F2 when SetlistBox.Selection.Count > 1 => EditBlock,
         Key.F2 when Listed is { } tune => () => EditListed(tune),
-        Key.F3 when Listed is { } tune => () => FindBridge(tune),
+        Key.F3 when Listed is { } tune => () => FindBridge(tune, replace: shift),
         Key.Delete or Key.Back => DropListed,
         Key.Up or Key.Down when alt && Listed is not null => () => StepListed(key == Key.Up ? -1 : 1),
         _ => null
@@ -379,8 +381,10 @@ internal sealed partial class MainWindow
         Item(menu, "Add to mix", PutListed);
         Item(menu, "Show on timeline", () => RevealListed(clip.Id), _links.Entries.GetValueOrDefault(clip.Id)?.First is not null);
         Item(menu, "Find bridge before…", () => FindBridge(clip), index > 0);
+        Item(menu, "Replace tune…", () => FindBridge(clip, replace: true), _document.Mix.Setlist.Count > 1);
         Item(menu, "Play time and position…", () => EditListed(clip));
         Item(menu, "Beat grid…", () => EditGrid(clip));
+        Item(menu, "Tempo assistant…", () => TempoAssistant(clip));
         Item(menu, clip.Pinned ? "Unpin position" : "Pin position", () => _document.Edit(() => clip.Pinned = !clip.Pinned));
         if (songs > 1)
         {
@@ -455,7 +459,7 @@ internal sealed partial class MainWindow
         EntryLink Link(Clip c) => _links.Entries.GetValueOrDefault(c.Id) ?? new(null, false, false, false, null);
         bool built = _document.Mix.Clips.Count != 0;
         List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", c.Title,
-            string.Join("  ", new[] { c.Bpm is double bpm ? $"{bpm:F0} BPM" : _document.IsAnalysing(c) ? "…" : "no beat", c.Key,
+            string.Join("  ", new[] { c.Bpm is double bpm ? $"{bpm:F0} BPM" : _document.IsAnalysing(c) && !_document.HasQuickResult(c) ? "…" : "no beat", c.Key,
                 c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
             $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{Link(c).Explain}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
             RatingColours[Rating(i)], built ? Link(c).Status : "",
@@ -476,14 +480,17 @@ internal sealed partial class MainWindow
         int pending = setlist.Count(_document.IsAnalysing);
         string duration = _estimate.Seconds > 0 ? TimelineView.Clock(_estimate.Seconds, false) : "…";
         string source = TimelineView.Clock(setlist.Sum(c => c.Length), false);
-        SetlistFacts.Text = rows.Count == 0 ? "" : pending > 0 ? $"Analysing {pending}…" : _compact ? $"{rows.Count} · ≈{duration}" : $"{source} → ≈{duration}";
+        int details = setlist.Count(_document.HasQuickResult);
+        SetlistFacts.Text = rows.Count == 0 ? "" : pending > 0 ? details == pending ? $"Details {pending}…" : $"Grid {pending - details}…" :
+            _compact ? $"{rows.Count} · ≈{duration}" : $"{source} → ≈{duration}";
         var target = _estimate.Seconds > 0 ? TargetDifference(_estimate.Seconds, _document.Options) : "";
         bool changed = built && _links.NeedsUpdate;
         if (changed) SetlistFacts.Text = "Δ " + SetlistFacts.Text;
         _listDuration = SetlistFacts.Text ?? "";
         SetlistFacts.Foreground = RatingColours[changed ? 3 : 1];
         string changes = changed ? $"\n{_links.Summary}" : "";
-        ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}{target}{changes}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.\n✓ On timeline   + New   Δ Changed   ↕ Moved   ! Check transition");
+        string stages = pending == 0 ? "" : $"\nGrid pending: {pending - details} · Measuring loudness, sections and roles: {details}. You can reorder or add to the timeline now.";
+        ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}{target}{changes}{stages}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.\n✓ On timeline   + New   Δ Changed   ↕ Moved   ! Check transition");
         ShowSetlistButtons();
     }
 

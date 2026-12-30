@@ -62,6 +62,8 @@ internal sealed class MixNavigator : Control
         InvalidateVisual();
     }
 
+    private (double Low, double High) _goalRange;
+
     private void Plot(DrawingContext context)
     {
         if (_mix is null || _duration <= 0) return;
@@ -74,6 +76,11 @@ internal sealed class MixNavigator : Control
             double w = Bounds.Width / _profile.Length;
             double low = _mode == NavigatorMode.Loudness ? -50 : 0;
             double high = _mode == NavigatorMode.Energy ? 1 : 0;
+            if (_mode == NavigatorMode.Energy && _mix.Options?.Energy != null)
+            {
+                double?[] values = [.. _mix.Clips.Select(c => EnergyGoal.Activity(c, c.Out))];
+                _goalRange = (values.Min() ?? 0, values.Max() ?? 1);
+            }
             if (_mode == NavigatorMode.Tempo)
             {
                 var tempos = _profile.Select(s => s.Bpm).OfType<double>().ToArray();
@@ -111,6 +118,8 @@ internal sealed class MixNavigator : Control
         }
         foreach (var flag in _flags) context.FillRectangle(flag.Ink, flag.Area);
         foreach (var line in _lines) context.DrawGeometry(null, Pens[(int)_mode], line);
+        if (_mode == NavigatorMode.Energy && _mix.Options?.Energy is { } goal)
+            EnergyChart.DrawGoal(context, Bounds.Size, goal, _goalRange.Low, _goalRange.High);
     }
 
     public void ShowMix(Mix mix, IReadOnlyList<TransitionInfo> transitions)
@@ -201,6 +210,8 @@ internal sealed class MixNavigator : Control
                     NavigatorMode.Loudness when sample.Loudness is double level => $"≈ {level:0.#} LUFS before effects",
                     _ => "No measurement"
                 };
+                if (_mode == NavigatorMode.Energy && _mix?.Options?.Energy is { } goal)
+                    value += $"   ·   Relative goal {goal.At(at / _duration):P0} (dashed)";
                 hint = $"{TimelineView.Clock(at, true)}   ·   {value}{(sample.Quiet ? "   ·   Quiet" : "")}{(sample.Jump ? "   ·   Tempo jump" : "")}";
             }
             ToolTip.SetTip(this, hint);

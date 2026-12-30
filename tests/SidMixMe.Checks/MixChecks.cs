@@ -24,6 +24,7 @@ internal static class MixChecks
             PlanChecks.Run(Check);
             ReviewChecks.Run(Check);
             EditingChecks57.Run(Check);
+            PatternChecks.Run(Check);
             BridgeRepairChecks.Run(Check);
             Pieces();
             Effects();

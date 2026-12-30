@@ -26,20 +26,39 @@ internal static class LoudnessMeter
     }
 
     public static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration, CancellationToken cancel,
-        Action<double[]>? levels = null)
+        Action<double[]>? levels = null) => Measure(chips, duration, cancel, levels, null, null);
+
+    /// <summary>One tenth of a second of PCM per SID, regardless of tune length.</summary>
+    public static (double? Loudness, double Peak, double First, double Last) Measure(SidRecording recording, CancellationToken cancel,
+        Action<double[]>? levels = null, Action<short[][], int>? samples = null)
     {
-        int count = chips.Length == 0 ? 0 : chips.Min(c => c.Length);
-        if (count == 0) return default;
+        cancel.ThrowIfCancellationRequested();
+        int chips = recording.Chips.Count;
+        return Measure([.. Enumerable.Range(0, chips).Select(_ => new short[Step])], recording.Seconds, cancel, levels,
+            [.. Enumerable.Range(0, chips).Select(c => new ManagedChip.Reader(recording, c, 7, Rate))], samples);
+    }
+
+    private static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration,
+        CancellationToken cancel, Action<double[]>? levels, ManagedChip.Reader[]? readers, Action<short[][], int>? samples)
+    {
+        if (chips.Length == 0) return default;
+        int count = 0, available = chips.Min(c => c.Length);
         double peak = 0;
         var left = new Weight();
         var right = new Weight();
-        double[] energy = new double[(count + Step - 1) / Step];
-        for (int block = 0; block < energy.Length; block++)
+        List<double> blocks = [];
+        while (true)
         {
             cancel.ThrowIfCancellationRequested();
+            int start = readers is null ? count : 0;
+            int length = Math.Min(available - start, Step);
+            if (readers is not null)
+                for (int chip = 0; chip < readers.Length; chip++)
+                    length = Math.Min(length, readers[chip].Read(chips[chip], cancel));
+            if (length == 0) break;
+            samples?.Invoke(chips, length);
             double sum = 0;
-            int start = block * Step, end = Math.Min(start + Step, count);
-            for (int i = start; i < end; i++)
+            for (int i = start; i < start + length; i++)
             {
                 double l = chips[0][i] / 32768.0, r = l;
                 // Same panning as MixPlan. A single SID plays in both channels.
@@ -51,9 +70,13 @@ internal static class LoudnessMeter
                 peak = Math.Max(peak, Math.Max(Math.Abs(l), Math.Abs(r)));
                 sum += left.Energy(l) + right.Energy(r);
             }
-            energy[block] = sum / (end - start);
+            blocks.Add(sum / length);
+            count += length;
+            if (length < Step) break;
         }
 
+        if (count == 0) return default;
+        double[] energy = [.. blocks];
         levels?.Invoke(energy);
         double gated = IntegratedPower(energy, count);
         if (gated <= 0) return (null, peak, 0, 0);

@@ -12,8 +12,7 @@ public static partial class Blend
         double low = incoming ? clip.FadeIn?.WasIn ?? clip.In : Math.Max(clip.In, clip.FadeIn?.Tempo?.To ?? clip.FadeIn?.To ?? 0);
         double high = incoming ? clip.FadeOut?.Tempo?.From ?? clip.FadeOut?.From ?? clip.Out : OwnOut(clip);
         double mid = (low + high) / 2;
-        double? cue = incoming ? clip.CuePoints.Where(c => c >= low && c < mid).Select(c => (double?)c).FirstOrDefault()
-            : clip.CuePoints.Where(c => c >= mid && c < high).Select(c => (double?)c).LastOrDefault();
+        double? cue = clip.TransitionCue(incoming, low, high, mid);
         if (clip.GridAnchors is { Length: > 0 } anchors && high > low)
         {
             double at = cue ?? (incoming ? low : high - 1e-6);
@@ -70,8 +69,8 @@ public static partial class Blend
         double period = 240 / (tail?.Bpm ?? old.Bpm ?? 120);
         double span = cut ? 0 : bars * period;
         while (span > period && (span > (end - low) / 2 || span > (high - begin) / 2)) span /= 2;
-        double? leave = old.CuePoints.Where(c => c >= (low + end) / 2 && c <= end - span).Select(c => (double?)c).LastOrDefault();
-        double? enter = next.CuePoints.Where(c => c >= begin && c < (begin + high) / 2).Select(c => (double?)c).FirstOrDefault();
+        double? leave = old.TransitionCue(false, low, end - span + Near, (low + end) / 2);
+        double? enter = next.TransitionCue(true, begin, high, (begin + high) / 2);
         if (leave is null && end - low > span)
         {
             double at = end;
@@ -138,11 +137,12 @@ public static partial class Blend
     {
         double gap = old.Bpm is double a && next.Bpm is double b
             ? Math.Abs(Math.Log2(Beats.Fold(a / b))) : 0;
-        double cap = project.MaxTempoPercent / 100.0;
+        double cap = old.EffectiveTempoLimit(project.MaxTempoPercent), other = next.EffectiveTempoLimit(project.MaxTempoPercent);
+        double ratioOfTempos = Beats.Fold((old.Bpm ?? 120) / (next.Bpm ?? 120));
         FadeCause? free = old.Bpm is null || next.Bpm is null ? FadeCause.MissingBeat
             : Uncertain(old, tail) || Uncertain(next, head) ? FadeCause.UncertainBeat
-            : cap > 0 && Math.Pow(2, gap) * (1 - cap) > 1 + cap + Near ? FadeCause.TempoLimit
-            : cap == 0 && gap > 0.24 ? FadeCause.LargeGap : null;
+            : ratioOfTempos * (1 - cap) > 1 + other + Near || 1 - other > ratioOfTempos * (1 + cap) + Near ? FadeCause.TempoLimit
+            : (double.IsInfinity(cap) || double.IsInfinity(other)) && gap > 0.24 ? FadeCause.LargeGap : null;
 
         bool clash = old.Key is not null && next.Key is not null && !MusicKey.Fits(MusicKey.OfClip(old), MusicKey.OfClip(next));
         double room = Math.Min(old.Out - old.In, next.Out - next.In) / 2;
@@ -178,7 +178,7 @@ public static partial class Blend
         {
             // A short fade should use the measured tail instead of cutting the
             // last two bars to a fraction of their intended length.
-            if (!old.CuePoints.Any()) leave = null;
+            if (!old.TransitionCue(false, old.In, old.Out, (old.In + old.Out) / 2).HasValue) leave = null;
         }
         var settings = new TransitionSettings(bars, shape, free.HasValue ? TransitionTempo.Keep : TransitionTempo.Match,
             shape == TransitionShape.Mixer, leave, enter);

@@ -27,6 +27,8 @@ public static class MixUpdate
         clip.BuiltStart = clip.Start;
     }
 
+    internal static bool StillAutomatic(Clip clip) => clip.BuiltStart == clip.Start && clip.BuiltStamp == Stamp(clip);
+
     public static List<Clip> Reconcile(Mix original, List<Clip> generated, BlendOptions? options = null)
     {
         var old = original.Clips.OrderBy(c => c.Start).ToList();
@@ -85,7 +87,7 @@ public static class MixUpdate
                 after = slots.FindIndex(s => s.Old == before) + 1;
                 continue;
             }
-            if (!locked.Contains(before) && !custom.Contains(before) && before.SourceId is not null && before.BuiltStart == before.Start && before.BuiltStamp == Stamp(before))
+            if (!locked.Contains(before) && !custom.Contains(before) && before.SourceId is not null && StillAutomatic(before))
                 continue;
             slots.Insert(after++, new Slot(before.Copy(), before, null, true, true));
         }

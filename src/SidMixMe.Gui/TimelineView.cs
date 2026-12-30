@@ -137,7 +137,7 @@ internal sealed class TimelineView : Control
         Hint?.Invoke(mode switch
         {
             EditMode.Volume => "Volume: click a tune's header or a voice to set a point, drag it, right-click removes it.",
-            EditMode.Tempo => "Tempo: click a tune's header to set a point, drag it, right-click removes it.",
+            EditMode.Tempo => "Tempo · Cyan circles are manual, amber squares automatic. Drag to edit, right-click to remove.",
             EditMode.Bass or EditMode.Mid or EditMode.Treble => $"{mode}: click a tune's header to set a point, drag it to the bottom to take the {mode.ToString().ToLowerInvariant()} out, right-click removes it.",
             EditMode.Filter => "Filter: click a tune's header to set a point. Below the middle the treble goes, above it the bass. Right-click removes it.",
             EditMode.Loop => "Loop: drag across a voice, or across the header for the whole tune. Drag its edges and its end, right-click removes it.",
@@ -350,6 +350,7 @@ internal sealed class TimelineView : Control
             var ink = Colours.Tunes[marker.Colour].Wave;
             context.FillRectangle(ink, new Rect(x - 0.5, 0, 1, RulerHeight));
             context.FillRectangle(ink, new Rect(x - 4, RulerHeight - 5, 8, 5));
+            if (marker.Anchor is not null) context.FillRectangle(Dark, new Rect(x - 2, RulerHeight - 4, 4, 3));
         }
     }
 
@@ -412,6 +413,16 @@ internal sealed class TimelineView : Control
                 var ink = Colours.Tunes[cue.Colour].Title;
                 context.FillRectangle(ink, new Rect(x, area.Y + TitleHeight, 1, area.Height - TitleHeight));
                 context.FillRectangle(ink, new Rect(x - 3, area.Y + TitleHeight, 7, 7));
+                if (selected && cue.Kind != HotCueKind.Auto)
+                {
+                    string role = cue.Kind switch { HotCueKind.MixIn => "IN", HotCueKind.MixOut => "OUT", _ => cue.Kind.ToString() };
+                    var label = Format($"{(char)('A' + cue.Slot)} {role}", 10, ink);
+                    if (x + 7 + label.Width < area.Right)
+                    {
+                        context.FillRectangle(Dark, new Rect(x + 4, area.Y + TitleHeight, label.Width + 4, label.Height));
+                        context.DrawText(label, new Point(x + 6, area.Y + TitleHeight));
+                    }
+                }
             }
         if (selected)
             context.DrawRectangle(null, SelectedPen, new RoundedRect(area.Deflate(0.75), 5));
@@ -514,7 +525,7 @@ internal sealed class TimelineView : Control
     private Curve? CurveOf(Clip clip, int track) => Mode switch
     {
         EditMode.Volume => track < 0 ? clip.Volume : clip.Tracks[track].Volume,
-        EditMode.Tempo when track < 0 => clip.Tempo,
+        EditMode.Tempo when track < 0 && !clip.ProtectTempo => clip.Tempo,
         EditMode.Bass when track < 0 => clip.Bass.Curve,
         EditMode.Mid when track < 0 => clip.Mid.Curve,
         EditMode.Treble when track < 0 => clip.Treble.Curve,
@@ -562,10 +573,27 @@ internal sealed class TimelineView : Control
         // The dark edge keeps it apart from a waveform of any colour.
         context.DrawGeometry(null, CurveEdge, line);
         context.DrawGeometry(null, new Pen(brush, 2), line);
+        if (Mode == EditMode.Tempo)
+        {
+            void DrawGlide(Glide? glide)
+            {
+                if (glide is null) return;
+                double left = Math.Max(from, ToX(clip.Start + time.ToHeard(glide.From) - heardIn));
+                double right = Math.Min(to, ToX(clip.Start + time.ToHeard(glide.To) - heardIn));
+                if (right <= left) return;
+                using (context.PushClip(new Rect(left, plot.Top, right - left, plot.Height)))
+                    context.DrawGeometry(null, new Pen(SoloOn, 2), line);
+            }
+            DrawGlide(clip.FadeIn?.Tempo);
+            DrawGlide(clip.FadeOut?.Tempo);
+        }
         foreach (CurvePoint point in curve.Points)
         {
             var center = new Point(ToX(clip.Start + time.ToHeard(point.At) - heardIn), ToY(point.Value, plot));
-            context.DrawEllipse(point == _point ? Text : brush, PointEdge, center, PointRadius, PointRadius);
+            if (Mode == EditMode.Tempo && Blend.AutomaticAt(clip, point.At))
+                context.DrawRectangle(point == _point ? Text : SoloOn, PointEdge,
+                    new Rect(center.X - PointRadius, center.Y - PointRadius, PointRadius * 2, PointRadius * 2));
+            else context.DrawEllipse(point == _point ? Text : brush, PointEdge, center, PointRadius, PointRadius);
         }
         if (_drag == Drag.Point && _clip == clip && _track == track && _point is not null)
         {
@@ -716,7 +744,9 @@ internal sealed class TimelineView : Control
         }
 
         Rect plot = Plot(track, strip);
-        if (CurveOf(clip, track) is { } curve && at.Y >= plot.Y)
+        if (Mode == EditMode.Tempo && clip.ProtectTempo && at.Y >= plot.Y)
+            Hint?.Invoke("Original tempo protected. Open Tempo assistant to unlock.");
+        else if (CurveOf(clip, track) is { } curve && at.Y >= plot.Y)
             PressCurve(e, clip, curve, plot, at);
         else if (Mode == EditMode.Loop && at.Y >= plot.Y)
             PressLoop(e, clip, track, at);
@@ -764,6 +794,7 @@ internal sealed class TimelineView : Control
                 curve.Add(clip.Out, Neutral);
             }
             _point = curve.Add(Math.Clamp(ToArranged(clip, at.X), clip.In, clip.Out), ToValue(at.Y, plot));
+            if (Mode == EditMode.Tempo) Blend.TakeTempoPoint(clip, _point.At);
         }
         _document!.Touch();
     }
@@ -787,7 +818,11 @@ internal sealed class TimelineView : Control
         Rect plot = Plot(track, strip);
         if (CurveOf(clip, track) is { } curve && PointAt(clip, curve, plot, at) is { } point)
         {
-            _document!.Edit(() => Take(curve, point));
+            _document!.Edit(() =>
+            {
+                if (Mode == EditMode.Tempo) Blend.TakeTempoPoint(clip, point.At);
+                Take(curve, point);
+            });
         }
         else if (Mode == EditMode.Loop && LoopOf(clip, track) is not null)
         {
@@ -812,7 +847,7 @@ internal sealed class TimelineView : Control
                 var mark = _document.Mix.Markers.FirstOrDefault(m => Math.Abs(ToX(m.At) - at.X) <= 5);
                 string hint = mark is null
                     ? "Shift-drag the ruler to select a range. Right-click for markers."
-                    : $"{Clock(mark.At, true)}   ·   {mark.Name}   ·   Right-click to edit";
+                    : $"{Clock(mark.At, true)}   ·   {mark.Name}   ·   {(mark.Anchor is null ? "Fixed" : "Follows tune")}   ·   Right-click to edit";
                 if (_rulerHint != hint) Hint?.Invoke(hint);
                 _rulerHint = hint;
             }
@@ -843,12 +878,14 @@ internal sealed class TimelineView : Control
     /// </summary>
     public string BendCurve(Clip clip, double at, int direction)
     {
+        if (Mode == EditMode.Tempo && clip.ProtectTempo) return "Original tempo protected. Open Tempo assistant to unlock.";
         Curve curve = CurveOf(clip, Voice)!;
         CurvePoint? there = curve.Points.Where(p => Math.Abs(p.At - at) < 0.05).MinBy(p => Math.Abs(p.At - at));
         if (direction == 0 && there is null)
             return "The curve has no point here.";
         _document!.Edit(() =>
         {
+            if (Mode == EditMode.Tempo) Blend.TakeTempoPoint(clip, there?.At ?? at);
             if (direction == 0)
             {
                 Take(curve, there!);
@@ -1006,6 +1043,7 @@ internal sealed class TimelineView : Control
         if (index < 0)
             return;
         double value = ToValue(at.Y, plot);
+        if (Mode == EditMode.Tempo) Blend.TakeTempoPoint(clip, _point!.At);
         double low = index == 0 ? 0 : _curve.Points[index - 1].At + 0.001;
         double high = index == _curve.Points.Count - 1 ? Math.Max(clip.Out, low) : _curve.Points[index + 1].At - 0.001;
         // Where the pointer is depends on the tempo, which this very point changes:
@@ -1013,6 +1051,7 @@ internal sealed class TimelineView : Control
         _curve.Points[index] = _point = _point! with { Value = value };
         double wanted = ToArranged(clip, at.X);
         _curve.Points[index] = _point = _point with { At = Math.Clamp(wanted, low, Math.Max(low, high)) };
+        if (Mode == EditMode.Tempo) Blend.TakeTempoPoint(clip, _point.At);
     }
 
     private void DragLoop(Clip clip, Point at, bool snap)

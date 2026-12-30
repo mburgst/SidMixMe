@@ -1,7 +1,14 @@
+using System.Text.Json.Serialization;
+
 namespace SidMixMe.Mixing;
 
+// Auto keeps the first-half / last-half behaviour of existing projects.
+[JsonConverter(typeof(JsonStringEnumConverter<HotCueKind>))]
+public enum HotCueKind { Auto, MixIn, MixOut, Drop, Break, Loop, Jump }
+
 /// <summary>A cue belongs to a subtune, before any looping, trimming or tempo automation.</summary>
-public sealed record HotCue(int Slot, double At, string Name, int Colour)
+public sealed record HotCue(int Slot, double At, string Name, int Colour,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] HotCueKind Kind = HotCueKind.Auto)
 {
     public const int Slots = 8;
     public const int MaxName = 32;
@@ -14,7 +21,7 @@ public sealed record HotCue(int Slot, double At, string Name, int Colour)
         foreach (var cue in cues)
         {
             if (cue is null || cue.Slot is < 0 or >= Slots || (seen & (1 << cue.Slot)) != 0 ||
-                !double.IsFinite(cue.At) || cue.At < 0 || cue.Colour is < 0 or >= Slots ||
+                !double.IsFinite(cue.At) || cue.At < 0 || cue.Colour is < 0 or >= Slots || !Enum.IsDefined(cue.Kind) ||
                 string.IsNullOrWhiteSpace(cue.Name) || cue.Name.Length > MaxName || cue.Name.Any(char.IsControl)) return false;
             seen |= 1 << cue.Slot;
         }

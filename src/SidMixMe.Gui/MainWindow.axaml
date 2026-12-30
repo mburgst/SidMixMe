@@ -242,11 +242,11 @@
             <TextBlock x:Name="SetlistFacts" Classes="soft" VerticalAlignment="Center" Margin="8,0,4,0" TextTrimming="CharacterEllipsis" />
           </DockPanel>
           <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">
-            <Button x:Name="SortButton" Classes="tool" Content="Best order" Padding="5,3" FontSize="13" ToolTip.Tip="Consider tempo, key, level, overlap and repeats. The first tune and pinned positions stay in place." />
+            <Button x:Name="SortButton" Classes="tool" Content="Best order" Padding="5,3" FontSize="13" ToolTip.Tip="Consider tempo, key, level, overlap and repeats. Choose an energy goal under Options. The first tune and pinned positions stay in place." />
             <Button x:Name="OptionsButton" Classes="tool" Content="Options…" Padding="5,3" FontSize="13" ToolTip.Tip="Set tune length, tempo, transition length and bass swap">
               <Button.Flyout>
                 <Flyout Placement="TopEdgeAlignedLeft">
-                  <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="5">
+                  <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
                     <TextBlock Text="Each tune" VerticalAlignment="Center" />
                     <ComboBox x:Name="LengthBox" Grid.Column="1" HorizontalAlignment="Stretch" />
                     <TextBlock Grid.Row="1" Text="Tempo" VerticalAlignment="Center" />
@@ -260,6 +260,8 @@
                     <CheckBox x:Name="SmartBox" Grid.Row="6" Grid.Column="1" Content="Smart transitions" ToolTip.Tip="Suggest a fade for each pair based on rhythm, confidence and available time." />
                     <TextBlock Grid.Row="7" Text="Target time" VerticalAlignment="Center" />
                     <Button x:Name="TargetButton" Grid.Row="7" Grid.Column="1" HorizontalAlignment="Stretch" Content="No target…" ToolTip.Tip="Plan a mix to a duration in minutes and seconds" />
+                    <TextBlock Grid.Row="8" Text="Energy goal" VerticalAlignment="Center" />
+                    <Button x:Name="EnergyButton" Grid.Row="8" Grid.Column="1" HorizontalAlignment="Stretch" Content="Off…" ToolTip.Tip="Choose a curve to guide Best order" />
                   </Grid>
                 </Flyout>
               </Button.Flyout>
@@ -345,7 +347,7 @@
                   <TextBlock Text="Volume" VerticalAlignment="Center" />
                   <Slider x:Name="GainSlider" SmallChange="0.01" LargeChange="0.04" Grid.Column="1" Maximum="1.5" />
                   <TextBlock x:Name="GainText" Grid.Column="2" Classes="soft" VerticalAlignment="Center" />
-                  <TextBlock Grid.Row="1" Text="Base tempo" VerticalAlignment="Center" />
+                  <Button x:Name="TempoAssistantButton" Grid.Row="1" Content="Tempo…" Padding="5,2" VerticalAlignment="Center" ToolTip.Tip="Tempo assistant · Base, current and target BPM, automatic limit and original tempo protection" />
                   <Slider x:Name="SpeedSlider" SmallChange="0.0025" LargeChange="0.01" Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="1.5" ToolTip.Tip="Double-click for the original tempo" />
                   <TextBlock x:Name="SpeedText" Grid.Row="1" Grid.Column="2" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                   <Button x:Name="OriginalTempoButton" Grid.Row="1" Grid.Column="3" Classes="accent" Content="Reset" Padding="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Restore the original tempo and remove tempo changes (R). Shift+R resets all tunes." />

@@ -740,6 +740,7 @@ internal static partial class GuiChecks
         ReviewFeatures(timeline, document);
         RangeFeatures(document);
         EditingFeatures57(timeline, document);
+        PatternFeatures(timeline, document);
         BridgeRepairFeatures(document);
         string before = document.Mix.ToJson();
         using var cancel = new CancellationTokenSource();
@@ -790,7 +791,8 @@ internal static partial class GuiChecks
             Check($"two three-voice decks fit together at {w} x {h}",
                 timeline.OffsetY == 0 && Top(timeline, clip) + timeline.HeaderHeight + 3 * timeline.StripHeight <= timeline.Bounds.Height);
             Check($"tempo, drift, pitch and reset are within reach at {w} x {h}",
-                Inside(Named<Button>("OriginalTempoButton"), editor) && Inside(Named<Slider>("DriftSlider"), editor)
+            Inside(Named<Button>("OriginalTempoButton"), editor) && Inside(Named<Button>("TempoAssistantButton"), editor)
+                && Inside(Named<Slider>("DriftSlider"), editor)
                 && Inside(Named<Slider>("PitchSlider"), editor)
                 && Named<Slider>("SpeedSlider").Bounds.Width >= 70 && editor.Extent.Width <= editor.Viewport.Width + 1);
         }

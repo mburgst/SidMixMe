@@ -17,6 +17,7 @@ internal sealed partial class MainWindow
 
     private void WireAudio()
     {
+        _document.Stems.Profile = _settings.RenderProfile;
         _settings.OutputDevice ??= "";
         _settings.HeadphoneDevice ??= "";
         _settings.HeadphoneVolume = Math.Clamp(_settings.HeadphoneVolume, 0, 100);
@@ -85,6 +86,10 @@ internal sealed partial class MainWindow
 
     private void ShowRenderStatus()
     {
+        var main = _document.Player;
+        var cue = _document.Monitor;
+        _document.Stems.ObservePlayback(main.IsPlaying || main.IsAuditioning || cue.IsPlaying || cue.IsAuditioning,
+            main.BufferLow || cue.BufferLow);
         RenderStatus status = _document.Stems.Status;
         bool busy = status.Running + status.Queued > 0;
         string text = status switch
@@ -113,6 +118,19 @@ internal sealed partial class MainWindow
         var output = OutputPanel(out var refreshOutput);
         var counts = new TextBlock { FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap };
         var storage = new TextBlock { TextWrapping = TextWrapping.Wrap };
+        var profile = new ComboBox
+        {
+            Name = "RenderProfile", ItemsSource = Enum.GetValues<RenderProfile>(),
+            SelectedItem = _document.Stems.Profile, Width = 152
+        };
+        ToolTip.SetTip(profile, "Eco saves power. Balanced reserves CPU for playback. Performance favours rendering. Live keeps one rendering thread during playback.");
+        var load = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) };
+        profile.SelectionChanged += (_, _) =>
+        {
+            if (profile.SelectedItem is not RenderProfile choice) return;
+            _document.Stems.Profile = _settings.RenderProfile = choice;
+            ShowRenderStatus();
+        };
         var size = new ComboBox
         {
             Name = "CacheSize", ItemsSource = CacheSizes.Select(n => $"{n} GiB").ToArray(),
@@ -129,7 +147,10 @@ internal sealed partial class MainWindow
         {
             refreshOutput();
             counts.Text = $"{status.Ready} of {status.Total} renders ready  ·  {status.Running} active  ·  {status.Queued} queued  ·  {status.Failed} failed";
-            storage.Text = $"Disk cache {status.CacheBytes / 1048576d:N0} MiB  ·  SID recordings in memory {status.RecordingBytes / 1048576d:N1} MiB";
+            storage.Text = $"Disk {status.CacheBytes / 1048576d:N0} MiB  ·  Registers in RAM {status.RecordingBytes / 1048576d:N1} MiB  ·  {_document.Stems.RecordingHits} disk hits";
+            bool low = _document.Player.BufferLow || _document.Monitor.BufferLow;
+            load.Text = $"Render thread limit: {_document.Stems.RenderThreads}  ·  " +
+                (low ? "Protecting audio while the buffer recovers" : "Adapts to playback and headphone preview");
             detail.Text = string.Join("\n", _document.Mix.Clips.OrderBy(c => c.Start).Select(clip =>
             {
                 ClipSound sound = _document.Stems.Inspect(clip);
@@ -144,8 +165,14 @@ internal sealed partial class MainWindow
                 output,
                 counts,
                 storage,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children =
-                    { new TextBlock { Text = "Disk cache limit", VerticalAlignment = VerticalAlignment.Center }, size } },
+                new WrapPanel { Children =
+                {
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 0, 16, 0), Children =
+                        { new TextBlock { Text = "Disk cache limit", VerticalAlignment = VerticalAlignment.Center }, size } },
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children =
+                        { new TextBlock { Text = "Render profile", VerticalAlignment = VerticalAlignment.Center }, profile } }
+                } },
+                load,
                 new TextBlock { Text = "Active files stay available even above the limit. Export waits for the final audio.", TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
                 detail
             }

@@ -30,7 +30,7 @@ internal sealed partial class MainWindow
     {
         // Work on a private source. Neither the nested editor nor its audition
         // changes the project or settings until Beat grid is applied.
-        var dialog = PanelWindow("Hot cues & anchors", 620);
+        var dialog = PanelWindow("Hot cues & anchors", 666);
         var source = draft.Copy();
         var mix = new Mix { Clips = [source] };
         using var session = new DraftLoop(_document);
@@ -39,6 +39,9 @@ internal sealed partial class MainWindow
         var time = new TextBox { Name = "GuideTime", Width = 104 };
         var name = new TextBox { Name = "HotName", Width = 176, MaxLength = HotCue.MaxName, PlaceholderText = "Cue name" };
         var colour = new ComboBox { Name = "HotColour", ItemsSource = Colours.Tunes.Select(c => c.Name).ToArray(), Width = 109 };
+        string[] roles = ["Auto", "Mix In", "Mix Out", "Drop", "Break", "Loop", "Jump"];
+        var role = new ComboBox { Name = "HotRole", ItemsSource = roles, Width = 110 };
+        ToolTip.SetTip(role, "Mix In and Mix Out take priority. Auto uses the tune half. Drop, Break, Loop and Jump are personal landmarks.");
         var pulse = new TextBox { Name = "AnchorTempo", Width = 90 };
         var anchors = new ComboBox { Name = "AnchorList", Width = 330, PlaceholderText = "No anchors" };
         var phrases = new ComboBox { Name = "PhraseList", Width = 450, PlaceholderText = "No complete phrases" };
@@ -85,10 +88,11 @@ internal sealed partial class MainWindow
                 button.Foreground = cue is null ? Brush.Parse(Colours.Soft) : Colours.Tunes[cue.Colour].Title;
                 button.BorderBrush = index == selected ? Brush.Parse(Colours.Accent) : Brushes.Transparent;
                 button.BorderThickness = new Thickness(2);
-                ToolTip.SetTip(button, cue is null ? $"Set cue {letter}" : $"{cue.Name}   ·   {cue.At:0.###} s   ·   Ctrl+Alt+{index + 1}");
+                ToolTip.SetTip(button, cue is null ? $"Set cue {letter}" : $"{cue.Name}   ·   {roles[(int)cue.Kind]}   ·   {cue.At:0.###} s   ·   Ctrl+Alt+{index + 1}");
                 if (index != selected) continue;
                 name.Text = cue?.Name ?? "";
                 colour.SelectedIndex = cue?.Colour ?? index;
+                role.SelectedIndex = (int)(cue?.Kind ?? HotCueKind.Auto);
                 clear.IsEnabled = cue is not null;
                 if (cue is not null) Goto(cue.At);
             }
@@ -115,7 +119,7 @@ internal sealed partial class MainWindow
             if (!Read(out double at)) return;
             string title = name.Text?.Trim() ?? "";
             if (title.Length == 0) title = $"Cue {(char)('A' + slot)}";
-            HotCue cue = new(slot, at, title, colour.SelectedIndex);
+            HotCue cue = new(slot, at, title, colour.SelectedIndex, (HotCueKind)role.SelectedIndex);
             if (!HotCue.Valid([cue])) { status.Text = "Choose a colour and a short cue name."; return; }
             source.HotCues = [.. (source.HotCues ?? []).Where(c => c.Slot != slot).Append(cue).OrderBy(c => c.Slot)];
             Select(slot);
@@ -195,7 +199,7 @@ internal sealed partial class MainWindow
                     Row(Label("Phrases"), phrases),
                     Label("Hot cues    ·    Ctrl+Alt+1–8 on the timeline"),
                     Row(keys),
-                    Row(name, colour, setCue, clear),
+                    Row(name, colour, role, setCue, clear),
                     Label("Beat anchors    ·    Start a new bar and tempo at the source time above."),
                     Row(Label("BPM"), pulse, add),
                     Row(anchors, remove),

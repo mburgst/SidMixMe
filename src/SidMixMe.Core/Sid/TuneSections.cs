@@ -9,6 +9,9 @@ public enum SectionKind { Main, Intro, Break, Outro }
 public sealed record TuneSection(double From, double To, double? Bpm, double FirstBeat, double Confidence, VoiceRoles? Roles)
 {
     public double? Energy { get; init; }
+    public string? Key { get; init; }
+    public double LeadActivity { get; init; }
+    public double BassActivity { get; init; }
     public double? Loudness { get; init; }
     public SectionKind Kind { get; init; }
     public double? RepeatOf { get; init; }
@@ -41,6 +44,8 @@ public sealed record TuneSections(TuneSection[] Items)
             if (item is null || item.From != end || !(item.To > end && item.To <= length + 0.1)
                 || !double.IsFinite(item.FirstBeat) || item.Confidence is < 0 or > 1
                 || item.Energy is not (>= 0 and <= 1) || item.Loudness is < -100 or > 30
+                || item.LeadActivity is not (>= 0 and <= 1) || item.BassActivity is not (>= 0 and <= 1)
+                || item.Key is { } key && !MusicKey.Fits(key, key)
                 || !Enum.IsDefined(item.Kind) || item.StructureConfidence is < 0 or > 1
                 || item.RepeatOf is double repeat && (repeat < 0 || repeat >= item.From)
                 || item.Bpm is < Beats.MinBpm or > Beats.MaxBpm
@@ -85,7 +90,8 @@ public sealed partial record TuneAnalysis
 {
     // One linear pass across the entire recording, including the tail after
     // the 90-second browser scan. Carry oscillator state across boundaries.
-    internal static TuneSections AnalyseSections(SidRecording recording, double latency, CancellationToken cancel, double[]? powers = null)
+    internal static TuneSections AnalyseSections(SidRecording recording, double latency, CancellationToken cancel,
+        double[]? powers = null, double tuning = 0)
     {
         const double window = 12;
         double duration = recording.Seconds;
@@ -97,6 +103,7 @@ public sealed partial record TuneAnalysis
         var strikes = new int[n];
         var played = new double[n];
         var pitch = new double[n];
+        var chroma = new double[12];
         var onsets = new List<double>();
         var parts = new List<TuneSection>();
         var patterns = new Dictionary<string, double>();
@@ -108,7 +115,9 @@ public sealed partial record TuneAnalysis
             {
                 double weight = now - since[i];
                 played[i] += weight;
-                pitch[i] += weight * (69 + 12 * Math.Log2(frequency[i] * recording.CpuHz / (1 << 24) / 440));
+                double note = 69 + 12 * Math.Log2(frequency[i] * recording.CpuHz / (1 << 24) / 440);
+                pitch[i] += weight * note;
+                chroma[((int)Math.Round(note - tuning) % 12 + 12) % 12] += weight;
             }
             since[i] = Math.Max(0, now);
         }
@@ -119,6 +128,7 @@ public sealed partial record TuneAnalysis
             if (duration - to < 0.1) to = duration;
             Array.Clear(played);
             Array.Clear(pitch);
+            Array.Clear(chroma);
             Array.Clear(noise);
             Array.Clear(strikes);
             onsets.Clear();
@@ -179,8 +189,18 @@ public sealed partial record TuneAnalysis
                 string key = string.Join(';', motif.Select(m => $"{Math.Round((m.At - motif[0].At) * 20)}/{m.Voice}/{m.Pitch}"));
                 if (!patterns.TryAdd(key, from)) repeated = patterns[key];
             }
+            // A lone oscillator should not be counted as both a bass and a lead.
+            // Register occupancy estimates activity, not the actual voice level.
+            double Occupied(int voice) => Math.Clamp(played[voice - 1] / (to - from), 0, 1);
+            bool bassOnly = roles != null && roles.Bass == roles.Melody &&
+                pitch[roles.Bass - 1] < 52 * played[roles.Bass - 1];
             parts.Add(new TuneSection(from, to, tempo, tempo.HasValue ? beat + latency : from, confidence, roles)
-                { Energy = intensity, Loudness = lufs, RepeatOf = repeated });
+            {
+                Energy = intensity, Loudness = lufs, RepeatOf = repeated,
+                Key = chroma.Count(v => v >= 0.1) >= 3 ? FindKey(chroma) : null,
+                LeadActivity = roles == null || bassOnly ? 0 : Occupied(roles.Melody),
+                BassActivity = roles != null && (bassOnly || roles.Bass != roles.Melody) ? Occupied(roles.Bass) : 0
+            });
             if (to == duration) break;
         }
         // Compare with this tune's own busy passages. A sparse one-voice

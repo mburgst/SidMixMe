@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.8
+
+- Choose a Warm-up, Party, Festival, Wave or custom energy goal for Best order. Check the planned curve against the overview.
+- Open the tempo assistant for original, base, current and target BPM, automatic and manual changes, individual limits and original tempo protection.
+- Compare replacements on both sides of a setlist entry or linked timeline tune. Audition the original and the alternative and undo the exchange in one step.
+- Copy, save, reverse, stretch and preview beat-based automation with Ctrl+Shift+A. Five built-in patterns include Bass Kill, Filter Build-up, Breakdown, Stutter and Slow Down.
+- Assign a role to each hot cue and attach project markers to a tune so they follow edits.
+- See the beat grid and key in the setlist while detailed measurements continue in the background.
+- Compare the passages that actually overlap. Local bass, melody, rhythm, key, energy and drift inform transition suggestions.
+- Measure loudness in small PCM blocks and retain the filter state between them.
+- Choose Eco, Balanced, Performance or Live for the shared rendering pool. Playback and preview can reduce background work.
+- Reuse compressed SID register recordings across sessions within the audio cache limit. Recordings and rendered tracks account for the emulator and ROMs.
+
 ## 0.5.7 (2026-12-30)
 
 - SidPlayFpNet now runs the C64, records SID writes and renders voices and previews in .NET 10. Building from source needs a fresh audio device bridge for ABI 5.

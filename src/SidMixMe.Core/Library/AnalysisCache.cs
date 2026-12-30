@@ -10,7 +10,7 @@ namespace SidMixMe.Library;
 internal sealed class AnalysisCache
 {
     // Bump for changes to the grid, rendering, meter or interpretation of any value.
-    internal const int Version = 2;
+    internal const int Version = 3;
     internal sealed record Key(string Content, int Song, double Length, bool Full, ChipSound? Sound);
     private sealed record Row(string File, Key Id, TuneAnalysis Result);
     private readonly string _path = Path.Combine(AppFolders.Data, $"analysis-{Version}.jsonl");

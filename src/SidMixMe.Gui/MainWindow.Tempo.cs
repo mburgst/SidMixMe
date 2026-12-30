@@ -1,0 +1,126 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Layout;
+using Avalonia.Media;
+using Avalonia.Threading;
+using SidMixMe.Mixing;
+
+namespace SidMixMe.Gui;
+
+internal sealed partial class MainWindow
+{
+    private async void TempoAssistant(Clip clip)
+    {
+        var mix = _document.Mix;
+        var options = _document.Options.Blend;
+        bool listed = mix.Setlist.Contains(clip);
+        bool locked = !listed && Blend.Protected(mix).Contains(clip);
+        var dialog = PanelWindow("Tempo assistant", 582);
+        static TextBlock Label(string text, string colour = Colours.Text) => new()
+        {
+            Text = text, Foreground = Brush.Parse(colour), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
+        };
+        static StackPanel Row(params Control[] controls)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10 };
+            foreach (var control in controls) row.Children.Add(control);
+            return row;
+        }
+        static string Bpm(double? value) => value is double bpm ? $"{bpm:0.#}" : "—";
+        static string Limit(int value) => value == 0 ? "Unlimited" : $"±{value}%";
+        var info = Label("", Colours.Accent);
+        info.Name = "TempoReading";
+        var cause = Label("");
+        var hint = Label("", Colours.Warning);
+        var policy = new CheckBox { Content = "Protect original tempo", Name = "ProtectTempo", IsChecked = clip.ProtectTempo, IsEnabled = !locked };
+        int?[] limits = [null, 0, 3, 6, 10, 15, 20];
+        if (!limits.Contains(clip.TempoLimit)) limits = [.. limits, clip.TempoLimit];
+        var limit = new ComboBox
+        {
+            Name = "TempoLimit", Width = 210,
+            ItemsSource = limits.Select(n => n is int percent ? Limit(percent) : $"Project · {Limit(options.MaxTempoPercent)}").ToArray(),
+            SelectedIndex = Array.IndexOf(limits, clip.TempoLimit)
+        };
+        var reset = new Button { Content = "Reset automatic", Name = "ResetAutomatic", IsVisible = !listed,
+            IsEnabled = !locked && Blend.HasAutomaticTempo(clip) };
+        ToolTip.SetTip(reset, "Keep manual tempo and curves. Realign adjacent fades without new glides.");
+        var apply = new Button { Content = "Apply", Classes = { "accent" }, IsEnabled = !locked };
+        var sequence = listed ? mix.Setlist : mix.Clips.OrderBy(c => c.Start).ToList();
+        int index = sequence.IndexOf(clip);
+        var neighbours = sequence.Where((_, i) => Math.Abs(i - index) == 1).ToArray();
+        void Advice()
+        {
+            bool protect = policy.IsChecked == true;
+            limit.IsEnabled = !protect && !locked;
+            int cap = limits[limit.SelectedIndex] ?? options.MaxTempoPercent;
+            double change = protect ? 0 : cap == 0 ? double.PositiveInfinity : cap / 100.0;
+            hint.Text = locked ? "Unlock the tune or transition to edit its tempo."
+                : protect ? "Applying protection removes manual and automatic tempo changes. Undo restores them."
+                : listed ? "These settings apply when you make the mix."
+                : "Limits apply to automatic changes. Manual tempo edits stay in place.";
+            if (locked || clip.Bpm is not double own) return;
+            foreach (var other in neighbours)
+            {
+                if (other.Bpm is not double adjacent) continue;
+                double ratio = Beats.Fold(own / adjacent);
+                double otherCap = other.EffectiveTempoLimit(options.MaxTempoPercent);
+                bool clash = ratio * (1 - change) > 1 + otherCap || 1 - otherCap > ratio * (1 + change);
+                if (!clash && Math.Abs(Math.Log2(ratio)) <= 0.24) continue;
+                hint.Text += $"\n{own:0.#} and {adjacent:0.#} BPM · {(clash ? "No shared tempo" : "Large change")}. Try a free fade or a bridge near {own / Math.Sqrt(ratio):0.#} BPM.";
+                break;
+            }
+        }
+        policy.IsCheckedChanged += (_, _) => Advice();
+        limit.SelectionChanged += (_, _) => Advice();
+        Advice();
+        void Update()
+        {
+            double? position = listed ? null : MixDocument.PositionIn(clip, _cursor);
+            var reading = TempoReading.At(clip, position ?? clip.In);
+            info.Text = $"Original  {Bpm(reading.Original)}     Base  {Bpm(reading.Base)}     Now  {Bpm(reading.Current)}     Target  {Bpm(reading.Target)} BPM";
+            cause.Text = $"{(position.HasValue ? "Playhead" : "Tune start")}  ·  {reading.Factor - 1:+0.0%;-0.0%;0%}  ·  {reading.Cause}";
+        }
+        Update();
+        reset.Click += (_, _) =>
+        {
+            _document.Edit(() => Blend.ResetAutomatic(mix, clip, options), "Reset automatic tempo");
+            dialog.Close();
+        };
+        apply.Click += (_, _) =>
+        {
+            bool protect = policy.IsChecked == true;
+            var selected = limits[limit.SelectedIndex];
+            _document.Edit(() =>
+            {
+                Blend.SetTempoPolicy(mix, clip, protect, selected, options);
+                // Keep the linked row consistent for future rebuilds.
+                if (!listed && clip.SourceId is { } source && mix.Setlist.Find(c => c.Id == source && c.Song == clip.Song && c.File == clip.File) is { } entry)
+                {
+                    Blend.SetTempoPolicy(mix, entry, protect, selected, options);
+                    if (mix.AppliedSetlist?.Choices.GetValueOrDefault(source) is { } used)
+                        mix.AppliedSetlist.Choices[source] = used with { TempoLimit = selected, ProtectTempo = protect ? true : null };
+                }
+            }, "Tempo assistant");
+            dialog.Close();
+        };
+        dialog.Content = new ScrollViewer
+        {
+            Content = new StackPanel
+            {
+                Margin = new Thickness(18), Spacing = 12, Children =
+                {
+                    new TextBlock { Text = clip.Title, FontSize = 17, TextTrimming = TextTrimming.CharacterEllipsis },
+                    info, cause,
+                    Row(Label("Automatic limit"), limit), policy, hint,
+                    Row(Label("●  Manual curve", "#5CE1FF"), Label("■  Automatic glide", Colours.Warning), Label("Timeline mode 3", Colours.Soft)),
+                    DialogButtons(dialog, "Cancel", reset, apply)
+                }
+            }
+        };
+        var refresh = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(160) };
+        refresh.Tick += (_, _) => Update();
+        if (!listed) refresh.Start();
+        try { await dialog.ShowDialog(this); }
+        finally { refresh.Stop(); }
+    }
+}
