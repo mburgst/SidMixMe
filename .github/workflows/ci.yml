@@ -33,30 +33,46 @@ jobs:
       - name: Build
         run: bash .github/check-build.sh build
 
+      - name: Keep build files out of local review reports
+        if: runner.os == 'Windows'
+        run: |
+          output=artifacts/review/ci-probe
+          if log=$(dotnet restore SidMixMe.slnx --artifacts-path "$output" 2>&1); then
+            echo "Unexpected restore in $output"
+            exit 1
+          fi
+          grep -Fq 'KeepReviewBuild=true' <<< "$log"
+          test ! -e "$output"
+
       # No tunes and no ROMs here: the checks make their own tunes.
       - name: Check the core
         run: dotnet "$SIDMIXME_CHECKS_DLL"
 
       - name: Check mixer, effects and export
         run: |
-          # Exercise the local launcher on Windows, where mapped files can
-          # prevent deletion. Its private build must disappear with the stems.
+          # On Windows run two checks with one local build. Its entire scratch
+          # directory must be empty afterwards, and the screenshots must stay.
           checks="$SIDMIXME_CHECKS_DLL"
+          args=(--mix)
           if [ "$RUNNER_OS" = Windows ]; then
             dotnet build tests/SidMixMe.Checks -c Release --artifacts-path "$SIDMIXME_BUILD/launcher"
             checks="$SIDMIXME_BUILD/launcher/bin/SidMixMe.Checks/release/SidMixMe.Checks.dll"
+            args=(--review "$RUNNER_TEMP/review" mix setlist)
           fi
           scratch="$RUNNER_TEMP/mixer-temp"
           mkdir "$scratch"
           status=0
           TMP="$scratch" TEMP="$scratch" TMPDIR="$scratch" \
-            dotnet "$checks" --mix || status=$?
+            dotnet "$checks" "${args[@]}" || status=$?
           rmdir "$scratch"
-          exit "$status"
+          if [ "$status" != 0 ]; then exit "$status"; fi
+          if [ "$RUNNER_OS" = Windows ]; then
+            test -n "$(find "$RUNNER_TEMP/review/setlist" -name '*.png' -print -quit)"
+          fi
 
-      # The full window run below includes these checks on macOS.
+      # Windows includes these in the review and macOS in the full window run.
       - name: Check the setlist and tempo controls without playback
-        if: runner.os != 'macOS'
+        if: runner.os == 'Linux'
         run: dotnet "$SIDMIXME_CHECKS_DLL" --setlist "$RUNNER_TEMP/setlist"
 
       # Playing needs a sound device, which only the Mac has here.
