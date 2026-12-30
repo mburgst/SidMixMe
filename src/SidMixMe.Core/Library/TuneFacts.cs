@@ -70,6 +70,12 @@ public sealed class TuneFacts : IDisposable
         _wake.Set();
     }
 
+    internal void WantSongs(IEnumerable<(string File, int Song)> songs)
+    {
+        _wanted = [.. songs.Select(s => new Request(s.File, s.Song))];
+        _wake.Set();
+    }
+
     public void Want(string file, int song)
     {
         Interlocked.Exchange(ref _selected, new(file, song));

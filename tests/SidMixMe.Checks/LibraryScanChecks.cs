@@ -53,5 +53,17 @@ internal static class LibraryScanChecks
         browser.Find("", second);
         check("Analyse more skips the previous 200 candidates", first.Pending.Count == 200
             && second.Pending.Count == 200 && !first.Pending.Intersect(second.Pending).Any());
+        string unknown = Path.Combine(collection, "entry-1.sid");
+        settings.UpdateCard(unknown, new(1, 1, 5));
+        settings.UpdateCard(unknown, new(2, 1, 4));
+        settings.Library = new(Minimum: 80, Rating: 4);
+        var smart = new LibrarySearch(settings, again);
+        smart.Includes(new(unknown, "Many songs", "", ""), null);
+        check("smart playlists request each rated subtune of the same SID",
+            smart.Pending.SequenceEqual([(unknown, 1), (unknown, 2)]));
+        var more = new LibrarySearch(settings, again, attempted: [(unknown, 1)]);
+        more.Includes(new(unknown, "Many songs", "", ""), null);
+        check("a measured or attempted song does not mask a pending sibling",
+            more.Pending.SequenceEqual([(unknown, 2)]));
     }
 }

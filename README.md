@@ -775,6 +775,7 @@ dotnet run --project tests/SidMixMe.Checks -c Release -- --review artifacts/revi
 dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
 dotnet run --project tests/SidMixMe.Checks -c Release -- --benchmark         # fixed synthetic analysis and WAV export
 dotnet run --project tests/SidMixMe.Checks -c Release -- --index-benchmark   # 10k, 50k and 100k synthetic songs
+dotnet run --project tests/SidMixMe.Checks -c Release -- --startup-benchmark 10000  # also 50000 or 100000
 dotnet run --project tests/SidMixMe.Checks -c Release -- --setlist <folder>  # setlist and transitions without a sound device
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
 dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes>  # a whole mix of real tunes, with times
@@ -791,6 +792,9 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 The separate index benchmark times opening and filtering a generated
 index, excluding application startup, source validation and audio analysis.
+The startup benchmark measures Avalonia initialisation through the first
+headless frame and first page of 400 results with a synthetic HVSC path
+list. It excludes process launch, fixture creation and actual SID reads.
 
 For a release review, `--review <folder>` runs `core`, `mix`, `setlist` and
 `gui` in order. Append the names to run just those checks, for example

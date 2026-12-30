@@ -12,7 +12,8 @@ internal sealed record LibraryCriteria(int View = 0, string Composer = "", int? 
 }
 
 /// <summary>One snapshot per search. Filter the entire index before ranking the first page.</summary>
-internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page = 0, HashSet<string>? attempted = null)
+internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page = 0,
+    HashSet<(string File, int Song)>? attempted = null)
 {
     public const int PageSize = 400;
     public const int BatchSize = 200;
@@ -27,7 +28,7 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
     public Dictionary<string, int> Songs { get; } = new(settings.Songs);
     private readonly Dictionary<string, SongCard[]> _cards = settings.Library.HasCards ? new(settings.Cards) : [];
     internal readonly Dictionary<string, int[]> Matches = [];
-    public List<string> Pending { get; } = [];
+    public List<(string File, int Song)> Pending { get; } = [];
     public int Unknown { get; private set; }
 
     public static string FullPath(FoundTune tune, string? root) => Path.GetFullPath(root is null
@@ -56,11 +57,8 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
         if (!Criteria.HasMusic) return true;
         if (facts.Get(file, song) is not { } fact)
         {
-            if (Pending.Count < BatchSize && attempted?.Contains(file) != true && !Pending.Contains(file))
-            {
-                Pending.Add(file);
-                Songs[file] = song;
-            }
+            if (Pending.Count < BatchSize && attempted?.Contains((file, song)) != true && !Pending.Contains((file, song)))
+                Pending.Add((file, song));
             Unknown++;
             return false;
         }

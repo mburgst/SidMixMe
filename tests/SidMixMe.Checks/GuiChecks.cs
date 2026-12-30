@@ -22,6 +22,41 @@ internal static partial class GuiChecks
     private static string _outputFolder = "";
     private static MainWindow _window = null!;
 
+    // One fresh process per size. The window opens a synthetic HVSC path
+    // catalogue, independent of any installed music, ROMs or personal folders.
+    public static int StartupBenchmark(int paths)
+    {
+        string root = Path.Combine(AppFolders.Data, "synthetic");
+        string docs = Directory.CreateDirectory(Path.Combine(root, "DOCUMENTS")).FullName;
+        File.WriteAllLines(Path.Combine(docs, "Songlengths.md5"), Enumerable.Range(1, paths)
+            .Select(i => $"; /MUSICIANS/A/Artist/Title_{i:D6}.sid"));
+        var settings = new Settings { HvscFolder = root, Folders = [] };
+        GC.Collect();
+        long start = GC.GetTotalAllocatedBytes(true);
+        var time = Stopwatch.StartNew();
+        LinuxFonts.BindHarfBuzz();
+        AppBuilder.Configure<GuiApp>().UseSkia().WithInterFont()
+            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false }).SetupWithoutStarting();
+        _window = new MainWindow(null, settings);
+        _window.FitToScreen(new Size(1024, 728));
+        _window.Show();
+        try
+        {
+            Pump();
+            AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+            double frame = time.Elapsed.TotalMilliseconds;
+            var list = Named<ListBox>("TuneList");
+            if (!WaitFor(() => list.ItemCount == LibrarySearch.PageSize, 60)) return 1;
+            double firstPage = time.Elapsed.TotalMilliseconds;
+            long allocated = GC.GetTotalAllocatedBytes(true) - start;
+            using var process = Process.GetCurrentProcess();
+            Console.WriteLine($"paths={paths} firstFrameMs={frame:F1} firstPageMs={firstPage:F1} " +
+                $"bytesAllocated={allocated} workingSetBytes={process.WorkingSet64}");
+            return 0;
+        }
+        finally { _window.Close(); }
+    }
+
     public static int Run(string[] args)
     {
         _outputFolder = Directory.CreateDirectory(args[0]).FullName;

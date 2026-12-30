@@ -35,7 +35,7 @@ internal static partial class GuiChecks
         Activate(filters, "Apply");
         var settings = Settings.Load();
         Check("a smart playlist retains the rating and tag across restarts",
-            settings.Collections.Any(c => c is { Name: "Party picks", Rule.Rating: 4, Rule.Tag: "party" }) &&
+            settings.Collections.Any(c => c is { Name: "Party picks", Rule.View: 0, Rule.Rating: 4, Rule.Tag: "party" }) &&
             settings.Cards[item.File].Any(c => c.Notes == "Try near the end") &&
             WaitFor(() => list.ItemCount == 1 && list.Items[0] is TuneItem { FixedSong: > 0 }, 10));
         Press("FilterButton");

@@ -10,6 +10,8 @@ using SidMixMe.Sid;
 //    or: SidMixMe.Checks --gui folder [a.sid b.sid]   the window, with pictures in the folder
 //    or: SidMixMe.Checks --time tune.sid   how fast it renders
 //    or: SidMixMe.Checks --benchmark       synthetic analysis and PCM comparison
+//    or: SidMixMe.Checks --index-benchmark     compact analysis index and first filter
+//    or: SidMixMe.Checks --startup-benchmark 100000   headless window and HVSC-style metadata
 //    or: SidMixMe.Checks --audio tune.sid  the audio device, starting and stopping
 //    or: SidMixMe.Checks --analyse tune.sid ...
 //    or: SidMixMe.Checks --wav tune.sid output-folder [seconds]
@@ -21,6 +23,8 @@ if (args is ["--review", ..])
     return CheckRun.Review(args);
 
 const int Rate = 44100;
+if (args is ["--startup-benchmark", var size] && int.TryParse(size, out int paths) && paths is 10000 or 50000 or 100000)
+    return GuiChecks.StartupBenchmark(paths);
 if (args is ["--index-benchmark"])
     return IndexChecks59.Benchmark();
 if (args is ["--benchmark"])

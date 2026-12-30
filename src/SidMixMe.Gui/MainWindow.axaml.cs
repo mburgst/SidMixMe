@@ -640,7 +640,7 @@ internal sealed partial class MainWindow : Window
     }
 
     private int _page, _finding;
-    private readonly HashSet<string> _attempted = [];
+    private readonly HashSet<(string File, int Song)> _attempted = [];
     private void Search() => Search(false, 0);
 
     private async void Search(bool refresh, int page, bool more = false)
@@ -680,8 +680,9 @@ internal sealed partial class MainWindow : Window
             if (!refresh)
             {
                 _analysed = query.Trim().Length > 0 || criteria.View != 0 || criteria.HasFilter
-                    ? [.. request.Pending.Concat(items.Select(i => i.File)).Distinct().Take(MaxAnalysed)] : [];
-                _document.Facts.Want(_analysed, request.Songs);
+                    ? [.. request.Pending.Concat(items.Select(i => (i.File, i.FixedSong ?? request.Songs.GetValueOrDefault(i.File))))
+                        .Distinct().Take(MaxAnalysed)] : [];
+                _document.Facts.WantSongs(_analysed);
                 _attempted.UnionWith(request.Pending);
                 _firstShown = null;
             }
@@ -714,8 +715,9 @@ internal sealed partial class MainWindow : Window
 
     private const int MaxAnalysed = LibrarySearch.BatchSize;
     private volatile bool _factsGrown;
-    private string? _fitsFor, _firstShown;
-    private IReadOnlyList<string> _analysed = [];
+    private string? _fitsFor;
+    private (string File, int Song)? _firstShown;
+    private IReadOnlyList<(string File, int Song)> _analysed = [];
 
     /// <summary>Tempo and key beside each hit, and whether it goes with the mix as it is.</summary>
     private void ShowFacts(IEnumerable<TuneItem> items)
@@ -740,11 +742,12 @@ internal sealed partial class MainWindow : Window
         if (TuneList.ItemsSource is not List<TuneItem> items)
             return;
         // The rows on the screen come before the others.
-        string[] shown = [.. TuneList.GetRealizedContainers().Select(c => c.DataContext).OfType<TuneItem>().Select(i => i.File)];
+        (string File, int Song)[] shown = [.. TuneList.GetRealizedContainers().Select(c => c.DataContext)
+            .OfType<TuneItem>().Select(i => (i.File, i.Song))];
         if (_analysed.Count > 0 && shown.Length > 0 && shown[0] != _firstShown)
         {
             _firstShown = shown[0];
-            _document.Facts.Want([.. shown.Concat(_analysed).Distinct()], _settings.Songs);
+            _document.Facts.WantSongs(shown.Concat(_analysed).Distinct());
         }
         string? before = _fitsFor;
         bool grown = _factsGrown;
