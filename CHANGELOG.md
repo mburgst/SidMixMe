@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.6 (unreleased)
+## 0.5.6 (2026-12-30)
 
 - Press F3 in the setlist to find a tune that bridges two neighbours. Compare both ratings and audition both transitions before inserting it.
 - Click or drag the overview strip below the timeline to navigate the whole mix. See the playhead, warnings, markers and the visible area.
