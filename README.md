@@ -519,12 +519,20 @@ dotnet run --project src/SidMixMe.Gui -c Release
 The checks make their own tunes, so they need neither HVSC nor ROMs:
 
 ```bash
+dotnet run --project tests/SidMixMe.Checks -c Release -- --review artifacts/review/local  # one build for the full review
 dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
 dotnet run --project tests/SidMixMe.Checks -c Release -- --setlist <folder>  # setlist and transitions without a sound device
 dotnet run --project tests/SidMixMe.Checks -c Release -- --gui <folder>      # the window, with pictures
 dotnet run --project tests/SidMixMe.Checks -c Release -- --set <folder> <tunes>  # a whole mix of real tunes, with times
 dotnet run --project tests/SidMixMe.Checks -c Release -- <HVSC> [ROMs] [tune]  # the core, against libsidplayfp
 ```
+
+For a release review, `--review <folder>` runs `core`, `mix`, `setlist` and
+`gui` in order. Append the names to run just those checks, for example
+`--review artifacts/review/local core mix setlist` without an audio device.
+They share one private build. Each has a separate process and temporary
+profile. The first failure stops the review and returns its exit code.
+Screenshots go into `setlist` and `gui` under the requested folder.
 
 Each project run builds the checks, GUI and core in a fresh temporary folder.
 The launcher removes that build, the settings, audio cache and test files when
@@ -536,8 +544,11 @@ For instance, `--mix <folder>` keeps the FLAC samples for inspection.
 
 An explicit `dotnet build SidMixMe.slnx` creates a reusable build. Running
 its checks DLL cleans the test data and leaves the build available to other
-consumers. The CI and package jobs remove their shared build after the last
-check. Neither mode sweeps other builds or the native libraries.
+consumers. To avoid leaving these builds among reports, restore and build
+reject an `--artifacts-path` inside `artifacts/review` unless you explicitly
+pass `-p:KeepReviewBuild=true`. The CI and package jobs remove their shared
+build after the last check. Neither mode sweeps other builds or the native
+libraries.
 
 `scripts/package.sh` builds the package of the system it runs on, and
 `scripts/try-package.sh` unpacks it and tries it out.

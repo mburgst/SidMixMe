@@ -6,6 +6,7 @@ using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
 // Usage: SidMixMe.Checks [HVSC folder] [ROM folder] [part of a tune's name]
+//    or: SidMixMe.Checks --review folder [core mix setlist gui]
 //    or: SidMixMe.Checks --mix             the time line, with tunes made here
 //    or: SidMixMe.Checks --gui folder [a.sid b.sid]   the window, with pictures in the folder
 //    or: SidMixMe.Checks --time tune.sid   how fast it renders
@@ -15,6 +16,9 @@ using SidMixMe.Sid;
 // The synthetic checks always run; those with real tunes need an HVSC.
 if (!CheckRun.IsWorker)
     return CheckRun.Start(args);
+
+if (args is ["--review", ..])
+    return CheckRun.Review(args);
 
 const int Rate = 44100;
 if (args is ["--wav", ..])

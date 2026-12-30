@@ -13,6 +13,33 @@ internal static class CheckRun
     public static bool IsWorker => Environment.GetEnvironmentVariable(Worker) is { Length: > 0 } path
         && path == Environment.GetEnvironmentVariable(AppFolders.OverrideVariable);
 
+    // The launcher owns the build until this worker exits. Each part reuses
+    // the same executable but gets a fresh process, profile and audio cache.
+    public static int Review(string[] args)
+    {
+        string[] all = ["core", "mix", "setlist", "gui"];
+        string[] parts = args.Length > 2 ? args[2..] : all;
+        if (args.Length < 2 || string.IsNullOrWhiteSpace(args[1]) || parts.Except(all).Any())
+        {
+            Console.Error.WriteLine("Usage: --review <output folder> [core mix setlist gui]");
+            return 2;
+        }
+
+        foreach (string part in parts)
+        {
+            Console.WriteLine($"Checking {part}");
+            string[] arguments = part switch
+            {
+                "core" => [Path.Combine(AppFolders.Data, "no-library")],
+                "mix" => ["--mix"],
+                _ => ["--" + part, Path.Combine(args[1], part)]
+            };
+            int result = Start(arguments);
+            if (result != 0) return result;
+        }
+        return 0;
+    }
+
     private static ProcessStartInfo Prebuilt()
     {
         string host = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the test host.");

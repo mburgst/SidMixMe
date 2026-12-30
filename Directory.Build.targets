@@ -1,4 +1,15 @@
-<Project>
+<Project InitialTargets="CheckReviewBuildPath">
+  <!-- A direct solution restore/build has no owner to delete its output after
+       the last check. Catch this before even NuGet writes to the report tree. -->
+  <Target Name="CheckReviewBuildPath" Condition="'$(ArtifactsPath)' != '' and '$(KeepReviewBuild)' != 'true'">
+    <PropertyGroup>
+      <_ReviewRoot>$([MSBuild]::NormalizeDirectory('$(MSBuildThisFileDirectory)', 'artifacts', 'review'))</_ReviewRoot>
+      <_BuildRoot>$([MSBuild]::NormalizeDirectory('$(ArtifactsPath)'))</_BuildRoot>
+    </PropertyGroup>
+    <Error Condition="$(_BuildRoot.StartsWith('$(_ReviewRoot)', System.StringComparison.OrdinalIgnoreCase))"
+           Text="Use dotnet run --project tests/SidMixMe.Checks -c Release -- --review artifacts/review/local for a temporary build. To keep a build under artifacts/review explicitly, pass -p:KeepReviewBuild=true." />
+  </Target>
+
   <!-- The native bridge and its libraries are built by scripts/build-native-*.sh,
        not by MSBuild. The scripts collect them in native/out/<os>, and every
        executable gets them in its own native folder, on build and on publish. -->
