@@ -23,8 +23,11 @@ public sealed record SetlistState(AutoMixOptions? Options, Dictionary<string, Se
 
 public sealed record SetlistChoice(int Song, double Length, int? Limit, bool SkipLeveling, double? ManualTempo, double Origin)
 {
+    public string? Guides { get; init; }
+    internal static string? GuideStamp(Clip c) => c.HotCues is null && c.GridAnchors is null ? null :
+        JsonSerializer.Serialize(new { c.HotCues, c.GridAnchors });
     internal static SetlistChoice Of(Clip c) => new(c.Song, c.Length, c.MaxSeconds, c.SkipLeveling,
-        c.GridByHand ? c.Bpm : null, c.GridByHand ? c.FirstBeat : 0);
+        c.GridByHand ? c.Bpm : null, c.GridByHand ? c.FirstBeat : 0) { Guides = GuideStamp(c) };
 }
 
 internal sealed record EntryLink(Clip? First, bool Moved, bool Changed, bool Locked, string? Warning)

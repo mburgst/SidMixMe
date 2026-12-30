@@ -7,6 +7,8 @@ using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
 
+internal enum NavigatorMode { Timeline, Tempo, Energy, Loudness }
+
 /// <summary>A whole-set view in the horizontal scroll track. Motion uses cached time ranges, never PCM.</summary>
 internal sealed class MixNavigator : Control
 {
@@ -23,9 +25,101 @@ internal sealed class MixNavigator : Control
     public event Action<double>? ScrollTo;
     public event Action<double>? JumpTo;
 
+    private Mix? _mix;
+    private NavigatorMode _mode;
+    private MixSample[]? _profile;
+    private Sid.TuneAnalysis?[] _analysis = [];
+    internal bool AnalysisChanged(Mix mix)
+    {
+        if (mix.Clips.Count != _analysis.Length) return true;
+        for (int i = 0; i < _analysis.Length; i++)
+            if (!ReferenceEquals(_analysis[i], mix.Clips[i].Analysis)) return true;
+        return false;
+    }
+    private Size _graphSize;
+    private readonly List<PolylineGeometry> _lines = [];
+    private readonly List<(IBrush Ink, Rect Area)> _flags = [];
+    private static readonly IBrush Quiet = Brush.Parse("#80857BDC");
+    private static readonly Pen[] Pens = [new(Brushes.Transparent), new(Brush.Parse("#5CE1FF"), 2),
+        new(Brush.Parse("#7DF09A"), 2), new(Brush.Parse("#FFC04A"), 2)];
+
+    public MixNavigator()
+    {
+        var menu = new ContextMenu();
+        foreach (var mode in Enum.GetValues<NavigatorMode>())
+        {
+            var item = new MenuItem { Header = mode.ToString() };
+            item.Click += (_, _) => Switch(mode);
+            menu.Items.Add(item);
+        }
+        ContextMenu = menu;
+    }
+
+    internal void Switch(NavigatorMode mode)
+    {
+        _mode = mode;
+        _graphSize = default;
+        InvalidateVisual();
+    }
+
+    private void Plot(DrawingContext context)
+    {
+        if (_mix is null || _duration <= 0) return;
+        _profile ??= MixSample.Profile(_mix, _duration);
+        if (_graphSize != Bounds.Size)
+        {
+            _graphSize = Bounds.Size;
+            _lines.Clear();
+            _flags.Clear();
+            double w = Bounds.Width / _profile.Length;
+            double low = _mode == NavigatorMode.Loudness ? -50 : 0;
+            double high = _mode == NavigatorMode.Energy ? 1 : 0;
+            if (_mode == NavigatorMode.Tempo)
+            {
+                var tempos = _profile.Select(s => s.Bpm).OfType<double>().ToArray();
+                low = tempos.DefaultIfEmpty(50).Min() - 3;
+                high = tempos.DefaultIfEmpty(180).Max() + 3;
+            }
+            List<Point> points = [];
+            void Finish()
+            {
+                if (points.Count > 1) _lines.Add(new PolylineGeometry(points, false));
+                points = [];
+            }
+            int quiet = -1;
+            for (int i = 0; i < _profile.Length; i++)
+            {
+                var sample = _profile[i];
+                if (sample.Quiet && quiet < 0) quiet = i;
+                if (quiet >= 0 && (!sample.Quiet || i == _profile.Length - 1))
+                {
+                    _flags.Add((Quiet, new Rect(w * quiet, 2, Math.Max(1, w * (i - quiet)), Bounds.Height - 4)));
+                    quiet = -1;
+                }
+                if (sample.Jump) _flags.Add((Alert, new Rect(w * i - 1, 2, 2, Bounds.Height - 4)));
+                double? value = _mode switch
+                {
+                    NavigatorMode.Tempo => sample.Bpm,
+                    NavigatorMode.Energy => sample.Energy,
+                    _ => sample.Loudness
+                };
+                if (value is double v)
+                    points.Add(new Point((i + 0.5) * w, 2 + (Bounds.Height - 4) * Math.Clamp((high - v) / (high - low), 0, 1)));
+                else if (points.Count > 0) Finish();
+            }
+            Finish();
+        }
+        foreach (var flag in _flags) context.FillRectangle(flag.Ink, flag.Area);
+        foreach (var line in _lines) context.DrawGeometry(null, Pens[(int)_mode], line);
+    }
+
     public void ShowMix(Mix mix, IReadOnlyList<TransitionInfo> transitions)
     {
         _duration = AutoMix.Duration(mix.Clips);
+        _mix = mix;
+        _analysis = [.. mix.Clips.Select(clip => clip.Analysis)];
+        _profile = null;
+        _graphSize = default;
         _blocks = [.. mix.Clips.Select((c, i) => new Block(c.Start, MixPlan.EndOf(c), c.Lane & 1,
             Colours.Tunes[Math.Abs((c.Colour ?? i) % Colours.Tunes.Length)].Wave))];
         _warnings = [.. transitions.Where(t => t.HasIssue).Select(t => t.To.Start)];
@@ -57,7 +151,8 @@ internal sealed class MixNavigator : Control
         context.FillRectangle(Ground, new Rect(Bounds.Size));
         if (_duration <= 0 || w < 4 || h < 8) return;
         double half = (h - 5) / 2;
-        foreach (var b in _blocks)
+        if (_mode != NavigatorMode.Timeline) Plot(context);
+        else foreach (var b in _blocks)
         {
             double x = X(b.Start);
             context.FillRectangle(b.Colour, new Rect(x, 2 + b.Lane * (half + 1), Math.Max(1, X(b.End) - x), half));
@@ -92,7 +187,25 @@ internal sealed class MixNavigator : Control
 
     protected override void OnPointerMoved(PointerEventArgs e)
     {
-        if (!_pressed) return;
+        if (!_pressed)
+        {
+            string hint = "Click to seek, drag to pan. Right-click for tempo, energy or loudness.";
+            if (_mode != NavigatorMode.Timeline && _profile is { Length: > 0 })
+            {
+                double at = At(e.GetPosition(this).X);
+                var sample = _profile[Math.Clamp((int)(at / _duration * _profile.Length), 0, _profile.Length - 1)];
+                string value = _mode switch
+                {
+                    NavigatorMode.Tempo when sample.Bpm is double bpm => $"{bpm:0.#} BPM",
+                    NavigatorMode.Energy when sample.Energy is double energy => $"SID activity {energy:P0}",
+                    NavigatorMode.Loudness when sample.Loudness is double level => $"≈ {level:0.#} LUFS before effects",
+                    _ => "No measurement"
+                };
+                hint = $"{TimelineView.Clock(at, true)}   ·   {value}{(sample.Quiet ? "   ·   Quiet" : "")}{(sample.Jump ? "   ·   Tempo jump" : "")}";
+            }
+            ToolTip.SetTip(this, hint);
+            return;
+        }
         double x = e.GetPosition(this).X;
         _moving |= Math.Abs(x - _down) > 2;
         if (_moving) Pan(At(x) - _grab);

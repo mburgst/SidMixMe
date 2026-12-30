@@ -1,5 +1,6 @@
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
+using System.Text.Json;
 
 namespace SidMixMe.Library;
 
@@ -38,8 +39,80 @@ internal static class BridgeFinder
         if (index <= 0 || index >= source.Count) throw new ArgumentOutOfRangeException(nameof(index));
         List<Clip> list = [.. source];
         list.Insert(index, candidate);
+        return Build(list, index, options, gain, token);
+    }
+
+    internal static BridgeTrial Build(IReadOnlyList<Clip> list, int index, AutoMixOptions options,
+        double gain, CancellationToken token)
+    {
         var mix = new Mix { Clips = AutoMix.Build(list, options, token).Clips, Gain = gain, Options = options };
-        var pairs = Blend.Transitions(mix);
-        return new(candidate, mix, index, AutoMix.Rate(pairs[index - 1], options), AutoMix.Rate(pairs[index], options));
+        var (into, exit) = Blend.BridgeTransitions(mix, index);
+        return new(list[index], mix, index, AutoMix.Rate(into, options), AutoMix.Rate(exit, options));
+    }
+}
+
+/// <summary>One immutable setlist generation and gap per window. Reuse the
+/// ordered inputs and the most recent exact arrangements across searches,
+/// including when the user changes only the shortlist filters. Global medians,
+/// levelling and target duration must still use all tunes on a cache miss.</summary>
+internal sealed class BridgePlans
+{
+    private readonly string _snapshot;
+    private readonly Clip[] _inputs;
+    private readonly int _gap;
+    private readonly AutoMixOptions _options;
+    private readonly double _gain;
+    private readonly List<(string Key, BridgeTrial Trial)> _recent = [];
+    internal int Hits { get; private set; }
+
+    private BridgePlans(string snapshot, IReadOnlyList<Clip> source, int gap, AutoMixOptions options, double gain)
+    {
+        (_snapshot, _gap, _options, _gain) = (snapshot, gap, options, gain);
+        _inputs = [.. source.Take(gap), new Clip(), .. source.Skip(gap)];
+    }
+
+    // Prepared on the background worker once per dialog, not once per candidate.
+    // Analysis is derived and is therefore absent from the serialised project.
+    internal static BridgePlans Prepare(BridgePlans? before, IReadOnlyList<Clip> source, int gap,
+        AutoMixOptions options, double gain)
+    {
+        if (gap <= 0 || gap >= source.Count) throw new ArgumentOutOfRangeException(nameof(gap));
+        string snapshot = JsonSerializer.Serialize(source, Mix.Json);
+        if (before is not null && before._gap == gap && before._gain == gain && before._options == options &&
+            before._snapshot == snapshot && source.Select(c => c.Analysis)
+                .SequenceEqual(before._inputs.Where((_, i) => i != gap).Select(c => c.Analysis))) return before;
+        return new(snapshot, source.Select(c => c.Copy()).ToArray(), gap, options, gain);
+    }
+
+    internal BridgeTrial Evaluate(Clip candidate, CancellationToken token)
+    {
+        // A cancelled dialog may briefly share its planner with the next
+        // dialog. All evaluation runs on a worker, never on the UI thread.
+        lock (_recent) return EvaluateCore(candidate, token);
+    }
+
+    private BridgeTrial EvaluateCore(Clip candidate, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        // A newly created candidate has a random clip ID, but its source
+        // fingerprint, subtune, grid, hot cues and sound settings are stable.
+        var keyClip = candidate.Copy();
+        keyClip.Id = "";
+        string key = JsonSerializer.Serialize(keyClip, Mix.Json);
+        int i = _recent.FindIndex(item => item.Key == key && item.Trial.Candidate.Analysis == candidate.Analysis);
+        if (i >= 0)
+        {
+            Hits++;
+            var item = _recent[i];
+            _recent.RemoveAt(i);
+            _recent.Add(item);
+            return item.Trial;
+        }
+        _inputs[_gap] = candidate;
+        var result = BridgeFinder.Build(_inputs, _gap, _options, _gain, token);
+        token.ThrowIfCancellationRequested();
+        _recent.Add((key, result));
+        if (_recent.Count > Math.Clamp(3000 / _inputs.Length, 2, 24)) _recent.RemoveAt(0);
+        return result;
     }
 }

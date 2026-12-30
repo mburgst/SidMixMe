@@ -12,12 +12,15 @@ internal sealed class HelpWindow : Window
     private static readonly (string Title, (string Keys, string What)[] Rows)[] Left =
     [
         ("Play", [
-            ("Mix overview", "Click the coloured strip to seek or drag to pan. Red ticks flag warnings"),
+            ("Mix overview", "Click to seek, drag to pan. Right-click for tempo, loudness or SID activity"),
+            ("Ctrl+H", "Jump through edit history. Right-click Undo or Redo for the same list"),
+            ("Setlist blocks", "Ctrl or Shift-click, F2 to edit, Ctrl+D to duplicate, Alt+Up/Down to move"),
             ("Ctrl+Shift+M", "Markers and range. Shift-drag the ruler to select a range"),
             ("Ctrl+L", "Loop the selected range. Ctrl+, and Ctrl+. jump between markers"),
             ("Space", "Play and stop"), ("Home, End", "To the start, to the end"), ("Ctrl+Left, Right", "Playhead a beat back or on, with Shift a bar"),
             (", and .", "To the cue before, to the next one"), ("P, Shift+P", "Hear the transition once or repeat it"), ("Ctrl+T", "Review transitions, loop or edit a pair")]),
         ("The chosen tune", [
+            ("Ctrl+Alt+1 to 8", "Jump to a named hot cue. Open Beat grid to edit cues and timing anchors"),
             ("Up, Down", "Choose the tune before or after"), ("Left, Right", "Move it by a beat, with Alt by 5 ms"), ("Ctrl+Up, Down", "Move it to another lane"),
             ("I, O", "Cut off its start or end at the playhead"), ("D", "Divide it at the playhead"), ("L", "Loop 4 bars from the playhead, again to remove"),
             ("M, S", "Mute, solo"), ("Alt+1 to 8", "Mute a voice, with Shift solo"), ("X", "Blend it in from the tune before"), ("H, K", "Match its beat, match its key"), ("R, Shift+R", "Reset tempo for this tune or for all tunes"),
@@ -26,6 +29,7 @@ internal sealed class HelpWindow : Window
             ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
             ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")]),
         ("Transitions", [
+            ("Compare…", "Loop ranked alternatives or look for a bridge between linked neighbours"),
             ("Guided check", "Play through all pairs or warnings only. Mark checked, skip or edit"),
             ("Edit, Loop", "Watch both waveforms and adjust the length, fade, tempo and bass swap as they play"),
             ("A, B buttons", "Compare the original and the edit"),
@@ -34,7 +38,8 @@ internal sealed class HelpWindow : Window
             ("Right-click a tune", "Lock the tune or its incoming transition against automatic changes")]),
         ("Audio and export", [
             ("Recent → Repair", "Find missing or changed SID files and review replacements"),
-            ("Audio status", "Choose the output, check restarts and underruns. Increase the buffer for dropouts"),
+            ("Audio status", "Choose main and headphone outputs. Increase the buffer for dropouts"),
+            ("Check mix", "Review warnings, jump to a passage and check the final audio before export"),
             ("Device missing", "Reconnect it or select another to resume"),
             ("Ctrl+E", "Choose an audio file to see its estimated size, add tags and export chapters or separate tunes"),
             ("Companion files", "Choose a new mix name if a CUE sheet, timestamp list or tracks folder already exists")])

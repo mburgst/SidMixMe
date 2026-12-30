@@ -27,6 +27,10 @@ public sealed unsafe class Player : IDisposable
 
     private readonly Thread _thread;
     private readonly IAudioDevice _device;
+    // A separate cue player owns its own device, queue and sample clock. It
+    // may never fall back to the main output, even during a reconnect.
+    private readonly Player? _program;
+    private volatile float _monitorGain = 1;
     private volatile string _deviceId = "";
     private volatile int _bufferMilliseconds = DefaultBufferMilliseconds;
     private volatile IReadOnlyList<AudioEndpoint>? _devices;
@@ -46,11 +50,28 @@ public sealed unsafe class Player : IDisposable
 
     public Player() : this(new AudioDevice()) { }
 
-    internal Player(IAudioDevice device)
+    internal Player(IAudioDevice device, Player? program = null)
     {
         _device = device;
-        _thread = new Thread(Run) { IsBackground = true, Name = "SidMixMe audio", Priority = ThreadPriority.AboveNormal };
+        _program = program;
+        _thread = new Thread(Run) { IsBackground = true, Name = program is null ? "SidMixMe audio" : "SidMixMe headphones", Priority = ThreadPriority.AboveNormal };
         _thread.Start();
+    }
+
+    internal Player CreateMonitor() => new(new AudioDevice(), this);
+    internal float MonitorGain
+    {
+        get => _monitorGain;
+        set => _monitorGain = float.IsFinite(value) ? Math.Clamp(value, 0, 1) : 0;
+    }
+
+    internal static string? MonitorProblem(string program, string cue, IReadOnlyList<AudioEndpoint> devices)
+    {
+        if (cue.Length == 0 || !devices.Any(d => d.Id == cue))
+            return "Headphones unavailable. Reconnect and start the preview again.";
+        if (program.Length == 0) program = devices.FirstOrDefault(d => d.IsDefault)?.Id ?? "";
+        return program.Length == 0 || program == cue
+            ? "Choose different devices for the mix and headphones." : null;
     }
 
     public MixPlan Plan { get => _plan; set => _plan = value; }
@@ -119,6 +140,7 @@ public sealed unsafe class Player : IDisposable
         internal volatile MixPlan Plan = plan;
         internal volatile BeatClick? Click = click;
         internal volatile bool Wrapped;
+        internal volatile string? Error;
     }
 
     internal PreviewPass Preview(PreviewPass? pass, double from, double to, MixPlan plan, BeatClick? click)
@@ -156,6 +178,7 @@ public sealed unsafe class Player : IDisposable
         bool attached = false, start = false, reconnect = false;
         string id = _deviceId;
         var known = Devices;
+        string? checkedProgram = null, checkedCue = null;
         var stereo = new float[ChunkFrames * 2];
         var mono = new short[ChunkFrames];
         while (!_closing)
@@ -225,10 +248,23 @@ public sealed unsafe class Player : IDisposable
                 if (now >= scanAt)
                 {
                     RefreshDevices();
-                    scanAt = now + 2000;
+                    scanAt = now + (_program is null ? 2000 : 500);
                 }
 
                 var devices = Devices;
+                if (_program is not null)
+                {
+                    // Fail closed on missing hardware, a vanished default or
+                    // a main output change. Never retry a private preview.
+                    string program = _program._deviceId, cue = _deviceId;
+                    if (start || known != devices || checkedProgram != program || checkedCue != cue)
+                    {
+                        if (MonitorProblem(program, cue, start ? audio.Enumerate() : devices ?? []) is { } problem)
+                            throw new InvalidOperationException(problem);
+                        checkedProgram = program;
+                        checkedCue = cue;
+                    }
+                }
                 bool changed = known != devices && known is not null && devices is not null &&
                     (id.Length == 0
                         ? known.FirstOrDefault(d => d.IsDefault)?.Id != devices.FirstOrDefault(d => d.IsDefault)?.Id
@@ -245,6 +281,8 @@ public sealed unsafe class Player : IDisposable
                 {
                     audio.Disconnect();
                     attached = false;
+                    if (_program is not null && !start)
+                        throw new InvalidOperationException("Headphone output interrupted. Start the preview again.");
                     start = reconnect = true;
                 }
                 id = requested;
@@ -255,6 +293,8 @@ public sealed unsafe class Player : IDisposable
                     if (!audio.Start(id))
                     {
                         attached = false;
+                        if (_program is not null)
+                            throw new InvalidOperationException("Cannot open the headphone output. Check Audio and cache.");
                         reconnect = _waiting = true;
                         if (_playing) UpdatePosition();
                         _wake.WaitOne(1000);
@@ -283,6 +323,12 @@ public sealed unsafe class Player : IDisposable
             catch (Exception e)
             {
                 audio.Stop();
+                if (_program is not null)
+                {
+                    audio.Disconnect();
+                    attached = false;
+                }
+                if (preview is not null) preview.Error = e.Message;
                 preview = null;
                 _buffer.Reset(false);
                 CloseTune();
@@ -324,6 +370,9 @@ public sealed unsafe class Player : IDisposable
                         (preview is null ? click : preview.Click)?.Add(range, next, stereo);
                 }
 
+                float gain = _monitorGain;
+                if (gain != 1)
+                    for (int i = 0; i < stereo.Length; ++i) stereo[i] *= gain;
                 audio.Write(stereo);
                 next += ChunkFrames;
                 float peak = 0;

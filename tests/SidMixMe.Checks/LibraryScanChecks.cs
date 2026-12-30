@@ -26,6 +26,9 @@ internal static class LibraryScanChecks
             check("library scan finds both songs and skips one damaged file",
                 scanner.Status is { Total: 2, Done: 2, Analysed: 2, Errors: 1 } && facts.Get(file, 2) is not null);
             facts.SavedBpm = (_, song) => song == 2 ? 110 : null;
+            check("bridge coverage optionally includes all measured subtunes once, beginning with the chosen song",
+                facts.BridgeSongs(file, 2, false).SequenceEqual([2]) && facts.BridgeSongs(file, 2, true).SequenceEqual([2, 1])
+                && facts.BridgeSongs(file, 0, true).Order().SequenceEqual([1, 2]));
             check("browser overlay of manually saved tempos is song-specific", facts.Get(file, 2)?.Bpm == 110 && facts.Get(file, 1)?.Bpm != 110);
         }
         using var again = new TuneFacts(stems, (_, _) => 5, default);

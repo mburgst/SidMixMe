@@ -1,4 +1,5 @@
 using Avalonia.Threading;
+using System.Runtime.CompilerServices;
 using SidMixMe.Audio;
 using SidMixMe.Files;
 using SidMixMe.Library;
@@ -11,11 +12,11 @@ namespace SidMixMe.Gui;
 internal sealed class MixDocument : IDisposable
 {
     private const double DefaultSeconds = 180;
-    private const int UndoSteps = 100;
 
     private readonly Settings _settings;
     private readonly C64Roms _roms;
-    private readonly List<string> _undo = [], _redo = [];
+    internal EditHistory History { get; } = new();
+    private string _action = "";
     private readonly DispatcherTimer _settle = new() { Interval = TimeSpan.FromMilliseconds(500) };
     private readonly CancellationTokenSource _closing = new();
     private string? _before;
@@ -75,6 +76,30 @@ internal sealed class MixDocument : IDisposable
     /// <summary>Tempo and key of the tunes in the browser.</summary>
     public TuneFacts Facts { get; }
     public Player Player { get; } = new();
+    private Player? _headphones;
+    internal Player Monitor => _headphones ?? Player;
+    internal void ConfigureMonitor()
+    {
+        if (_settings.HeadphoneDevice.Length == 0)
+        {
+            _headphones?.Dispose();
+            _headphones = null;
+            return;
+        }
+        if (_headphones is null)
+        {
+            if (Player.IsAuditioning) Player.Stop();
+            _headphones = Player.CreateMonitor();
+            _headphones.Stopped += error => Dispatcher.UIThread.Post(() =>
+            {
+                if (_closing.IsCancellationRequested) return;
+                if (!Monitor.IsAuditioning) Stems.Audition(null);
+                if (error is not null) Failed?.Invoke(error);
+            });
+        }
+        _headphones.MonitorGain = _settings.HeadphoneVolume / 100f;
+        _headphones.ConfigureOutput(_settings.HeadphoneDevice, _settings.BufferMilliseconds);
+    }
     public string? FilePath { get; private set; }
     public string? SelectedId { get; private set; }
     public Clip? Selected => Mix.Clips.FirstOrDefault(c => c.Id == SelectedId);
@@ -83,8 +108,8 @@ internal sealed class MixDocument : IDisposable
     public bool IsEditing => _before is not null;
     public bool PendingRender => _settle.IsEnabled;
     public string? UnsavedSnapshot => !IsEditing && IsModified ? Snapshot : null;
-    public bool CanUndo => _undo.Count > 0;
-    public bool CanRedo => _redo.Count > 0;
+    public bool CanUndo => History.Past > 0;
+    public bool CanRedo => History.Future > 0;
 
     /// <summary>Anything that is shown may have changed.</summary>
     public event Action? Changed;
@@ -100,9 +125,25 @@ internal sealed class MixDocument : IDisposable
     // ---- editing -------------------------------------------------------------
 
     /// <summary>Starts a change that comes in many steps, such as dragging; it is undone as one.</summary>
-    public void Begin()
+    public void Begin([CallerMemberName] string action = "")
     {
         if (_before is not null) return;
+        _action = action switch
+        {
+            "Put" => "Add to timeline", "AddFiles" => "Add to setlist",
+            "SetOptions" => "Mix options", "ChangeSong" => "Choose subtune",
+            "Duplicate" => "Duplicate tune", "Remove" => "Remove tune", "SetSound" => "Chip settings",
+            "MoveInSetlist" => "Reorder setlist", "RemoveFromSetlist" => "Remove from setlist",
+            "ResetTempo" => "Reset tempo", "SetGrid" => "Beat grid", "Nudge" => "Nudge tune",
+            "Split" => "Split tune", "ToggleCue" => "Cue point", "BlendAll" => "Blend all",
+            "EditMarkers" => "Markers and range", "EditListed" => "Setlist settings",
+            "OnPointerPressed" or "OnPointerMoved" or "OnPointerReleased" => "Timeline edit",
+            "Apply" => "Edit transition", "WireSlider" => "Adjust mix",
+            "ShowSetlistMenu" => "Pin position", "ActionOf" => "Timeline controls",
+            "" => "Edit",
+            _ when action.Contains(' ') => action,
+            _ => System.Text.RegularExpressions.Regex.Replace(action, "(?<=[a-z])([A-Z])", " $1")
+        };
         _before = Snapshot;
         _sourcesBefore = [.. Mix.Tunes.Select(c => (c, AnalysisKey(c)))];
     }
@@ -132,10 +173,7 @@ internal sealed class MixDocument : IDisposable
         if (_before != _snapshot)
         {
             _revision++;
-            _undo.Add(_before);
-            if (_undo.Count > UndoSteps)
-                _undo.RemoveAt(0);
-            _redo.Clear();
+            History.Record(_before, _action);
         }
         _before = null;
         // A length, song or chip change invalidates both a completed measurement
@@ -152,9 +190,9 @@ internal sealed class MixDocument : IDisposable
         RefreshPlan();
     }
 
-    public void Edit(Action change)
+    public void Edit(Action change, [CallerMemberName] string action = "")
     {
-        Begin();
+        Begin(action);
         change();
         End();
     }
@@ -171,18 +209,16 @@ internal sealed class MixDocument : IDisposable
         Touch();
     }
 
-    public void Undo() => Step(_undo, _redo);
-    public void Redo() => Step(_redo, _undo);
+    public void Undo() => JumpHistory(-1);
+    public void Redo() => JumpHistory(1);
 
-    private void Step(List<string> from, List<string> to)
+    public void JumpHistory(int offset)
     {
-        if (from.Count == 0 || _before is not null)
+        if (offset == 0 || offset < -History.Past || offset > History.Future || _before is not null)
             return;
-        to.Add(Snapshot);
-        Mix = Mix.FromJson(from[^1]);
+        Mix = Mix.FromJson(History.Move(offset, Snapshot));
         _revision++;
         _snapshot = null;
-        from.RemoveAt(from.Count - 1);
         // Or before the collection was chosen.
         foreach (Clip clip in Mix.Tunes)
             MixFile.Locate(clip, _settings.HvscFolder);
@@ -205,9 +241,11 @@ internal sealed class MixDocument : IDisposable
         SidFile info = SidFile.Parse(data);
         song = song >= 1 && song <= info.Songs ? song : info.StartSong;
         double length = SongLength(_settings, data, song);
+        string hash = MixFile.Md5Of(data);
         return new Clip
         {
-            File = file, Md5 = MixFile.Md5Of(data), Song = song, Length = length, Out = length, Author = info.Author,
+            File = file, Md5 = hash, Song = song, Length = length, Out = length, Author = info.Author,
+            HotCues = _settings.HotCues.GetValueOrDefault(SavedGrid.Key(hash, song)),
             Title = info.Title.Length > 0 ? info.Title : Path.GetFileNameWithoutExtension(file),
             Sound = _settings.NewTunes, Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
         };
@@ -218,24 +256,26 @@ internal sealed class MixDocument : IDisposable
 
     private void Put(Clip clip, double? start, int? lane)
     {
+        Edit(() => Place(clip, start, lane), "Add to timeline");
+        Select(clip);
+        if (clip.Bpm is null && clip.Key is null)
+            _ = Analyse(clip, newSong: true);
+    }
+
+    private void Place(Clip clip, double? start, int? lane)
+    {
         Clip? last = Mix.Clips.MaxBy(MixPlan.EndOf);
         double overlap = last is null ? 0 : Math.Min(10, (last.Out - last.In) / 4);
         clip.Start = Math.Max(0, start ?? (last is null ? 0 : MixPlan.EndOf(last) - overlap));
         clip.Lane = lane ?? (last is null ? 0 : last.Lane == 0 ? 1 : 0);
         clip.Colour = Colours.Next(Mix);
-        Edit(() =>
+        if (clip.SourceId is { } source && !Mix.Clips.Any(c => c.SourceId == source) &&
+            Mix.Setlist.Find(c => c.Id == source) is { } entry)
         {
-            if (clip.SourceId is { } source && !Mix.Clips.Any(c => c.SourceId == source) &&
-                Mix.Setlist.Find(c => c.Id == source) is { } entry)
-            {
-                Mix.AppliedSetlist ??= new(Mix.Options, []);
-                Mix.AppliedSetlist.Choices[source] = SetlistChoice.Of(entry);
-            }
-            Mix.Clips.Add(clip);
-        });
-        Select(clip);
-        if (clip.Bpm is null && clip.Key is null)
-            _ = Analyse(clip, newSong: true);
+            Mix.AppliedSetlist ??= new(Mix.Options, []);
+            Mix.AppliedSetlist.Choices[source] = SetlistChoice.Of(entry);
+        }
+        Mix.Clips.Add(clip);
     }
 
     // ---- the setlist -----------------------------------------------------------
@@ -307,16 +347,33 @@ internal sealed class MixDocument : IDisposable
     public void RemoveFromSetlist(string id) => Edit(() => Mix.Setlist.RemoveAll(c => c.Id == id));
 
     /// <summary>Puts a tune of the setlist into the mix. It stays in the list.</summary>
-    public void PutFromSetlist(string id, double? start = null, int? lane = null)
+    public void PutFromSetlist(string id, double? start = null, int? lane = null) =>
+        PutBlock([id], start, lane);
+
+    public void PutBlock(IEnumerable<string> ids, double? start = null, int? lane = null)
     {
-        if (Mix.Setlist.Find(c => c.Id == id) is not { } tune)
-            return;
-        Clip clip = tune.Copy();
-        clip.SourceId = tune.Id;
-        clip.Id = Guid.NewGuid().ToString("N");
-        if (clip.MaxSeconds is > 0) clip.Out = Math.Min(clip.Out, clip.In + clip.MaxSeconds.Value);
-        (clip.MaxSeconds, clip.Pinned) = (null, false);
-        Put(clip, start, lane);
+        var selected = ids.ToHashSet();
+        var copies = Mix.Setlist.Where(t => selected.Contains(t.Id)).Select(t =>
+        {
+            Clip clip = t.Copy();
+            clip.SourceId = t.Id;
+            clip.Id = Guid.NewGuid().ToString("N");
+            if (clip.MaxSeconds is > 0) clip.Out = Math.Min(clip.Out, clip.In + clip.MaxSeconds.Value);
+            (clip.MaxSeconds, clip.Pinned) = (null, false);
+            return clip;
+        }).ToArray();
+        if (copies.Length == 0) return;
+        Edit(() =>
+        {
+            foreach (Clip clip in copies)
+            {
+                Place(clip, start, lane);
+                if (start.HasValue) start = MixPlan.EndOf(clip);
+            }
+        }, copies.Length > 1 ? "Add block to timeline" : "Add to timeline");
+        Select(copies[0]);
+        foreach (Clip clip in copies)
+            if (clip.Bpm is null && clip.Key is null) _ = Analyse(clip, newSong: true);
     }
 
     /// <summary>Makes a finished mix of the setlist in place of the one there is. That is one step to undo.</summary>
@@ -358,7 +415,7 @@ internal sealed class MixDocument : IDisposable
         if (proposal.Order is { } order)
         {
             var positions = before.Setlist.Index().ToDictionary(p => p.Item, p => p.Index);
-            Edit(() => Mix.Setlist = [.. order.Select(c => tunes[positions[c]])]);
+            Edit(() => Mix.Setlist = [.. order.Select(c => tunes[positions[c]])], "Best order");
             return "Setlist sorted. The timeline is unchanged. Ctrl+Z to undo.";
         }
         var clips = proposal.After.Clips;
@@ -367,7 +424,7 @@ internal sealed class MixDocument : IDisposable
         {
             Mix.Clips = clips;
             Mix.AppliedSetlist = SetlistState.Capture(Mix);
-        });
+        }, update ? "Update mix" : "Build mix");
         Select(null);
         int blended = Blend.Transitions(Mix).Count(t => t.Kind is TransitionKind.Matched or TransitionKind.Faded);
         string transitions = clips.Count > 1 ? $"  ·  {blended} of {clips.Count - 1} transitions blended" : "";
@@ -383,6 +440,8 @@ internal sealed class MixDocument : IDisposable
             (clip.Loop, clip.Bpm, clip.Key, clip.FirstBeat, clip.Tuning) = (null, null, null, 0, 0);
             (clip.Analysis, clip.LevelDb) = (null, 0);
             clip.GridByHand = false;
+            clip.GridAnchors = null;
+            clip.HotCues = clip.Md5 is string hash ? _settings.HotCues.GetValueOrDefault(SavedGrid.Key(hash, song)) : null;
             (clip.Cues, clip.FadeIn, clip.FadeOut) = ([], null, null);
             foreach (Curve curve in clip.Curves)
                 curve.Points.Clear();
@@ -453,7 +512,7 @@ internal sealed class MixDocument : IDisposable
             if (factsOnly) return;
             if (newSong && !current.GridByHand && current.Bpm is null && found.ContentId is { } hash
                 && _settings.Grids.TryGetValue(SavedGrid.Key(hash, current.Song), out var saved))
-                (current.Bpm, current.FirstBeat, current.GridByHand) = (saved.Bpm, saved.FirstBeat, true);
+                (current.Bpm, current.FirstBeat, current.GridByHand, current.GridAnchors) = (saved.Bpm, saved.FirstBeat, true, saved.Anchors);
             else if (!current.GridByHand && (current.Bpm is null || (old is not null && current.Bpm == old.Bpm && current.FirstBeat == old.FirstBeat)))
                 (current.Bpm, current.FirstBeat) = (found.Bpm, found.FirstBeat);
             if (current.Key is null || (old is not null && current.Key == old.Key && current.Tuning == old.Tuning))
@@ -700,14 +759,25 @@ internal sealed class MixDocument : IDisposable
     public void SetGrid(Clip clip, double bpm, double first, bool byHand = true)
     {
         if (!new SavedGrid(bpm, first).IsValid) return;
+        SetGuides(clip, bpm, first, byHand, clip.GridAnchors, clip.HotCues);
+    }
+
+    internal void SetGuides(Clip clip, double? bpm, double first, bool byHand, BeatAnchor[]? anchors, HotCue[]? hotCues)
+    {
+        if (bpm is not null && !new SavedGrid(bpm.Value, first, anchors).IsValid || !BeatAnchor.Valid(anchors) || !HotCue.Valid(hotCues)) return;
+        void Set(Clip target)
+        {
+            (target.Bpm, target.FirstBeat, target.GridByHand) = (bpm, first, byHand);
+            (target.GridAnchors, target.HotCues) = (anchors, hotCues);
+        }
         Edit(() =>
         {
-            (clip.Bpm, clip.FirstBeat, clip.GridByHand) = (bpm, first, byHand);
+            Set(clip);
             if (clip.SourceId is { } source && Mix.Setlist.Find(c => c.Id == source && c.Song == clip.Song && c.File == clip.File) is { } entry)
             {
-                (entry.Bpm, entry.FirstBeat, entry.GridByHand) = (bpm, first, byHand);
+                Set(entry);
                 if (Mix.AppliedSetlist is { } state && state.Choices.GetValueOrDefault(source) is { } used)
-                    state.Choices[source] = used with { ManualTempo = byHand ? bpm : null, Origin = byHand ? first : 0 };
+                    state.Choices[source] = used with { ManualTempo = byHand ? bpm : null, Origin = byHand ? first : 0, Guides = SetlistChoice.GuideStamp(entry) };
             }
         });
     }
@@ -762,7 +832,7 @@ internal sealed class MixDocument : IDisposable
         byte[] data = StemService.ReadSid(file);
         _ = SidFile.Parse(data);
         Stems.Audition(file, song);
-        Player.Audition(data, song, _roms, sound ?? _settings.NewTunes);
+        Monitor.Audition(data, song, _roms, sound ?? _settings.NewTunes);
         _settings.Heard(file);
     });
 
@@ -843,12 +913,12 @@ internal sealed class MixDocument : IDisposable
 
     private void Reset(Mix mix, string? path, bool recovered = false)
     {
+        _headphones?.Stop();
         ProjectReplacedOrSaved?.Invoke();
         _revision++;
         mix.Options ??= _settings.Defaults;
         _before = null;
-        _undo.Clear();
-        _redo.Clear();
+        History.Clear();
         (Mix, FilePath, SelectedId) = (mix, path, null);
         _snapshot = null;
         // A recovered mix always needs Save As, even if the damaged original still exists.
@@ -877,6 +947,7 @@ internal sealed class MixDocument : IDisposable
         _settle.Stop();
         _closing.Cancel();
         Facts.Dispose();
+        _headphones?.Dispose();
         Player.Dispose();
         Stems.Dispose();
     }

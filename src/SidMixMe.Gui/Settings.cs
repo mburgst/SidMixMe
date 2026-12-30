@@ -15,9 +15,16 @@ internal sealed class Settings
     public bool LevelVolumes { get; set; }
     public bool SmartTransitions { get; set; }
     public System.Collections.Concurrent.ConcurrentDictionary<string, SavedGrid> Grids { get; set; } = new();
+    public System.Collections.Concurrent.ConcurrentDictionary<string, Mixing.HotCue[]> HotCues { get; set; } = new();
     public int CacheGiB { get; set; } = 20;
     public string OutputDevice { get; set; } = "";
     public string OutputDeviceName { get; set; } = "";
+    public string HeadphoneDevice { get; set; } = "";
+    public string HeadphoneName { get; set; } = "";
+    public int HeadphoneVolume { get; set; } = 50;
+    public bool BridgeSubtunes { get; set; }
+    public bool PreferFavourites { get; set; } = true;
+    public bool ExcludeRepeats { get; set; } = true;
     public int BufferMilliseconds { get; set; } = Audio.Player.DefaultBufferMilliseconds;
     public List<string> Recent { get; set; } = [];
 
@@ -74,6 +81,9 @@ internal sealed class Settings
             settings.Defaults = new();
         settings.Folders ??= [];
         settings.Grids ??= new();
+        settings.HotCues ??= new();
+        foreach (var (key, cues) in settings.HotCues)
+            if (cues is null || !Mixing.HotCue.Valid(cues)) settings.HotCues.TryRemove(key, out _);
         foreach (var (key, grid) in settings.Grids)
             if (grid is not { IsValid: true }) settings.Grids.TryRemove(key, out _);
         settings.Library ??= new();

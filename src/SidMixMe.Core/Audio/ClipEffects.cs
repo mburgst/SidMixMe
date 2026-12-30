@@ -62,6 +62,13 @@ internal sealed class ClipEffects(int sampleRate)
     private double _equaliser = -1;
     private int _side;
 
+    internal ClipEffects Copy()
+    {
+        var result = new ClipEffects(sampleRate) { _equaliser = _equaliser, _side = _side };
+        _sections.CopyTo(result._sections, 0);
+        return result;
+    }
+
     public void Reset()
     {
         Array.Clear(_sections);

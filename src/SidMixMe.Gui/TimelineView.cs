@@ -403,6 +403,16 @@ internal sealed class TimelineView : Control
             context.DrawLine(CuePen, new Point(x, area.Y + TitleHeight), new Point(x, area.Bottom));
             context.DrawGeometry(Cue, null, new PolylineGeometry([new Point(x - 5, area.Y + TitleHeight - 1), new Point(x + 5, area.Y + TitleHeight - 1), new Point(x, area.Y + TitleHeight + 7)], true));
         }
+        if (clip.HotCues is { } cues)
+            foreach (var cue in cues)
+            {
+                double at = clip.ArrangedCue(cue);
+                if (at < clip.In || at >= clip.Out) continue;
+                double x = Math.Round(ToX(clip.Start + time.ToHeard(at) - heardIn));
+                var ink = Colours.Tunes[cue.Colour].Title;
+                context.FillRectangle(ink, new Rect(x, area.Y + TitleHeight, 1, area.Height - TitleHeight));
+                context.FillRectangle(ink, new Rect(x - 3, area.Y + TitleHeight, 7, 7));
+            }
         if (selected)
             context.DrawRectangle(null, SelectedPen, new RoundedRect(area.Deflate(0.75), 5));
     }
@@ -724,7 +734,13 @@ internal sealed class TimelineView : Control
         _drag = drag;
         _pointer = e.GetPosition(this);
         if (drag is not (Drag.Playhead or Drag.Pan or Drag.Range))
-            _document!.Begin();
+            _document!.Begin(drag switch
+            {
+                Drag.Clip => "Move tune",
+                Drag.TrimLeft or Drag.TrimRight => "Trim tune",
+                Drag.Point => $"Edit {Mode.ToString().ToLowerInvariant()} curve",
+                _ => "Edit loop"
+            });
         e.Pointer.Capture(this);
         if (drag != Drag.Pan)
             _edge.Start();
@@ -1061,9 +1077,9 @@ internal sealed class TimelineView : Control
     private double SnapStart(Clip clip, double start)
     {
         double length = MixPlan.EndOf(clip) - clip.Start, reach = 8 / _scale;
-        double[] marks = [0, Playhead, .. _document!.Mix.Clips.Where(c => c != clip).SelectMany(c => c.Cues.Where(q => q > c.In && q < c.Out).Select(q => MixDocument.PlaceOf(c, q)).Append(c.Start).Append(MixPlan.EndOf(c)))];
+        double[] marks = [0, Playhead, .. _document!.Mix.Clips.Where(c => c != clip).SelectMany(c => c.CuePoints.Where(q => q > c.In && q < c.Out).Select(q => MixDocument.PlaceOf(c, q)).Append(c.Start).Append(MixPlan.EndOf(c)))];
         // The clip takes hold with its start, its end and its cues.
-        double[] holds = [0, length, .. clip.Cues.Where(c => c > clip.In && c < clip.Out).Select(c => MixDocument.PlaceOf(clip, c) - clip.Start)];
+        double[] holds = [0, length, .. clip.CuePoints.Where(c => c > clip.In && c < clip.Out).Select(c => MixDocument.PlaceOf(clip, c) - clip.Start)];
         double best = marks.SelectMany(m => holds.Select(h => m - h)).Where(m => m >= 0).MinBy(m => Math.Abs(m - start));
         if (Math.Abs(best - start) <= reach)
             return best;
@@ -1074,7 +1090,7 @@ internal sealed class TimelineView : Control
     /// <summary>An edge goes to a cue nearby, else to a beat.</summary>
     private double SnapEdge(Clip clip, double wanted)
     {
-        double[] near = [.. clip.Cues.Where(c => Math.Abs(ToX(clip, c) - ToX(clip, wanted)) <= 8)];
+        double[] near = [.. clip.CuePoints.Where(c => Math.Abs(ToX(clip, c) - ToX(clip, wanted)) <= 8)];
         return near.Length > 0 ? near.MinBy(c => Math.Abs(c - wanted)) : Beats.Snap(clip, wanted);
     }
 

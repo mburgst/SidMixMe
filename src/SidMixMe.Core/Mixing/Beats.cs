@@ -5,34 +5,67 @@ public static class Beats
 {
     public const double MinBpm = 20, MaxBpm = 600;
 
+    /// <summary>Source grid at a position. A manual downbeat stays in force up to the next anchor.</summary>
+    internal static (double Origin, double? Bpm, double Until) Grid(Clip clip, double source)
+    {
+        if (clip.GridAnchors is not { Length: > 0 } anchors)
+            return (clip.FirstBeat, clip.Bpm, double.PositiveInfinity);
+        int lo = 0, hi = anchors.Length;
+        while (lo < hi)
+        {
+            int mid = (lo + hi) / 2;
+            if (anchors[mid].At <= source + 1e-9) lo = mid + 1;
+            else hi = mid;
+        }
+        double end = lo < anchors.Length ? anchors[lo].At : double.PositiveInfinity;
+        return lo == 0 ? (clip.FirstBeat, clip.Bpm, end) : (anchors[lo - 1].At, anchors[lo - 1].Bpm, end);
+    }
+
+    internal static double? Tempo(Clip clip, double arranged)
+    {
+        double source = clip.ToTune(arranged);
+        double? bpm = Grid(clip, source).Bpm;
+        if (!clip.GridByHand && clip.GridAnchors is not { Length: > 0 }
+            && clip.Analysis?.Sections?.At(source) is { Stable: true, Bpm: double local }
+            && (bpm is null || !Sid.TuneSections.SameTempo(bpm.Value, local))) return local;
+        return bpm;
+    }
+
     /// <summary>
     /// The beats between two arranged positions, counted from the tune's first; every
     /// fourth begins a bar. Behind a loop's jump they start anew.
     /// </summary>
     public static IEnumerable<(double At, long Number)> Lines(Clip clip, double from, double to)
     {
-        if (clip.Bpm is not double bpm)
-            yield break;
-        double beat = 60 / bpm;
         for (double at = from; at <= to;)
         {
             double tune = clip.ToTune(at);
-            double number = Math.Ceiling((tune - clip.FirstBeat) / beat - 1e-6);
-            double line = at + clip.FirstBeat + number * beat - tune;
+            var (origin, tempo, until) = Grid(clip, tune);
+            double boundary = at + (until - tune);
             if (clip.Loop is { } loop && at < loop.To + (loop.Times - 1) * (loop.To - loop.From))
             {
                 double length = loop.To - loop.From;
                 double jump = loop.To + Math.Max(0, Math.Floor((at - loop.To) / length + 1 + 1e-9)) * length;
-                if (line > jump - 1e-6 && jump > at)
-                {
-                    at = jump;
-                    continue;
-                }
+                if (jump > at) boundary = Math.Min(boundary, jump);
+            }
+            if (tempo is not double bpm)
+            {
+                if (!double.IsFinite(boundary) || boundary <= at) yield break;
+                at = boundary;
+                continue;
+            }
+            double beat = 60 / bpm;
+            double number = Math.Ceiling((tune - origin) / beat - 1e-6);
+            double line = at + origin + number * beat - tune;
+            if (line >= boundary - 1e-6 && boundary > at)
+            {
+                at = boundary;
+                continue;
             }
             if (line > to || !(line + beat / 2 > at))
                 yield break;
             yield return (line, (long)number);
-            at = line + beat / 2;
+            at = Math.Min(boundary, line + beat / 2);
         }
     }
 
@@ -49,10 +82,12 @@ public static class Beats
     /// <summary>The beat nearest to an arranged position, or the position itself without a known tempo.</summary>
     public static double Snap(Clip clip, double arranged)
     {
-        if (clip.Bpm is not double bpm)
-            return arranged;
-        double beat = 60 / bpm, tune = clip.ToTune(arranged);
-        double snapped = clip.FirstBeat + Math.Round((tune - clip.FirstBeat) / beat) * beat;
+        double tune = clip.ToTune(arranged);
+        var (origin, tempo, until) = Grid(clip, tune);
+        if (tempo is not double bpm) return arranged;
+        double beat = 60 / bpm;
+        double snapped = origin + Math.Round((tune - origin) / beat) * beat;
+        if (snapped > until || until - tune < Math.Abs(tune - snapped)) snapped = until;
         return Math.Max(0, arranged + snapped - tune);
     }
 

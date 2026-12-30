@@ -733,6 +733,7 @@ internal static partial class GuiChecks
         PlanFeatures(document);
         ReviewFeatures(timeline, document);
         RangeFeatures(document);
+        EditingFeatures57(timeline, document);
         BridgeRepairFeatures(document);
         string before = document.Mix.ToJson();
         using var cancel = new CancellationTokenSource();

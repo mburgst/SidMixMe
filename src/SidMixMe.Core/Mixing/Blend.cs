@@ -269,8 +269,8 @@ public static partial class Blend
         TimeMap oldTime = new(old.Speed, old.Tempo), nextTime = new(next.Speed, next.Tempo);
         double oldBpm = old.Bpm!.Value, nextBpm = next.Bpm!.Value;
         double oldMiddle = (old.In + old.Out) / 2, nextMiddle = (next.In + next.Out) / 2;
-        double? cueOut = next.Transition?.MixOut ?? old.Cues.Where(c => c >= oldMiddle && c < old.Out).Select(c => (double?)c).LastOrDefault();
-        double? cueIn = next.Transition?.MixIn ?? next.Cues.Where(c => c >= next.In && c < nextMiddle).Select(c => (double?)c).FirstOrDefault();
+        double? cueOut = next.Transition?.MixOut ?? old.CuePoints.Where(c => c >= oldMiddle && c < old.Out).Select(c => (double?)c).LastOrDefault();
+        double? cueIn = next.Transition?.MixIn ?? next.CuePoints.Where(c => c >= next.In && c < nextMiddle).Select(c => (double?)c).FirstOrDefault();
 
         (double At, long Number)[] beats = [.. Beats.Lines(old, old.In, old.Out + Near)];
         if (beats.Length <= BeatsPerBar)
@@ -309,10 +309,21 @@ public static partial class Blend
             }
             if (old.FadeIn is { } fade && beats[first].At < fade.To - Near)
                 continue;
+            // A reset inside the overlap needs a shorter fade. Don't extrapolate a
+            // single beat interval over a second grid with a different phase.
+            if (old.GridAnchors is { Length: > 0 })
+            {
+                var grid = Beats.Grid(old, old.ToTune(beats[first].At));
+                oldBpm = grid.Bpm ?? oldBpm;
+                if (Math.Abs(beats[first + count].At - beats[first].At - 60 * count / oldBpm) > Near) continue;
+            }
+            if (next.GridAnchors is { Length: > 0 })
+                nextBpm = Beats.Grid(next, next.ToTune(anchor)).Bpm ?? nextBpm;
             double apart = options.MaxTempoPercent > 0 ? oldBpm / nextBpm
                 : oldBpm * oldTime.TempoAt(beats[first].At) / (nextBpm * nextTime.TempoAt(anchor));
             times = apart / Beats.Fold(apart);
             step = 60 / (times * nextBpm);
+            if (next.GridAnchors is { Length: > 0 } && next.ToTune(anchor) + count * step > Beats.Grid(next, next.ToTune(anchor)).Until + Near) continue;
             if (count * step <= (next.Out - anchor) / 2 &&
                 anchor + count * step <= (next.FadeOut?.Tempo?.From ?? next.FadeOut?.From ?? next.Out) + Near)
                 break;

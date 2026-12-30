@@ -186,6 +186,8 @@ public sealed class Clip
     public double FirstBeat { get; set; }
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public bool GridByHand { get; set; }
+    public BeatAnchor[]? GridAnchors { get; set; }
+    public HotCue[]? HotCues { get; set; }
     public string? Key { get; set; }
 
     /// <summary>How far the tune's notes lie from concert pitch, in semitones.</summary>
@@ -193,6 +195,18 @@ public sealed class Clip
 
     /// <summary>Places worth finding again, in arranged time and in order.</summary>
     public List<double> Cues { get; set; } = [];
+
+    // A hot cue inside a repeated section refers to its first remaining occurrence.
+    internal double ArrangedCue(HotCue cue)
+    {
+        if (Loop is not { } loop || cue.At < loop.From) return cue.At;
+        double span = loop.To - loop.From;
+        double passes = cue.At >= loop.To ? loop.Times - 1 : Math.Clamp(Math.Ceiling((In - cue.At) / span), 0, loop.Times - 1);
+        return cue.At + passes * span;
+    }
+
+    internal IEnumerable<double> CuePoints => HotCues is { Length: > 0 }
+        ? Cues.Concat(HotCues.Where(c => c.At < Length).Select(ArrangedCue)).Distinct().Order() : Cues;
 
     public BlendMark? FadeIn { get; set; }
     public BlendMark? FadeOut { get; set; }
@@ -261,6 +275,8 @@ public sealed class Clip
         copy.Treble = Treble.Copy();
         copy.FilterCurve = FilterCurve.Copy();
         copy.Cues = [.. Cues];
+        copy.GridAnchors = GridAnchors is null ? null : [.. GridAnchors];
+        copy.HotCues = HotCues is null ? null : [.. HotCues];
         copy.FadeIn = CloneMark(FadeIn);
         copy.FadeOut = CloneMark(FadeOut);
         return copy;
@@ -306,6 +322,8 @@ public sealed partial class Mix
         {
             if (clip is null || clip.Tracks.Exists(t => t is null))
                 throw new InvalidDataException("The project has an empty tune or voice entry.");
+            if (!HotCue.Valid(clip.HotCues) || !BeatAnchor.Valid(clip.GridAnchors))
+                throw new InvalidDataException("The project has an invalid hot cue or grid anchor.");
             if (clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
                 || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)

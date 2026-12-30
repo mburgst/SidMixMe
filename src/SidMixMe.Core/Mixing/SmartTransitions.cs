@@ -8,12 +8,21 @@ public static partial class Blend
     // the same pulse can support a longer fade. Never cross an uncertain break.
     private static TuneSection? Edge(Clip clip, bool incoming)
     {
-        if (clip.GridByHand || clip.Loop is not null || clip.Analysis?.Sections is not { } map) return null;
+        if (clip.Loop is not null) return null;
         double low = incoming ? clip.FadeIn?.WasIn ?? clip.In : Math.Max(clip.In, clip.FadeIn?.Tempo?.To ?? clip.FadeIn?.To ?? 0);
         double high = incoming ? clip.FadeOut?.Tempo?.From ?? clip.FadeOut?.From ?? clip.Out : OwnOut(clip);
         double mid = (low + high) / 2;
-        double? cue = incoming ? clip.Cues.Where(c => c >= low && c < mid).Select(c => (double?)c).FirstOrDefault()
-            : clip.Cues.Where(c => c >= mid && c < high).Select(c => (double?)c).LastOrDefault();
+        double? cue = incoming ? clip.CuePoints.Where(c => c >= low && c < mid).Select(c => (double?)c).FirstOrDefault()
+            : clip.CuePoints.Where(c => c >= mid && c < high).Select(c => (double?)c).LastOrDefault();
+        if (clip.GridAnchors is { Length: > 0 } anchors && high > low)
+        {
+            double at = cue ?? (incoming ? low : high - 1e-6);
+            var (origin, bpm, until) = Beats.Grid(clip, at);
+            double first = Math.Max(low, anchors.LastOrDefault(a => a.At <= at)?.At ?? 0);
+            if (bpm is not null && first < Math.Min(until, high))
+                return new TuneSection(first, Math.Min(until, high), bpm, origin, 1, null);
+        }
+        if (clip.GridByHand || clip.Analysis?.Sections is not { } map) return null;
         int step = incoming ? 1 : -1;
         for (int i = incoming ? 0 : map.Items.Length - 1; i >= 0 && i < map.Items.Length; i += step)
         {
@@ -61,8 +70,8 @@ public static partial class Blend
         double period = 240 / (tail?.Bpm ?? old.Bpm ?? 120);
         double span = cut ? 0 : bars * period;
         while (span > period && (span > (end - low) / 2 || span > (high - begin) / 2)) span /= 2;
-        double? leave = old.Cues.Where(c => c >= (low + end) / 2 && c <= end - span).Select(c => (double?)c).LastOrDefault();
-        double? enter = next.Cues.Where(c => c >= begin && c < (begin + high) / 2).Select(c => (double?)c).FirstOrDefault();
+        double? leave = old.CuePoints.Where(c => c >= (low + end) / 2 && c <= end - span).Select(c => (double?)c).LastOrDefault();
+        double? enter = next.CuePoints.Where(c => c >= begin && c < (begin + high) / 2).Select(c => (double?)c).FirstOrDefault();
         if (leave is null && end - low > span)
         {
             double at = end;
@@ -76,7 +85,8 @@ public static partial class Blend
             {
                 at = Math.Clamp(at, tail.From + span <= tail.To ? tail.From + span : tail.To, tail.To);
                 double aligned = tail.FirstBeat + Math.Floor((at - span + Near - tail.FirstBeat) / period) * period;
-                if (aligned >= tail.From - Near) leave = aligned;
+                if (aligned >= tail.From - Near)
+                    leave = cut ? aligned : BeatPhrase.Prefer(aligned, tail, bars, false, Math.Max(tail.From, (low + end) / 2), at);
             }
             leave ??= old.Bpm is null ? at - span : Beats.Lines(old, low, at - span + Near)
                 .Where(b => b.Number % BeatsPerBar == 0).Select(b => (double?)b.At).LastOrDefault();
@@ -96,7 +106,8 @@ public static partial class Blend
                 double bar = 240 / tempo;
                 at = Math.Max(head.From, at < head.To ? at : begin);
                 double aligned = head.FirstBeat + Math.Ceiling((at - Near - head.FirstBeat) / bar) * bar;
-                if (aligned >= begin && aligned < head.To) enter = aligned;
+                if (aligned >= begin && aligned < head.To)
+                    enter = cut ? aligned : BeatPhrase.Prefer(aligned, head, bars, true, Math.Max(begin, head.From), head.To);
             }
             enter ??= next.Bpm is null ? at : Beats.Lines(next, Math.Max(begin, at - 0.05), high)
                 .Where(b => b.Number % BeatsPerBar == 0).Select(b => (double?)b.At).FirstOrDefault();
@@ -167,7 +178,7 @@ public static partial class Blend
         {
             // A short fade should use the measured tail instead of cutting the
             // last two bars to a fraction of their intended length.
-            if (old.Cues.Count == 0) leave = null;
+            if (!old.CuePoints.Any()) leave = null;
         }
         var settings = new TransitionSettings(bars, shape, free.HasValue ? TransitionTempo.Keep : TransitionTempo.Match,
             shape == TransitionShape.Mixer, leave, enter);

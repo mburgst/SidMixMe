@@ -29,6 +29,13 @@ public sealed class MixRenderer(int sampleRate)
         public double Offset, PreviousOffset;
         public ClipEffects? Effects;
         public EffectSettings Settings;
+
+        public ClipState Copy()
+        {
+            var copy = (ClipState)MemberwiseClone();
+            copy.Effects = Effects?.Copy();
+            return copy;
+        }
     }
 
     private readonly Dictionary<(string Id, int Tap), ClipState> _states = [];
@@ -43,6 +50,21 @@ public sealed class MixRenderer(int sampleRate)
     private readonly float[] _ahead = new float[Limiter.Delay * 2];
     private long _next = -1;
 
+    // Export checkpoints contain mutable DSP history but no plan, audio or mapped files.
+    // Normal playback never takes a copy. Echoes read at most 3 * 0.8 seconds behind.
+    internal MixRenderer? Checkpoint()
+    {
+        var copy = new MixRenderer(sampleRate) { _next = _next };
+        _limiter.CopyTo(copy._limiter);
+        foreach (var (key, state) in _states)
+        {
+            if (state.NextFrame < _next - 3L * sampleRate) continue;
+            if (copy._states.Count >= 64) return null;
+            copy._states.Add(key, state.Copy());
+        }
+        return copy;
+    }
+
     internal void Invalidate()
     {
         _next = -1;
@@ -53,6 +75,9 @@ public sealed class MixRenderer(int sampleRate)
 
     /// <summary>Fills the interleaved stereo target from a frame of the timeline on.</summary>
     public void Render(MixPlan plan, long frame, Span<float> target)
+        => Render(plan, frame, target, 0, target.Length);
+
+    internal void Render(MixPlan plan, long frame, Span<float> target, int first, int end)
     {
         // The limiter is always a little ahead of what is heard.
         if (frame != _next)
@@ -63,9 +88,11 @@ public sealed class MixRenderer(int sampleRate)
                 _limiter.Next(_ahead[i], _ahead[i + 1]);
         }
         Sum(plan, frame + Limiter.Delay, target);
-        for (int i = 0; i < target.Length; i += 2)
+        for (int i = 0; i < first; i += 2) _limiter.Next(target[i], target[i + 1]);
+        if (first > 0) _limiter.TakeMinimumGain();
+        for (int i = first; i < end; i += 2)
             (target[i], target[i + 1]) = _limiter.Next(target[i], target[i + 1]);
-        _next = frame + target.Length / 2;
+        _next = end == target.Length ? frame + target.Length / 2 : -1;
     }
 
     private void Sum(MixPlan plan, long frame, Span<float> target)

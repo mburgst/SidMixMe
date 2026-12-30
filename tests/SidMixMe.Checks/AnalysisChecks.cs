@@ -10,6 +10,7 @@ internal static class AnalysisChecks
     {
         await LibraryScanChecks.Run(check, folder, stems);
         SectionChecks56.Run(check);
+        StructureChecks57.Run(check);
         const int rate = LoudnessMeter.Rate;
         static short[] Tone(double amplitude, int hz, int silent = 0)
         {

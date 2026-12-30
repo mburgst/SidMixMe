@@ -55,7 +55,7 @@ internal sealed partial class MainWindow : Window
         _document.Failed += Say;
         _document.Player.Stopped += error => Dispatcher.UIThread.Post(() =>
         {
-            if (!_closing && !_document.Player.IsAuditioning) _document.Stems.Audition(null);
+            if (!_closing && !_document.Monitor.IsAuditioning) _document.Stems.Audition(null);
             if (error is not null) Say(error);
         });
         Timeline.Hint += Say;
@@ -143,6 +143,8 @@ internal sealed partial class MainWindow : Window
         SnapBox.IsCheckedChanged += (_, _) => _settings.Snap = Timeline.SnapToBeat = SnapBox.IsChecked == true;
         UndoButton.Click += (_, _) => _document.Undo();
         RedoButton.Click += (_, _) => _document.Redo();
+        UndoButton.ContextRequested += (_, e) => { e.Handled = true; ShowHistory(); };
+        RedoButton.ContextRequested += (_, e) => { e.Handled = true; ShowHistory(); };
         BlendAllButton.Click += (_, _) => _document.BlendAll();
         FitButton.Click += (_, _) => Timeline.ZoomToFit();
         NewButton.Click += async (_, _) => await New();
@@ -244,7 +246,7 @@ internal sealed partial class MainWindow : Window
         Navigator.MoveTo(_cursor);
         PlayheadLine.MoveTo(Timeline.ToX(_cursor));
         PlayButton.Content = player.IsPlaying || player.IsAuditioning ? "Stop" : "Play";
-        ListenButton.Content = player.IsAuditioning ? "Stop" : "Listen";
+        ListenButton.Content = Monitoring ? "Stop" : "Listen";
         TimeText.Text = TimelineView.Clock(_cursor, true);
         _peak = Math.Max(player.TakePeak(), _peak * 0.85);
         PeakBar.Value = _peak;
@@ -291,6 +293,7 @@ internal sealed partial class MainWindow : Window
             Key.O when control && shift && !alt => ShowRecent,
             Key.O when control && !alt => () => _ = Open(),
             Key.T when control && !alt => ShowTransitions,
+            Key.H when control && !alt => ShowHistory,
             Key.I when control && !alt => () => _ = PickSids(),
             Key.E when control && shift && !alt => ShowQueue,
             Key.E when control && !alt => () => _ = Export(),
@@ -324,6 +327,7 @@ internal sealed partial class MainWindow : Window
             return key switch
             {
                 Key.Z when shift => _document.Redo,
+                >= Key.D1 and <= Key.D8 when alt && clip is not null => () => JumpHotCue(clip, key - Key.D1),
                 Key.Z => _document.Undo,
                 Key.Y => _document.Redo,
                 Key.D when clip is not null => () => _document.Duplicate(clip),
@@ -740,9 +744,12 @@ internal sealed partial class MainWindow : Window
         return true;
     }
 
+    private bool Monitoring => _document.Monitor.IsAuditioning ||
+        _document.Monitor != _document.Player && _document.Monitor.IsPlaying;
+
     private void Listen()
     {
-        if (_document.Player.IsAuditioning) _document.Player.Stop();
+        if (Monitoring) _document.Monitor.Stop();
         else if (TuneList.SelectedItem is TuneItem tune)
         {
             _document.Audition(tune.File, tune.Song);
@@ -754,7 +761,11 @@ internal sealed partial class MainWindow : Window
 
     private void WireDrag(ListBox list)
     {
-        list.AddHandler(PointerPressedEvent, (_, e) => (_dragStart, _dragFrom) = (e, e.GetPosition(this)), RoutingStrategies.Tunnel);
+        list.AddHandler(PointerPressedEvent, (_, e) =>
+        {
+            (_dragStart, _dragFrom) = (e, e.GetPosition(this));
+            _grabbed = list == SetlistBox ? MarkedIds() : [];
+        }, RoutingStrategies.Tunnel);
         list.AddHandler(PointerReleasedEvent, (_, _) => _dragStart = null, RoutingStrategies.Tunnel);
         list.AddHandler(PointerMovedEvent, async (_, e) =>
         {
@@ -767,7 +778,10 @@ internal sealed partial class MainWindow : Window
             switch ((start.Source as Control)?.DataContext)
             {
                 case TuneItem tune: data.Add(DataTransferItem.Create(TuneFormat, tune.File)); break;
-                case SetlistRow row: data.Add(DataTransferItem.Create(SetlistFormat, row.Id)); break;
+                case SetlistRow row:
+                    var ids = _grabbed.Contains(row.Id) ? _grabbed : [row.Id];
+                    data.Add(DataTransferItem.Create(SetlistFormat, System.Text.Json.JsonSerializer.Serialize(ids)));
+                    break;
                 default: return;
             }
             _dragStart = null;
@@ -802,10 +816,14 @@ internal sealed partial class MainWindow : Window
                 else if (OverSetlist(e)) AddToSetlist(tune, SetlistPlace(e));
                 return;
             }
-            if (e.DataTransfer.TryGetValue(SetlistFormat) is { } id)
+            if (e.DataTransfer.TryGetValue(SetlistFormat) is { } payload)
             {
-                if (over) PutFromSetlist(id, start, lane);
-                else if (OverSetlist(e)) _document.MoveInSetlist(id, SetlistPlace(e, id));
+                string[]? ids;
+                try { ids = System.Text.Json.JsonSerializer.Deserialize<string[]>(payload); }
+                catch (System.Text.Json.JsonException) { return; }
+                if (ids is not { Length: > 0 }) return;
+                if (over) PutBlockOnTimeline(ids, start, lane);
+                else if (OverSetlist(e)) DropBlock(ids, SetlistPlace(e));
                 return;
             }
             int place = SetlistPlace(e);
@@ -842,6 +860,13 @@ internal sealed partial class MainWindow : Window
     /// <summary>One drag of a slider is one step to undo; a double-click goes back to normal.</summary>
     private void WireSlider(Slider slider, double normal, Action<double> set, Action? finish = null)
     {
+        string action = slider.Name switch
+        {
+            "MasterSlider" => "Master volume", "SpeedSlider" => "Base tempo",
+            "DriftSlider" => "End tempo", "PitchSlider" => "Pitch",
+            { } name => "Adjust " + name.Replace("Slider", "").ToLowerInvariant(),
+            _ => "Mix control"
+        };
         void End()
         {
             finish?.Invoke();
@@ -849,7 +874,7 @@ internal sealed partial class MainWindow : Window
         }
         slider.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            _document.Begin();
+            _document.Begin(action);
             if (e.ClickCount != 2) return;
             slider.Value = normal;
             e.Handled = true;
@@ -860,12 +885,12 @@ internal sealed partial class MainWindow : Window
         slider.KeyDown += (_, e) =>
         {
             if (e.Key != Key.D0) return;
-            _document.Begin();
+            _document.Begin(action);
             slider.Value = normal;
             End();
             e.Handled = true;
         };
-        slider.AddHandler(KeyDownEvent, (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown) _document.Begin(); }, RoutingStrategies.Tunnel);
+        slider.AddHandler(KeyDownEvent, (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown) _document.Begin(action); }, RoutingStrategies.Tunnel);
         slider.AddHandler(KeyUpEvent, (_, _) => End(), RoutingStrategies.Bubble, handledEventsToo: true);
         slider.LostFocus += (_, _) => End();
         slider.ValueChanged += (_, e) =>
@@ -932,6 +957,13 @@ internal sealed partial class MainWindow : Window
     private void Hear(Clip clip)
     {
         double from = clip.FadeIn is { } fade ? MixDocument.PlaceOf(clip, fade.From) : clip.Start;
+        if (_document.Monitor != _document.Player)
+        {
+            _document.Monitor.Plan = _document.Player.Plan;
+            _document.Monitor.Play(Math.Max(0, from - 4));
+            Say($"Headphone preview · {clip.Title} · Stop in the browser to end preview.");
+            return;
+        }
         _cursor = Math.Max(0, from - 4);
         PlayAt(_cursor);
         ShowCursor();
@@ -939,7 +971,7 @@ internal sealed partial class MainWindow : Window
 
     private void JumpToCue(int direction)
     {
-        IEnumerable<double> cues = _document.Mix.Clips.SelectMany(c => c.Cues.Where(q => q >= c.In && q <= c.Out).Select(q => MixDocument.PlaceOf(c, q)));
+        IEnumerable<double> cues = _document.Mix.Clips.SelectMany(c => c.CuePoints.Where(q => q >= c.In && q <= c.Out).Select(q => MixDocument.PlaceOf(c, q)));
         // While playing, going back must get past the cue just heard.
         double here = _cursor, slack = _document.Player.IsPlaying ? 0.7 : 0.01;
         double[] there = [.. cues.Where(c => direction > 0 ? c > here + 0.01 : c < here - slack).Order()];
@@ -1004,6 +1036,8 @@ internal sealed partial class MainWindow : Window
             Title = $"{(_document.FilePath is { } path ? Path.GetFileNameWithoutExtension(path) : "New mix")}{(_document.IsModified ? " *" : "")} - SidMixMe";
             UndoButton.IsEnabled = _document.CanUndo;
             RedoButton.IsEnabled = _document.CanRedo;
+            ToolTip.SetTip(UndoButton, $"Undo {_document.History.UndoName} (Ctrl+Z) · Right-click for history (Ctrl+H)");
+            ToolTip.SetTip(RedoButton, $"Redo {_document.History.RedoName} (Ctrl+Y) · Right-click for history (Ctrl+H)");
             MasterSlider.Value = _document.Mix.Gain;
             Clip? clip = _document.Selected;
             // Up to the first idle moment it is laid out unseen: that takes a while, and the first tune would wait for it.
@@ -1194,7 +1228,7 @@ internal sealed partial class MainWindow : Window
         }
 
         if (ProjectPackage.IsPackage(path)) await ExportProject(path);
-        else if (await ConfirmTimelineExport() && await ChooseExport(path) is { } options)
+        else if (await ConfirmTimelineExport() && await ChooseExport(path) is { } options && await ReviewExport(path, options))
         {
             try
             {

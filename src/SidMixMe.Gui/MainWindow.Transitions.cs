@@ -23,6 +23,13 @@ internal sealed partial class MainWindow
             bool locked = frozen.Contains(pair.From) || frozen.Contains(clip);
             var edit = new Button { Content = locked ? "Locked" : "Edit", IsEnabled = !locked };
             var loop = new Button { Content = "Loop" };
+            var assist = new Button { Content = "Compare…", IsEnabled = !locked };
+            ToolTip.SetTip(assist, "Transition assistant · Compare alternative fades or find a bridge.");
+            assist.Click += async (_, _) =>
+            {
+                dialog.Close();
+                await CompareTransitions(pair, this);
+            };
             ToolTip.SetTip(edit, locked ? "Unlock the tunes and transition first." : "Edit this transition and compare it with the original.");
             edit.Click += (_, _) =>
             {
@@ -90,7 +97,7 @@ internal sealed partial class MainWindow
                         new StackPanel
                         {
                             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 6,
-                            [Grid.ColumnProperty] = 1, Children = { edit, loop }
+                            [Grid.ColumnProperty] = 1, Children = { assist, edit, loop }
                         }
                     }
                 }

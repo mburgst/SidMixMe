@@ -19,7 +19,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.6**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.7 (unreleased)**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -118,11 +118,30 @@ The two scores show how well each suggestion mixes in and out. The stronger
 suggestions have two good transitions. The preview builds an automatic
 arrangement with the setlist options, including the target duration, and
 checks the actual fades, keys and loudness differences. **Hear first** and
-**Hear second** loop the two handovers. **Find more** tries another batch.
-For wider coverage run **Analyse library…** first. **Insert** adds one entry
+**Hear second** loop the two handovers. Results appear as each pair is
+checked. **Find more** continues with the next batch from the same shortlist.
+The most recent arrangements are reused if the tunes, gap, beat grids,
+analysis and project options still match.
+
+Enable **Analysed subtunes** to include other measured songs from the
+same SID. For wider coverage run **Analyse library…** with **Include all
+subtunes** first. **Prefer favourites** puts starred files first on a tie.
+**Skip repeats** omits subtunes already present in the setlist, including
+copies under different filenames. **Insert** adds one entry
 to the setlist. Apply **Update mix…** when you're ready to change the timeline.
 
 ### Plan the setlist
+
+Use **Shift-click** for a range or **Ctrl-click** to add and remove individual
+entries. **Ctrl+A** selects the setlist. Right-click a selection or press **F2**
+to change its play times, pins and loudness choices. Leave any field on
+**Keep** to preserve its value separately for each tune.
+
+Drag the selection to move it as a block. **Alt+Up/Down** moves the selected
+rows one place, **Ctrl+D** duplicates them after the last selected row and
+**Delete** removes them. Each copy keeps its own identity, even when the same
+subtune occurs several times. **Ctrl+Enter** appends the selection to the mix.
+Each action takes one undo step.
 
 The dot beside each tune rates the transition **into** it. Green means a good fit,
 amber means some adjustment, red means a difficult transition and grey means analysis
@@ -155,6 +174,13 @@ tunes and locked material take priority. If the set is too short, add more tunes
 or raise the per-tune limit. If it is too long, check individual overrides and locks.
 
 ### Update an existing mix
+
+Right-click **Undo** or **Redo**, or press **Ctrl+H**, to browse named steps
+in **Edit history**. The dot marks the current state. Pick a step and choose
+**Go to state** or double-click it. You can move forwards again until you make
+another edit. History is local to the open document. It retains up to 100 steps
+using periodic checkpoints and compressed changes, with a 32 MiB target for
+the stored data. The most recent edit can always be undone.
 
 The symbol next to the row number compares this occurrence with the timeline.
 **✓** means it is present, **+** means it is new, **Δ** marks a change of settings,
@@ -191,6 +217,16 @@ The coloured strip below the timeline shows the entire mix, including the
 playhead, markers and red ticks at transition warnings. Click to seek. Drag
 the outlined view or use the wheel over the strip to scroll without moving
 the playhead. **F** brings the whole timeline back into view.
+
+Right-click this strip to switch between **Timeline**, **Tempo**, **Energy**
+and **Loudness** without reducing the editing area. Hover for values, click
+to hear a passage during playback. Red vertical lines flag changes over 10%
+between displayed tempo samples. Violet shading marks at least eight seconds
+of very low activity or level. The curves follow the arrangement, including
+fades, loops and tempo changes. Energy estimates SID activity from attacks,
+noise and sustained voices. Loudness combines K-weighted source measurements
+with fader levels. Both are estimates before effects and limiting. Use
+**Check mix…** for final loudness. Missing measurements leave gaps.
 
 On a 1024 × 768 desktop the window leaves room for the taskbar or dock. Drag the divider
 below the tempo controls to give the timeline or the lists more room.
@@ -256,6 +292,31 @@ next. A break without a reliable pulse calls for a free fade. A hand-set
 grid takes priority. Automatic voice choices use the roles near the middle
 of the overlap. You can still select a voice yourself.
 
+Select a section to see an estimated **Intro**, **Main**, **Break** or
+**Outro**, its confidence, energy and any repeating pattern. Repetitions
+compare note timing, pitch and oscillator activity within the 12-second
+windows. Drift is the signed time from the closest editable beat to the
+detected local beat. Use the preview metronome to check it by ear.
+
+Open **Beat grid → Hot cues & anchors…**. Enter a time in the original
+recording, or choose a suggested 4-, 8- or 16-bar phrase. **Snap** uses
+the current grid. **Hear** loops up to eight seconds with a metronome.
+
+- Pick **A** to **H**, enter a name, choose a colour and press **Set cue**.
+  Select a filled slot to recall it, or use **Clear** to remove it. In the
+  timeline, Ctrl+Alt+1 through 8 jumps to the selected clip's corresponding
+  cue. Automatic handovers consider these positions along with clip cues.
+- At a downbeat where the pulse changes, enter the new BPM and press
+  **Set downbeat**. Each anchor starts a fresh bar and stays in force
+  until the next one. This corrects snapping, metronome and beat matching
+  without altering the source recording. **Remove** deletes the selected
+  anchor. **Detected** in Beat grid restores the automatic grid.
+
+Choose **Use edits**, then **Apply** in Beat grid. Edits to hot cues become
+local defaults for later additions of the same SID content and subtune.
+**Remember** also saves the grid and anchors. Undo changes the project,
+leaving the local defaults in place.
+
 ### Listen through the transitions
 
 Choose **Transitions → Guided check…**. Select **Warnings only** to focus on
@@ -267,6 +328,19 @@ editor and the review shows the new rating when you return. Changing either
 tune invalidates the check. Ctrl+Z can undo a confirmation.
 
 ### Edit one transition
+
+Choose **Compare…** in **Transitions** or **Guided check** to open the
+transition assistant. The first row is the current timeline. The remaining
+rows show available alternatives in order of fit. **Smooth** eases the handover,
+**Quick** uses a short fade at original speed, **Bass Swap** hands over the low
+frequencies and **Echo Out** lets the previous tune trail away. The scores
+describe timing, key, level and overlap. Two styles can have the same score
+and sound very different.
+
+Choose **Loop** and switch rows to compare. **Apply** commits one edit.
+**Find bridge…** is available for adjacent linked tunes in setlist order.
+It opens the two-sided bridge search. A chosen bridge goes into the setlist
+first. Restore project defaults on a custom handover before splitting the pair.
 
 Open **Transitions** (Ctrl+T) and choose **Edit** beside a pair. The two waveforms share
 a time scale. Press **Loop** and adjust **Length** (1–32 bars), **Crossfade**, **Tempo**
@@ -348,7 +422,16 @@ album and four-digit year. You can also write these alongside the finished mix.
 - **Separate files** put each edited tune in a numbered file in a folder named after
   the mix, such as `Evening tracks`. Cuts, effects and fades stay in place.
 
-**Check mix…** renders the final stereo signal including fades, effects and the
+**Check mix…** reviews your project and measures the selected audio. **Export**
+also checks the project before queueing. It lists missing or replaced SIDs,
+unchecked transitions, speed changes above 12%, misplaced chapter markers,
+pending setlist edits, differences from the target duration and file conflicts.
+Choose a row and use **Go to** or the corresponding action to fix it.
+**Check levels** adds audio measurements to a quick review. You can accept
+deliberate choices for this export. Missing sources, conflicting destinations
+and oversized WAV files must be resolved first. FLAC accepts longer mixes.
+
+The audio check renders the final stereo signal including fades, effects and the
 limiter. It reports integrated loudness in LUFS, an estimate of true peak from
 4× oversampling in dBTP and maximum limiter reduction. Double-click a warning
 to hear the passage in a loop. The check flags silence lasting at least one
@@ -359,6 +442,13 @@ limiting. A deliberate break can also appear on this list.
 a constant gain, limited to keep the true peak at or below −1 dBTP. This can
 leave the mix quieter than the target. Each separate tune gets its own adjustment.
 The measurements are taken before encoding. A lossy MP3 decoder can change peaks.
+
+Repeated checks and normalised exports reuse matching level measurements during
+the session. For an excerpt, SidMixMe can resume from a saved copy of the mixer,
+including gain curves, echoes, filters and limiter history. It verifies source
+contents first. A changed tune or setting invalidates the affected results.
+The first pass may still process the earlier part of a long mix. Tunes starting
+beyond the final audio block and limiter lookahead are skipped for that range.
 
 **Export queue.** Export keeps a snapshot of the current arrangement. Choose
 **Add export…** for another job, or close the queue and keep editing. Right-click
@@ -467,6 +557,14 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   another output. Playback resumes when an output is available. The panel counts
   underruns and restarts. If playback breaks up, try increasing **Buffer** from
   the default 100 ms. The available sizes range from 50 to 500 ms.
+- **Headphones.** In the same panel, choose a second output under
+  **Headphones** and set its volume. Start the mix, then **Listen** to a
+  browser song, compare transitions or audition a bridge. The mix keeps
+  playing on its own output. The browser's **Stop** ends private playback.
+  Headphone volume has no effect on exports. If the device goes missing
+  or matches the main output, the preview stops. Choose distinct devices
+  and start the preview again. **Use main output** returns to the
+  single-device behaviour where a preview interrupts playback.
 - **Analysis.** SidMixMe saves results locally and reuses them across sessions.
   It identifies a tune by file contents and song number. Detailed measurements also
   take duration and chip settings into account. They include beat confidence, key,

@@ -35,6 +35,39 @@ internal static class BridgeRepairChecks
         catch (OperationCanceledException) { cancelled = true; }
         check("bridge preparation is cancellable", cancelled);
 
+        foreach (int count in new[] { 25, 50, 100, 250 })
+        {
+            var source = Enumerable.Range(0, count).Select(i => Tune($"Source {i}", 106 + i % 8)).ToArray();
+            int gap = count / 2;
+            var global = options with { MedianTempo = true, TargetSeconds = 72 * count, LevelVolumes = true };
+            var input = source.ToList();
+            input.Insert(gap, bridge);
+            var full = new Mix { Clips = AutoMix.Build(input, global).Clips };
+            var pairs = Blend.Transitions(full);
+            var cache = BridgePlans.Prepare(null, source, gap, global, 1);
+            var timer = System.Diagnostics.Stopwatch.StartNew();
+            var fresh = cache.Evaluate(bridge, default);
+            double firstMs = timer.Elapsed.TotalMilliseconds;
+            var duplicate = bridge.Copy();
+            duplicate.Id = Guid.NewGuid().ToString("N");
+            timer.Restart();
+            var reused = cache.Evaluate(duplicate, default);
+            double cachedMs = timer.Elapsed.TotalMilliseconds;
+            check($"{count} tunes: bridge matches both full-plan ratings with median and target, first {firstMs:F2} ms, cached {cachedMs:F2} ms",
+                fresh.Into == AutoMix.Rate(pairs[gap - 1], global) && fresh.Out == AutoMix.Rate(pairs[gap], global)
+                && ReferenceEquals(fresh, reused) && cache.Hits == 1
+                && BridgePlans.Prepare(cache, source, gap, global, 1) == cache);
+            if (count != 25) continue;
+            duplicate.FirstBeat += 0.1;
+            check("edited bridge grids invalidate scores", cache.Evaluate(duplicate, default) != fresh && cache.Hits == 1);
+            check("the selected gap and mix settings invalidate the bridge plan",
+                BridgePlans.Prepare(cache, source, gap - 1, global, 1) != cache &&
+                BridgePlans.Prepare(cache, source, gap, global, 0.5) != cache &&
+                BridgePlans.Prepare(cache, source, gap, options, 1) != cache);
+            source[^1].Analysis = null;
+            check("derived measurements invalidate the bridge plan", BridgePlans.Prepare(cache, source, gap, global, 1) != cache);
+        }
+
         var root = Directory.CreateTempSubdirectory("sidmixme-repair-");
         try
         {

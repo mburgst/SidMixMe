@@ -84,6 +84,8 @@ internal static partial class GuiChecks
         Press("RenderButton");
         var audio = Dialog("Audio and cache");
         var outputs = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "OutputDevice");
+        var headphones = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "HeadphoneDevice");
+        var gain = audio.GetVisualDescendants().OfType<Slider>().Single(c => c.Name == "HeadphoneVolume");
         var buffer = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "AudioBuffer");
         var stats = audio.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Name == "OutputCounts");
         var message = audio.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Name == "OutputStatus");
@@ -92,6 +94,9 @@ internal static partial class GuiChecks
                 && (devices.Count > 0 || message.Text?.Contains("No audio output") == true), 10)
             && Inside(outputs, audio) && Inside(buffer, audio) && Inside(stats, audio)
             && stats.Text?.Contains("Underruns") == true && stats.Text.Contains("Restarts"));
+        Check("optional private monitoring fits the audio panel and defaults to the existing playback path",
+            Inside(headphones, audio) && Inside(gain, audio) && headphones.SelectedIndex == 0 && !gain.IsEnabled
+            && headphones.ItemCount == outputs.ItemCount && document.Monitor == document.Player);
         Picture("28-audio", audio);
         int previousBuffer = buffer.SelectedIndex;
         buffer.SelectedIndex = Player.BufferSizes.Count - 1;

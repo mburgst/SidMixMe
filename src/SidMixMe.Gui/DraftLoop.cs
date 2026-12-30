@@ -45,6 +45,12 @@ internal sealed class DraftLoop : IDisposable
 
     private void Refresh()
     {
+        if (_pass?.Error is { } problem)
+        {
+            Stop();
+            Status?.Invoke(problem);
+            return;
+        }
         ClipSound[] sounds = [.. _mix.Clips.Select(_document.Stems.Get)];
         if (sounds.FirstOrDefault(c => c.Error is not null) is { } failed)
         {
@@ -55,8 +61,8 @@ internal sealed class DraftLoop : IDisposable
         if (sounds.Any(c => c.Sound is null))
         {
             _last = [];
-            if (_pass is not null || _document.Player.IsPlaying || _document.Player.IsAuditioning)
-                _document.Player.Stop();
+            if (_pass is not null || _document.Monitor.IsPlaying || _document.Monitor.IsAuditioning)
+                _document.Monitor.Stop();
             _pass = null;
             Status?.Invoke("Preparing preview…");
             return;
@@ -65,7 +71,7 @@ internal sealed class DraftLoop : IDisposable
         _last = [.. sounds.Select(s => s.Sound)];
         int index = 0;
         var plan = MixPlan.Create(_mix, _ => sounds[index++]);
-        _pass = _document.Player.Preview(_pass, _from, _to, plan, _click);
+        _pass = _document.Monitor.Preview(_pass, _from, _to, plan, _click);
         Status?.Invoke($"Loop  {TimelineView.Clock(_from, true)} – {TimelineView.Clock(_to, true)}");
     }
 
@@ -73,7 +79,7 @@ internal sealed class DraftLoop : IDisposable
     {
         if (!_timer.IsEnabled) return;
         _timer.Stop();
-        _document.Player.Stop();
+        _document.Monitor.Stop();
         _pass = null;
         _document.Stems.HoldPreview(this, null);
         _last = [];

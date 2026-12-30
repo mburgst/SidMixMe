@@ -63,13 +63,14 @@ internal sealed partial class MainWindow
             RevealListed(row.Id);
             e.Handled = true;
         };
-        SetlistBox.SelectionChanged += (_, _) => ShowSetlistButtons();
+        SetlistBox.SelectionChanged += (_, _) => { if (!_restoringRows) ShowSetlistButtons(); };
         SetlistBox.AddHandler(PointerPressedEvent, (_, e) =>
         {
             if (!e.GetCurrentPoint(SetlistBox).Properties.IsRightButtonPressed || (e.Source as Control)?.DataContext is not SetlistRow row)
                 return;
-            SetlistBox.SelectedItem = row;
-            ShowSetlistMenu();
+            if (!MarkedIds().Contains(row.Id)) SetlistBox.SelectedItem = row;
+            if (SetlistBox.Selection.Count > 1) ShowBlockMenu(SetlistBox.Selection.Count);
+            else ShowSetlistMenu();
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
 
@@ -205,12 +206,15 @@ internal sealed partial class MainWindow
     /// <summary>What a key does in the setlist.</summary>
     private Action? SetlistAction(Key key, bool control, bool alt) => key switch
     {
+        Key.D when control => DuplicateListed,
+        Key.A when control => () => MarkBlock(_document.Mix.Setlist.Select(c => c.Id)),
         Key.Enter when control => PutListed,
         Key.Enter => ListenToListed,
+        Key.F2 when SetlistBox.Selection.Count > 1 => EditBlock,
         Key.F2 when Listed is { } tune => () => EditListed(tune),
         Key.F3 when Listed is { } tune => () => FindBridge(tune),
         Key.Delete or Key.Back => DropListed,
-        Key.Up or Key.Down when alt && Listed is { } clip => () => _document.MoveInSetlist(clip.Id, _document.Mix.Setlist.IndexOf(clip) + (key == Key.Up ? -1 : 1)),
+        Key.Up or Key.Down when alt && Listed is not null => () => StepListed(key == Key.Up ? -1 : 1),
         _ => null
     };
 
@@ -232,7 +236,7 @@ internal sealed partial class MainWindow
 
     private void PutListed()
     {
-        if (Listed is { } clip) PutFromSetlist(clip.Id, null, null);
+        PutBlockOnTimeline(MarkedIds(), null, null);
     }
 
     internal void RevealListed(string id)
@@ -271,31 +275,35 @@ internal sealed partial class MainWindow
     }
 
     private void PutFromSetlist(string id, double? start, int? lane)
+        => PutBlockOnTimeline([id], start, lane);
+
+    private void PutBlockOnTimeline(string[] ids, double? start, int? lane)
     {
         bool first = _document.Mix.Clips.Count == 0;
-        _document.PutFromSetlist(id, start, lane);
+        _document.PutBlock(ids, start, lane);
         if (first) Timeline.ZoomToFit();
         else ShowScroll();
     }
 
     private void DropListed()
     {
-        if (Listed is not { } clip)
-            return;
-        int index = SetlistBox.SelectedIndex;
-        _document.RemoveFromSetlist(clip.Id);
+        var ids = MarkedIds().ToHashSet();
+        if (ids.Count == 0) return;
+        int index = _document.Mix.Setlist.FindIndex(c => ids.Contains(c.Id));
+        _document.Edit(() => _document.Mix.Setlist.RemoveAll(c => ids.Contains(c.Id)), "Remove from setlist");
         SetlistBox.SelectedIndex = Math.Min(index, SetlistBox.ItemCount - 1);
     }
 
     private void ListenToListed()
     {
-        if (_document.Player.IsAuditioning) _document.Player.Stop();
+        if (_document.Monitor.IsAuditioning) _document.Monitor.Stop();
         else if (Listed is { } clip) _document.Audition(clip.File, clip.Song, clip.Sound);
     }
 
     private void EditListed(object? sender, RoutedEventArgs e)
     {
         if (sender is not Button { DataContext: SetlistRow row }) return;
+        if (SetlistBox.Selection.Count > 1 && MarkedIds().Contains(row.Id)) { EditBlock(); return; }
         SetlistBox.SelectedItem = row;
         if (Listed is { } tune) EditListed(tune);
     }
@@ -367,7 +375,7 @@ internal sealed partial class MainWindow
         int index = _document.Mix.Setlist.IndexOf(clip), songs = 1;
         try { songs = SidFile.Parse(StemService.ReadSid(clip.File)).Songs; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { }
-        Item(menu, _document.Player.IsAuditioning ? "Stop" : "Listen", ListenToListed);
+        Item(menu, _document.Monitor.IsAuditioning ? "Stop" : "Listen", ListenToListed);
         Item(menu, "Add to mix", PutListed);
         Item(menu, "Show on timeline", () => RevealListed(clip.Id), _links.Entries.GetValueOrDefault(clip.Id)?.First is not null);
         Item(menu, "Find bridge before…", () => FindBridge(clip), index > 0);
@@ -387,6 +395,7 @@ internal sealed partial class MainWindow
         menu.Items.Add(new Separator());
         Item(menu, "Up", () => _document.MoveInSetlist(clip.Id, index - 1), index > 0);
         Item(menu, "Down", () => _document.MoveInSetlist(clip.Id, index + 1), index < _document.Mix.Setlist.Count - 1);
+        Item(menu, "Duplicate", DuplicateListed);
         Item(menu, "Remove", DropListed);
         menu.Open(SetlistBox);
         Menu = menu;
@@ -394,7 +403,7 @@ internal sealed partial class MainWindow
 
     private static readonly IBrush[] RatingColours =
         [Brushes.Transparent, Brush.Parse(Colours.Soft), Brush.Parse(Colours.Bad), Brush.Parse(Colours.Warning), Brush.Parse("#5FD38D")];
-    private (string Id, int Song, double Length, int? Limit, double? Bpm, string? Key, TuneAnalysis? Analysis, double Beat, bool Skip, bool Grid)[] _estimated = [];
+    private (string Id, int Song, double Length, int? Limit, double? Bpm, string? Key, TuneAnalysis? Analysis, double Beat, bool Skip, bool Grid, HotCue[]? Hot, BeatAnchor[]? Anchors)[] _estimated = [];
     private AutoMixOptions? _estimateOptions;
     private (double Seconds, TransitionRating[] Transitions) _estimate = (0, []);
     private CancellationTokenSource? _estimating;
@@ -430,7 +439,7 @@ internal sealed partial class MainWindow
     private void ShowSetlist()
     {
         List<Clip> setlist = _document.Mix.Setlist;
-        var state = setlist.Select(c => (c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis, c.FirstBeat, c.SkipLeveling, c.GridByHand)).ToArray();
+        var state = setlist.Select(c => (c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis, c.FirstBeat, c.SkipLeveling, c.GridByHand, c.HotCues, c.GridAnchors)).ToArray();
         if (_estimateOptions != _document.Options || !_estimated.SequenceEqual(state))
         {
             _estimated = state;
@@ -453,10 +462,10 @@ internal sealed partial class MainWindow
             RatingColours[Link(c).Pending ? 3 : Link(c).Warning is not null ? 2 : 4], Link(c).Locked))];
         if (SetlistBox.ItemsSource is not List<SetlistRow> old || !old.SequenceEqual(rows))
         {
-            string? marked = (SetlistBox.SelectedItem as SetlistRow)?.Id;
+            string[] marked = MarkedIds();
             bool walking = SetlistBox.IsKeyboardFocusWithin;
             SetlistBox.ItemsSource = rows;
-            SetlistBox.SelectedItem = rows.Find(r => r.Id == marked);
+            MarkBlock(marked);
             if (walking && SetlistBox.SelectedIndex >= 0)
             {
                 SetlistBox.UpdateLayout();
@@ -471,6 +480,7 @@ internal sealed partial class MainWindow
         var target = _estimate.Seconds > 0 ? TargetDifference(_estimate.Seconds, _document.Options) : "";
         bool changed = built && _links.NeedsUpdate;
         if (changed) SetlistFacts.Text = "Δ " + SetlistFacts.Text;
+        _listDuration = SetlistFacts.Text ?? "";
         SetlistFacts.Foreground = RatingColours[changed ? 3 : 1];
         string changes = changed ? $"\n{_links.Summary}" : "";
         ToolTip.SetTip(SetlistFacts, $"{rows.Count} tunes · source {source} · estimated mix {duration}{target}{changes}\nGreen means a good fit, amber needs adjustment, red is difficult, grey is pending.\n✓ On timeline   + New   Δ Changed   ↕ Moved   ! Check transition");
@@ -479,6 +489,8 @@ internal sealed partial class MainWindow
 
     private void ShowSetlistButtons()
     {
+        int selected = SetlistBox.Selection.Count;
+        SetlistFacts.Text = selected > 1 ? $"{selected} selected" : _listDuration;
         int count = _document.Mix.Setlist.Count;
         StartMixButton.IsEnabled = MakeMixButton.IsEnabled = count > 0 && _export is null;
         SortButton.IsEnabled = count > 2 && _export is null && !_document.Mix.Setlist.Any(_document.IsAnalysing);
@@ -488,7 +500,7 @@ internal sealed partial class MainWindow
     private bool OverSetlist(DragEventArgs e) => new Avalonia.Rect(SetlistPanel.Bounds.Size).Contains(e.GetPosition(SetlistPanel));
 
     /// <summary>The place in the setlist where something is dropped; for a tune that is moved, its new one.</summary>
-    private int SetlistPlace(DragEventArgs e, string? moved = null)
+    private int SetlistPlace(DragEventArgs e)
     {
         int count = _document.Mix.Setlist.Count;
         if (!OverSetlist(e))
@@ -502,8 +514,7 @@ internal sealed partial class MainWindow
             place = i;
             break;
         }
-        int now = moved is null ? -1 : _document.Mix.Setlist.FindIndex(c => c.Id == moved);
-        return now >= 0 && now < place ? place - 1 : place;
+        return place;
     }
 
     private async Task MakeMix(bool sort = false)

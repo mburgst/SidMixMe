@@ -16,6 +16,7 @@ internal static class DeviceChecks
                 failed && native.Queued == 513 && native.Stop() == 513 && native.Queued == 0);
         }
 
+        Headphones(check, plan);
         foreach (string mode in new[] { "mix", "loop", "preview" })
         {
             const double from = 0.25, to = 0.3125;
@@ -96,6 +97,50 @@ internal static class DeviceChecks
             player.Stop();
             check($"{mode}: stop discards pending audio", Wait(() => !player.IsPlaying && !player.IsAuditioning && device.Queued == 0));
         }
+    }
+
+    private static void Headphones(Action<string, bool> check, MixPlan plan)
+    {
+        var speakers = new SimulatedDevice { Available = true, Headset = true };
+        var usb = new SimulatedDevice { Available = true, Headset = true };
+        using var main = new Player(speakers) { Plan = plan };
+        using var cue = new Player(usb, main) { MonitorGain = 0.25f };
+        string? failure = null;
+        cue.Stopped += error => Volatile.Write(ref failure, error);
+        main.ConfigureOutput("speakers", 100);
+        cue.ConfigureOutput("usb", 100);
+        const double at = 0.25;
+        main.Play(at);
+        cue.PlayLoop(at, at + 0.5, plan);
+        bool opened = Wait(() => main.IsPlaying && cue.IsLooping && speakers.Selected == "speakers" && usb.Selected == "usb");
+        float[] expected = speakers.Snapshot(), heard = usb.Snapshot();
+        check("separate headphones play the transition at independent gain while the mix stays live", opened &&
+            expected.Length > 4096 && heard.Length == expected.Length && expected.Skip(512).Any(v => v != 0) &&
+            heard.Skip(512).SequenceEqual(expected.Skip(512).Select(x => x * 0.25f)));
+        cue.Audition(MixChecks.Tune(beat: false), 0, C64Roms.None);
+        speakers.Read(417);
+        check("browsing a SID does not restart or redirect the program output",
+            Wait(() => cue.IsAuditioning && usb.Starts == 2 && main.Position > at)
+            && speakers.Starts == 1 && speakers.Snapshot().AsSpan().StartsWith(expected.AsSpan(Math.Min(expected.Length, 834))));
+        usb.Headset = false;
+        cue.RefreshDevices();
+        check("unplugging headphones stops and discards private audio with no speaker fallback",
+            Wait(() => Volatile.Read(ref failure) is not null && !cue.IsAuditioning && usb.Selected is null)
+            && usb.Queued == 0 && main.IsPlaying && speakers.Starts == 1);
+        usb.Headset = true;
+        Volatile.Write(ref failure, null);
+        cue.ConfigureOutput("speakers", 100);
+        cue.PlayLoop(at, at + 0.5, plan);
+        check("a duplicate output cannot play a private preview",
+            Wait(() => Volatile.Read(ref failure)?.Contains("different devices") == true) && usb.Starts == 2 && usb.Queued == 0);
+        Volatile.Write(ref failure, null);
+        cue.ConfigureOutput("usb", 100);
+        usb.Available = false;
+        cue.PlayLoop(at, at + 0.5, plan);
+        check("a failed headphone open cannot silently resume or advance either clock",
+            Wait(() => Volatile.Read(ref failure)?.Contains("Cannot open") == true) && !cue.WaitingForOutput &&
+            !cue.IsLooping && usb.Queued == 0 && main.IsPlaying && speakers.Starts == 1);
+        check("a default output cannot also be selected as headphones", Player.MonitorProblem("", "usb", usb.Enumerate()) is not null);
     }
 
     private static bool Wait(Func<bool> done) => SpinWait.SpinUntil(done, TimeSpan.FromSeconds(5));

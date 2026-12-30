@@ -72,6 +72,18 @@ public sealed class TuneFacts : IDisposable
         return SavedBpm?.Invoke(index.Content, song) is double bpm ? new(bpm, known?.Key) : known;
     }
 
+    // Enumerate only measured songs. Expanding a bridge search must never
+    // turn into an implicit scan of all subtunes in the collection.
+    internal IEnumerable<int> BridgeSongs(string file, int preferred, bool includeMeasured)
+    {
+        _songs.TryGetValue(file, out var index);
+        if (preferred == 0 && index is not null) preferred = index.Start;
+        yield return preferred;
+        if (includeMeasured && index is not null)
+            foreach (var pair in index.Known)
+                if (pair.Key != preferred) yield return pair.Key;
+    }
+
     private async Task<bool> MeasureSong(string file, byte[] data, int song)
     {
         await _cache.Loaded.ConfigureAwait(false);

@@ -56,8 +56,8 @@ internal sealed class AnalysisCache
         && t.Key is null or { Length: <= 3 } && t.Tuning is >= -0.5 and <= 0.5
         && t.Confidence is >= 0 and <= 1 && t.Peak is >= 0 and <= 2 && t.Loudness is null or >= -70 and <= 20
         && t.Entry >= 0 && t.Entry <= t.Exit && t.Exit <= t.MusicEnd && t.MusicEnd <= row.Id.Length + 0.1
-        // Keep the 0.5.5 browser index. Only full analyses without a section
-        // map need a fresh measurement on first use.
+        // Keep the browser index. Detailed analysis validates its section
+        // activity data and refreshes older rows on demand.
         && (!row.Id.Full || t.MusicEnd > 0 && t.Sections?.Valid(row.Id.Length) == true);
 
     private HashSet<(string File, int Song)> Load()

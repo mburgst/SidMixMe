@@ -31,19 +31,22 @@ internal sealed class MasterCheck
     private double _power, _peak, _samplePeak, _reduction;
     private long _peakAt;
 
-    public static MasterReport Measure(MixPlan plan, Action<double>? progress, CancellationToken token, MixRange? range = null)
+    public static MasterReport Measure(MixPlan plan, Action<double>? progress, CancellationToken token, MixRange? range = null,
+        ExportReuse? reuse = null)
     {
         var window = ExportWindow.Of(plan.Length, range);
         var inspector = new MasterCheck();
         var renderer = new MixRenderer(Player.SampleRate);
-        var block = new float[4096 * 2];
-        for (long at = 0; at < window.End; at += 4096)
+        var block = new float[ExportWindow.Block * 2];
+        long begin = reuse?.Resume(window.Start, ref renderer) ?? 0;
+        for (long at = begin; at < window.End; at += ExportWindow.Block)
         {
             token.ThrowIfCancellationRequested();
+            reuse?.Remember(at, window.Start, renderer);
             Span<float> stereo = window.Read(plan, renderer, block, at);
             float gain = renderer.TakeMinimumGain();
             if (!stereo.IsEmpty) inspector.Add(stereo, gain);
-            if (at % (4096 * 4) == 0) progress?.Invoke((double)at / window.End);
+            if ((at - begin) % (ExportWindow.Block * 4) == 0) progress?.Invoke((double)(at - begin) / (window.End - begin));
         }
         progress?.Invoke(1);
         MasterReport report = inspector.Finish();
@@ -105,7 +108,7 @@ internal sealed class MasterCheck
         if (Db(_peak) > MasterReport.CeilingDb)
             _issues.Add(new((double)_peakAt / Player.SampleRate, $"True peak {Db(_peak):F1} dBTP"));
         return new(integrated > 0 ? LoudnessMeter.ToLufs(integrated) : null,
-            Db(_peak), _reduction, [.. _issues.OrderBy(i => i.At)]);
+            Db(_peak), _reduction, Array.AsReadOnly(_issues.OrderBy(i => i.At).ToArray()));
     }
 
     // One integral phase plus three fractional delays. Blackman-windowed sinc,

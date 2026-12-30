@@ -57,7 +57,7 @@ internal sealed class SoundWindow : Window
         Slide("Bass cut", "1.6 Hz", "16 Hz", s => s.DcBlocker, (s, v) => s with { DcBlocker = v }, 0, "The high-pass behind the chip, which keeps clicks and pumping down.");
         Switch("Filter off", s => s.FilterOff, (s, on) => s with { FilterOff = on }, "Leaves the filter out altogether.");
 
-        _listen.Click += (_, _) => { if (_document.Player.IsAuditioning) _document.Player.Stop(); else Listen(); };
+        _listen.Click += (_, _) => { if (_document.Monitor.IsAuditioning) _document.Monitor.Stop(); else Listen(); };
         ToolTip.SetTip(_listen, "Play the tune from its start with these settings; changes are heard at once");
         var bottom = new WrapPanel
         {
@@ -86,8 +86,8 @@ internal sealed class SoundWindow : Window
             Margin = new Thickness(22, 14, 22, 18), Children = { top, scroll, bottom }
         };
 
-        _changed.Tick += (_, _) => { _changed.Stop(); if (_document.Player.IsAuditioning) Listen(); };
-        _document.Player.Stopped += OnStopped;
+        _changed.Tick += (_, _) => { _changed.Stop(); if (_document.Monitor.IsAuditioning) Listen(); };
+        _document.Monitor.Stopped += OnStopped;
         AddHandler(KeyDownEvent, (_, e) =>
         {
             bool open = _choices.Any(b => b.IsDropDownOpen);
@@ -100,13 +100,13 @@ internal sealed class SoundWindow : Window
         Closed += (_, _) =>
         {
             _changed.Stop();
-            _document.Player.Stopped -= OnStopped;
-            if (_document.Player.IsAuditioning) _document.Player.Stop();
+            _document.Monitor.Stopped -= OnStopped;
+            if (_document.Monitor.IsAuditioning) _document.Monitor.Stop();
         };
         Show(Sound);
     }
 
-    private void OnStopped(string? error) => Dispatcher.UIThread.Post(() => _listen.Content = _document.Player.IsAuditioning ? "Stop" : "Listen");
+    private void OnStopped(string? error) => Dispatcher.UIThread.Post(() => _listen.Content = _document.Monitor.IsAuditioning ? "Stop" : "Listen");
 
     private void Listen()
     {

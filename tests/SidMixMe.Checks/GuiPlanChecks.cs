@@ -61,6 +61,7 @@ internal static partial class GuiChecks
         Check("grid and linked entry restore with one undo", document.Mix.Clips[0].FirstBeat == oldBeat && !document.Mix.Clips[0].GridByHand);
         Check("undo also restores derived timeline analysis for smart transitions",
             WaitFor(() => document.Mix.Clips.All(c => c.Analysis is not null), 120));
+        GuideFeatures(document);
         Check("the sort command becomes available", WaitFor(() => Named<Button>("SortButton").IsEnabled, 120));
         long revision = document.Revision;
         string order = string.Join(",", document.Mix.Setlist.Select(c => c.Id));

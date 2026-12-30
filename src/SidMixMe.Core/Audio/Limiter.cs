@@ -28,6 +28,18 @@ internal sealed class Limiter
 
     public Limiter() => Reset();
 
+    internal void CopyTo(Limiter copy)
+    {
+        _left.CopyTo(copy._left, 0);
+        _right.CopyTo(copy._right, 0);
+        _gains.CopyTo(copy._gains, 0);
+        _wanted.CopyTo(copy._wanted, 0);
+        _places.CopyTo(copy._places, 0);
+        (copy._first, copy._count, copy._at, copy._gain, copy._sum) = (_first, _count, _at, _gain, _sum);
+        // The meter measures the next block alone. The ring and gain envelope continue.
+        copy._minimum = 1;
+    }
+
     public float TakeMinimumGain()
     {
         float result = _minimum;

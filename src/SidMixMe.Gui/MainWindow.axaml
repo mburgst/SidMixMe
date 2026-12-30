@@ -264,12 +264,12 @@
                 </Flyout>
               </Button.Flyout>
             </Button>
-            <Button x:Name="ToMixButton" Classes="tool" Content="Add to mix" Padding="5,3" FontSize="13" ToolTip.Tip="Put only the marked tune at the end of the mix (double-click or Ctrl+Enter); or drag it into the timeline" />
-            <Button x:Name="DropButton" Classes="tool" Content="Remove" Padding="5,3" FontSize="13" ToolTip.Tip="Take the marked tune out of the setlist (Del)" />
+            <Button x:Name="ToMixButton" Classes="tool" Content="Add to mix" Padding="5,3" FontSize="13" ToolTip.Tip="Append the selected tunes (Ctrl+Enter). Ctrl or Shift-click for a block, then F2 to edit." />
+            <Button x:Name="DropButton" Classes="tool" Content="Remove" Padding="5,3" FontSize="13" ToolTip.Tip="Remove selected tunes from the setlist (Del)" />
           </StackPanel>
           <Panel Grid.Row="2">
             <TextBlock x:Name="SetlistEmpty" Classes="soft" TextWrapping="Wrap" Margin="4" Text="Drop SID files here or double-click a tune on the left. Drag to reorder, then press Make the mix." />
-            <ListBox x:Name="SetlistBox" Background="Transparent">
+            <ListBox x:Name="SetlistBox" Background="Transparent" SelectionMode="Multiple">
               <ListBox.ItemTemplate>
                 <DataTemplate x:DataType="gui:SetlistRow">
                   <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4" Background="Transparent" ToolTip.Tip="{Binding Tip}">

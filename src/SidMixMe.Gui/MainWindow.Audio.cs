@@ -18,9 +18,12 @@ internal sealed partial class MainWindow
     private void WireAudio()
     {
         _settings.OutputDevice ??= "";
+        _settings.HeadphoneDevice ??= "";
+        _settings.HeadphoneVolume = Math.Clamp(_settings.HeadphoneVolume, 0, 100);
         if (!Player.BufferSizes.Contains(_settings.BufferMilliseconds))
             _settings.BufferMilliseconds = Player.DefaultBufferMilliseconds;
         _document.Player.ConfigureOutput(_settings.OutputDevice, _settings.BufferMilliseconds);
+        _document.ConfigureMonitor();
         RenderButton.Click += (_, _) => ShowAudio();
     }
 
@@ -29,7 +32,7 @@ internal sealed partial class MainWindow
 
     private void PlayAt(double position)
     {
-        _document.Stems.Audition(null);
+        if (_document.Monitor == _document.Player) _document.Stems.Audition(null);
         Prioritize();
         _document.Player.Play(position);
     }
@@ -37,7 +40,7 @@ internal sealed partial class MainWindow
     private void ShowTransitionSummary(string mode, AutoMixOptions options)
     {
         // Background beat detection also changes a transition, without making an undo step.
-        if (!_document.IsEditing && !ReferenceEquals(_reviewedSnapshot, _document.Snapshot))
+        if (!_document.IsEditing && (!ReferenceEquals(_reviewedSnapshot, _document.Snapshot) || Navigator.AnalysisChanged(_document.Mix)))
         {
             _reviewedSnapshot = _document.Snapshot;
             var transitions = Blend.Transitions(_document.Mix);
@@ -66,6 +69,12 @@ internal sealed partial class MainWindow
     {
         var (from, to) = PreviewRange(clip);
         if (to - from < 0.05) { Say("This transition is too short to loop."); return; }
+        if (_document.Monitor != _document.Player)
+        {
+            _document.Monitor.PlayLoop(from, to, _document.Player.Plan);
+            Say($"Headphone loop · {clip.Title} · Stop in the browser to end preview.");
+            return;
+        }
         _cursor = from;
         _document.Stems.Audition(null);
         ShowCursor();
@@ -86,6 +95,7 @@ internal sealed partial class MainWindow
             _ => $"Final · {status.Ready}/{status.Total}"
         };
         if (_document.Player.IsLooping) text = "Loop  ·  " + text;
+        if (_document.Monitor != _document.Player && (_document.Monitor.IsPlaying || _document.Monitor.IsAuditioning)) text = "Headphones  ·  " + text;
         bool missing = _document.Player.WaitingForOutput;
         if (missing) text = "No audio output · Retrying…";
         if (!Equals(RenderButton.Content, text))

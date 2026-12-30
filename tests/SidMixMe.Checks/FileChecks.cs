@@ -17,6 +17,7 @@ internal static class FileChecks
         ExportChecks54.Run(check).GetAwaiter().GetResult();
         ExportChecks55.Run(check).GetAwaiter().GetResult();
         ExportChecks56.Run(check).GetAwaiter().GetResult();
+        ExportChecks57.Run(check).GetAwaiter().GetResult();
         var random = new Random(3);
         (string Name, int Frames, Func<int, (double, double)> Sound)[] sounds =
         [

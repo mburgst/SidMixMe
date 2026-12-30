@@ -131,7 +131,8 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
     internal TuneAnalysis Measure(SidRecording recording, CancellationToken cancel)
     {
         short[][] chips = [.. Enumerable.Range(0, recording.Chips.Count).Select(chip => recording.Render(chip, 7, LoudnessMeter.Rate, cancel))];
-        var (loudness, peak, first, last) = LoudnessMeter.Measure(chips, recording.Seconds, cancel);
+        double[] powers = [];
+        var (loudness, peak, first, last) = LoudnessMeter.Measure(chips, recording.Seconds, cancel, p => powers = p);
         var grid = RefineBeat(chips, recording.Seconds);
         double end = last > 0 ? Math.Min(last + 0.3, recording.Seconds) : AutoMix.MusicEnd(recording);
         double entry = first, exit = end;
@@ -148,7 +149,7 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         {
             Loudness = loudness, Peak = peak, MusicEnd = end, Entry = entry >= exit ? first : entry, Exit = exit,
             RhythmStart = rhythmStart, RhythmEnd = rhythmEnd,
-            Sections = AnalyseSections(recording, grid.FirstBeat - FirstBeat, cancel)
+            Sections = AnalyseSections(recording, grid.FirstBeat - FirstBeat, cancel, powers)
         };
     }
 

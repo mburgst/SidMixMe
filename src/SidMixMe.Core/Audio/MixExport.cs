@@ -7,6 +7,13 @@ namespace SidMixMe.Audio;
 /// samples through EQ, echo and limiter so the first selected frame is exact.</summary>
 internal readonly record struct ExportWindow(long Start, long End)
 {
+    public const int Block = 4096;
+
+    // Interpolation gains depend on block size. Always finish the same DSP block as
+    // a full export, cutting only after mixing. Include the limiter lookahead.
+    public long RenderEnd(double length) =>
+        Math.Min((long)Math.Ceiling(length * Player.SampleRate), (End + Block - 1) / Block * Block);
+
     public static ExportWindow Of(double length, MixRange? range)
     {
         if (range is not null && range.Within(length) is null)
@@ -20,16 +27,46 @@ internal readonly record struct ExportWindow(long Start, long End)
 
     public Span<float> Read(MixPlan plan, MixRenderer renderer, float[] block, long at)
     {
-        int frames = (int)Math.Min(block.Length / 2, End - at);
+        int frames = (int)Math.Min(block.Length / 2, RenderEnd(plan.Length) - at);
         Span<float> span = block.AsSpan(0, frames * 2);
-        renderer.Render(plan, at, span);
-        return span[((int)Math.Clamp(Start - at, 0, frames) * 2)..];
+        int first = (int)Math.Clamp(Start - at, 0, frames) * 2;
+        int end = (int)Math.Min(frames, End - at) * 2;
+        renderer.Render(plan, at, span, first, end);
+        return span[first..end];
     }
 }
 
 public static class MixExport
 {
     private const int Width = 24, FrameBytes = 2 * Width / 8;
+
+    internal static Clip[] Required(Mix mix, MixRange? range)
+    {
+        if (range is null) return [.. mix.Clips];
+        double length = AutoMix.Duration(mix.Clips);
+        long end = ExportWindow.Of(length, range).RenderEnd(length) + Limiter.Delay;
+        return [.. mix.Clips.Where(c => Math.Ceiling(c.Start * Player.SampleRate) < end)];
+    }
+
+    private static async Task<(MixPlan Plan, ClipSound[] Sounds, ExportReuse Reuse)> Prepare(
+        Mix mix, StemService stems, MixRange? range, Action<double> progress, CancellationToken cancel, AudioExportJob? job = null)
+    {
+        var required = Required(mix, range);
+        Dictionary<string, string> identities = [];
+        ClipSound[] sounds = await stems.FinalSounds(required, progress, cancel, current =>
+        {
+            if (job is not null && required.Any(c => c.Md5 is not null &&
+                !string.Equals(c.Md5, current[c.File], StringComparison.OrdinalIgnoreCase)))
+                throw new IOException("A SID changed after the project check. Repair the project or restore the original SID.");
+            job?.VerifySources(current);
+            identities = current;
+        }).ConfigureAwait(false);
+        // Keep the full project length and global solo rules even if no SID plays in this range.
+        int index = 0;
+        var plan = MixPlan.Create(mix, c => index < required.Length && c == required[index]
+            ? sounds[index++] : new ClipSound(null, true, true, 1, null));
+        return (plan, sounds, new ExportReuse(stems, plan, identities));
+    }
 
     public static Task ToFile(Mix mix, StemService stems, string path, Action<string, double>? progress, CancellationToken cancel) =>
         ToFile(mix, stems, path, new AudioExportOptions(), progress, cancel);
@@ -41,9 +78,8 @@ public static class MixExport
     public static Task<(MasterReport Report, MixPlan Plan)> Check(Mix mix, StemService stems, Action<string, double>? progress, CancellationToken cancel, MixRange? range = null) =>
         Task.Run(async () =>
         {
-            ClipSound[] sounds = await stems.FinalSounds(mix.Clips, done => progress?.Invoke("Rendering voices", 0.6 * done), cancel).ConfigureAwait(false);
-            MixPlan plan = MixPlan.FromSounds(mix, sounds);
-            return (MasterCheck.Measure(plan, done => progress?.Invoke("Checking levels", 0.6 + 0.4 * done), cancel, range), plan);
+            var (plan, _, reuse) = await Prepare(mix, stems, range, done => progress?.Invoke("Rendering voices", 0.6 * done), cancel).ConfigureAwait(false);
+            return (reuse.Measure(plan, range, done => progress?.Invoke("Checking levels", 0.6 + 0.4 * done), cancel), plan);
         }, cancel);
 
     internal static async Task<MasterReport?> Write(Mix mix, StemService stems, string path, AudioExportOptions options,
@@ -57,8 +93,7 @@ public static class MixExport
 
         Checkpoint();
         progress?.Invoke("Checking storage", 0);
-        if (options.Separate && options.Range is not null)
-            throw new InvalidOperationException("Choose the full mix to export separate tunes.");
+        ExportReview.ValidateFormat(mix, path, options);
         using var set = new ExportFiles(path, options, job?.Outputs, job is null ? null : job.Ready);
         if (job is not null) job.VerifyDestination();
         double needed = set.Outputs(set.Main).Sum(p => AudioExportOptions.EstimatedMiB(mix, Path.GetExtension(p), false, options.Range));
@@ -70,12 +105,11 @@ public static class MixExport
         if (string.IsNullOrWhiteSpace(tags.Title)) tags = tags with { Title = Path.GetFileNameWithoutExtension(path) };
         var order = mix.Clips.Select((clip, index) => (clip, index)).OrderBy(t => t.clip.Start).ToArray();
         progress?.Invoke("Rendering voices", 0);
-        ClipSound[] sounds = await stems.FinalSounds(mix.Clips, done =>
+        var (plan, sounds, reuse) = await Prepare(mix, stems, options.Range, done =>
         {
             Checkpoint();
             progress?.Invoke("Rendering voices", 0.4 * done);
-        }, cancel, job is null ? null : job.VerifySources).ConfigureAwait(false);
-        var plan = MixPlan.FromSounds(mix, sounds);
+        }, cancel, job).ConfigureAwait(false);
         double total = plan.Length + (set.NeedTracks ? order.Sum(t => MixPlan.EndOf(t.clip) - t.clip.Start) : 0);
         if (total <= 0) throw new InvalidOperationException("The mix is empty.");
         double elapsed = 0;
@@ -85,6 +119,7 @@ public static class MixExport
             var outputs = set.Outputs(output);
             if (outputs.Length == 0) { elapsed += audio.Length; return null; }
             MasterReport? report = null;
+            var memo = audio == plan ? reuse : null;
             double analysis = 0;
             float gain = 1;
             void Update(string stage, double share)
@@ -95,11 +130,13 @@ public static class MixExport
             if (options.TargetLufs is double target)
             {
                 analysis = 0.4;
-                report = MasterCheck.Measure(audio, done => Update("Measuring " + what, done * analysis), cancel, options.Range);
+                void Measuring(double done) => Update("Measuring " + what, done * analysis);
+                report = memo?.Measure(audio, options.Range, Measuring, cancel)
+                    ?? MasterCheck.Measure(audio, Measuring, cancel, options.Range);
                 gain = (float)Math.Pow(10, report.GainDb(target) / 20);
             }
             Encode(audio, outputs, metadata, options.Tags is not null || options.Separate, gain, options.Range,
-                share => Update("Writing " + what, analysis + share * (1 - analysis)), Checkpoint);
+                share => Update("Writing " + what, analysis + share * (1 - analysis)), Checkpoint, memo);
             elapsed += audio.Length;
             return report;
         }
@@ -125,7 +162,8 @@ public static class MixExport
         return master;
     }
 
-    private static void Encode(MixPlan plan, string[] paths, AudioTags tags, bool tagWave, float gain, MixRange? range, Action<double> progress, Action checkpoint)
+    private static void Encode(MixPlan plan, string[] paths, AudioTags tags, bool tagWave, float gain, MixRange? range, Action<double> progress,
+        Action checkpoint, ExportReuse? reuse)
     {
         var window = ExportWindow.Of(plan.Length, range);
         long frames = window.End - window.Start;
@@ -140,20 +178,22 @@ public static class MixExport
         using var lossy = Open("MP3");
         if (wav is not null)
         {
-            if (frames * FrameBytes > int.MaxValue - 100)
+            if (frames > (int.MaxValue - 100) / FrameBytes)
                 throw new InvalidOperationException("The mix is too long for a WAV file. FLAC has room for it.");
             WavFile.WriteHeader(wav, (int)(frames * FrameBytes), Player.SampleRate, 2, Width);
         }
         using FlacEncoder? flac = lossless is null ? null : new FlacEncoder(lossless, Player.SampleRate, Width, tags);
         using Mp3Encoder? mp3 = lossy is null ? null : new Mp3Encoder(lossy, Player.SampleRate, tags);
         var renderer = new MixRenderer(Player.SampleRate);
-        var block = new float[4096 * 2];
+        var block = new float[ExportWindow.Block * 2];
         var samples = new int[block.Length];
         var bytes = new byte[block.Length * Width / 8];
-        for (long at = 0; at < window.End; at += 4096)
+        long begin = reuse?.Resume(window.Start, ref renderer) ?? 0;
+        for (long at = begin; at < window.End; at += ExportWindow.Block)
         {
-            if (at % (4096 * 4) == 0) progress((double)at / window.End);
+            if ((at - begin) % (ExportWindow.Block * 4) == 0) progress((double)(at - begin) / (window.End - begin));
             checkpoint();
+            reuse?.Remember(at, window.Start, renderer);
             Span<float> stereo = window.Read(plan, renderer, block, at);
             int count = stereo.Length;
             if (count == 0) continue;

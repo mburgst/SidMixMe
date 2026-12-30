@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.7 (unreleased)
+
+- Use **Transitions → Compare…** to audition Smooth, Quick, Bass Swap and Echo Out against the current handover or look for a bridge.
+- Switch the overview between the arrangement, tempo, loudness and SID activity. Seek or pan in any view.
+- Select several setlist entries with Ctrl or Shift. Move, duplicate, pin or remove a block, set play times and choose loudness matching in a single edit.
+- Name up to eight hot cues per SID and subtune, reuse them across projects and jump to them with Ctrl+Alt+1–8.
+- Route private auditions to a second output with its own volume while the main mix continues.
+- Inspect estimated musical sections and beat drift, correct timing locally with several anchors and use phrase boundaries for transitions.
+- See bridge suggestions as they are rated, include analysed subtunes, prefer favourites on ties and filter repeated tunes.
+- Open **Edit history** with Ctrl+H to jump between named steps. Checkpoints and compressed changes reduce memory use.
+- Repeat a range export from a matching mixer checkpoint. Reuse unchanged loudness measurements and check the WAV size limit up front.
+- Review sources, transitions, tempo, duration, markers, audio warnings and destination conflicts before export. Jump to the affected passage or accept intentional choices.
+
 ## 0.5.6 (2026-12-30)
 
 - Press F3 in the setlist to find a tune that bridges two neighbours. Compare both ratings and audition both transitions before inserting it.

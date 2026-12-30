@@ -175,16 +175,16 @@ internal sealed partial class TransitionWindow : Window
         Opened += (_, _) => _play.Focus();
         _timer.Tick += (_, _) =>
         {
-            _head.IsVisible = _document.Player.IsLooping;
+            _head.IsVisible = _document.Monitor.IsLooping;
             if (_head.IsVisible && _range.To > _range.From)
-                _position.X = Math.Clamp((_document.Player.Position - _range.From) / (_range.To - _range.From), 0, 1) * _upper.Bounds.Width;
+                _position.X = Math.Clamp((_document.Monitor.Position - _range.From) / (_range.To - _range.From), 0, 1) * _upper.Bounds.Width;
         };
         _document.Changed += RefreshAudio;
-        _document.Player.Stopped += Stopped;
+        _document.Monitor.Stopped += Stopped;
         Closed += (_, _) =>
         {
             _document.Changed -= RefreshAudio;
-            _document.Player.Stopped -= Stopped;
+            _document.Monitor.Stopped -= Stopped;
             if (_playing) Stop();
             _session.Dispose();
         };
@@ -327,7 +327,7 @@ internal sealed partial class TransitionWindow : Window
 
     private void Stopped(string? error) => Dispatcher.UIThread.Post(() =>
     {
-        if (!_playing || _document.Player.IsLooping || (_session.Active && !_session.Ready)) return;
+        if (!_playing || _document.Monitor.IsLooping || (_session.Active && !_session.Ready)) return;
         Stop();
         if (error is not null) Notice(error, true);
     });

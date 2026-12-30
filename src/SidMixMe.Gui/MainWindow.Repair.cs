@@ -30,7 +30,7 @@ internal sealed partial class MainWindow
             if (!automatic) Say("All SID files are available. No recorded fingerprints differ.");
             return;
         }
-        _document.Player.Stop();
+        _document.Monitor.Stop();
         using var lifetime = new CancellationTokenSource();
         var cancel = lifetime.Token;
         var dialog = PanelWindow("Repair project", 650);
@@ -82,7 +82,7 @@ internal sealed partial class MainWindow
         RepairCandidate? Candidate() => Source().Choices.ElementAtOrDefault(alternatives.SelectedIndex);
         void Stop()
         {
-            if (_document.Player.IsAuditioning) _document.Player.Stop();
+            if (_document.Monitor.IsAuditioning) _document.Monitor.Stop();
             play.Content = "Listen";
         }
         void Describe()
@@ -173,7 +173,7 @@ internal sealed partial class MainWindow
         alternatives.SelectionChanged += (_, _) => { Stop(); Describe(); };
         play.Click += (_, _) =>
         {
-            if (_document.Player.IsAuditioning) Stop();
+            if (_document.Monitor.IsAuditioning) Stop();
             else if (Candidate() is { } pick)
             {
                 _document.Audition(pick.File, Source().Songs[0]);

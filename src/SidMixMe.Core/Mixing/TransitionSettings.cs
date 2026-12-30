@@ -82,8 +82,8 @@ public static partial class Blend
         double oldMin = Math.Max(old.In + 0.001, old.FadeIn?.Tempo?.To ?? old.FadeIn?.To ?? old.In);
         double nextMax = Math.Min(next.Out - 0.001, next.FadeOut?.Tempo?.From ?? next.FadeOut?.From ?? next.Out);
         if (oldMin >= old.Out || nextMax <= next.In) return null;
-        double outCue = old.Cues.LastOrDefault(c => c >= Math.Max(oldMin, (old.In + old.Out) / 2) && c <= old.Out, old.Out);
-        double inCue = next.Cues.FirstOrDefault(c => c >= next.In && c <= Math.Min(nextMax, (next.In + next.Out) / 2), next.In);
+        double outCue = old.CuePoints.LastOrDefault(c => c >= Math.Max(oldMin, (old.In + old.Out) / 2) && c <= old.Out, old.Out);
+        double inCue = next.CuePoints.FirstOrDefault(c => c >= next.In && c <= Math.Min(nextMax, (next.In + next.Out) / 2), next.In);
         double exit = next.Transition?.MixOut ?? (old.Bpm is null ? outCue : Beats.Lines(old, oldMin, old.Out + Near)
             .Select(b => b.At).DefaultIfEmpty(double.NaN).MinBy(at => Math.Abs(at - outCue)));
         double entry = next.Transition?.MixIn ?? (next.Bpm is null ? inCue : Beats.Lines(next, next.In, nextMax)

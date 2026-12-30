@@ -60,7 +60,9 @@ internal sealed class AudioExportJob(SavedExport saved, Action persist)
     {
         if (Sources is { } known)
         {
-            if (known.Count != current.Count || current.Any(pair => known.GetValueOrDefault(pair.Key) != pair.Value))
+            // Older range jobs also recorded SIDs beyond the cut. Only current
+            // contributors need to match, including those in the limiter lookahead.
+            if (current.Any(pair => known.GetValueOrDefault(pair.Key) != pair.Value))
                 throw new IOException("A SID changed since the first export attempt. Restore the original or queue a new export.");
             return;
         }

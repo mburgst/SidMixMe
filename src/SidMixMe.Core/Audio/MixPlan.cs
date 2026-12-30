@@ -76,10 +76,7 @@ public sealed class MixPlan
             if (seconds < plan.Clip.Start || seconds >= plan.End)
                 continue;
             double arranged = plan.Time.ToArranged(plan.HeardIn + seconds - plan.Clip.Start);
-            double? own = plan.Clip.Bpm;
-            if (!plan.Clip.GridByHand && plan.Clip.Analysis?.Sections?.At(plan.Clip.ToTune(arranged)) is { Stable: true, Bpm: double local }
-                && (own is null || !TuneSections.SameTempo(own.Value, local)))
-                own = local;
+            double? own = Beats.Tempo(plan.Clip, arranged);
             if (own is null) continue;
             double gain = 0;
             foreach (TrackPlan track in plan.Tracks)

@@ -56,6 +56,28 @@ internal static partial class GuiChecks
         Activate(export, "Export");
         Check("range and marker chapters are opt-in", WaitFor(() => task.IsCompleted, 3) &&
             task.Result is { Range.From: 10, Range.To: 20, MarkerChapters: true, Separate: false });
+        var reviewOptions = new SidMixMe.Files.AudioExportOptions();
+        var review = _window.ReviewExport(_folder, reviewOptions);
+        var blocked = Dialog("Check mix");
+        Check("an existing folder cannot be accepted as audio output",
+            WaitFor(() => Field<ListBox>(blocked, "ReviewLevels").ItemCount > 0, 10) &&
+            !Field<Button>(blocked, "QueueReviewed").IsEnabled && !Field<CheckBox>(blocked, "AcceptWarnings").IsVisible);
+        Activate(blocked, "Cancel");
+        Check("cancelling preflight does not queue an export", WaitFor(() => review.IsCompleted, 3) && !review.Result);
+        document.Edit(() => document.Mix.Markers.Add(new(12345, "Beyond end", 0)));
+        review = _window.ReviewExport(Path.Combine(_folder, "checked.wav"), reviewOptions);
+        var preflight = Dialog("Check mix");
+        var accept = Field<CheckBox>(preflight, "AcceptWarnings");
+        var queue = Field<Button>(preflight, "QueueReviewed");
+        Check("preflight lets the user navigate to findings or accept deliberate choices",
+            WaitFor(() => accept.IsEffectivelyVisible && Inside(accept, preflight), 10) &&
+            Inside(queue, preflight) && !queue.IsEnabled && Field<Button>(preflight, "ReviewGoTo").IsEnabled);
+        Picture("57-export-review", preflight);
+        accept.IsChecked = true;
+        Check("accepting warnings enables export without editing the timeline", queue.IsEnabled);
+        Activate(preflight, "Queue export");
+        Check("the acceptance applies to this export", WaitFor(() => review.IsCompleted, 3) && review.Result);
+        document.Undo();
         if (!_setlist)
         {
             timeline.Focus();

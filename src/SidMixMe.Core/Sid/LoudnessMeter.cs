@@ -25,7 +25,8 @@ internal static class LoudnessMeter
         }
     }
 
-    public static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration, CancellationToken cancel)
+    public static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration, CancellationToken cancel,
+        Action<double[]>? levels = null)
     {
         int count = chips.Length == 0 ? 0 : chips.Min(c => c.Length);
         if (count == 0) return default;
@@ -53,6 +54,7 @@ internal static class LoudnessMeter
             energy[block] = sum / (end - start);
         }
 
+        levels?.Invoke(energy);
         double gated = IntegratedPower(energy, count);
         if (gated <= 0) return (null, peak, 0, 0);
         // Keep quiet tails and the attack while excluding the chip's noise floor.

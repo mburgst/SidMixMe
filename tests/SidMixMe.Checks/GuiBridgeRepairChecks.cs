@@ -22,10 +22,22 @@ internal static partial class GuiChecks
         int timeline = document.Mix.Clips.Count;
         Key(PhysicalKey.F3);
         var dialog = Dialog("Find a bridge");
+        var choices = dialog.GetVisualDescendants().OfType<CheckBox>().Where(c =>
+            c.Name is "BridgeSubtunes" or "BridgeStars" or "BridgeSkip").ToList();
+        Check("subtunes, favourites and repeat filters fit a compact bridge search",
+            choices.Count == 3 && choices.All(c => Inside(c, dialog)));
         var candidates = dialog.GetVisualDescendants().OfType<ListBox>().Single(b => b.Name == "BridgeList");
         Check("two transition ratings are available in the bridge finder", WaitFor(() => candidates.ItemCount > 0
             && dialog.GetVisualDescendants().OfType<TextBlock>().Count(c =>
                 c.Name is "BridgeIn" or "BridgeOut" && c.Text?.Contains("/100") == true && Inside(c, dialog)) == 2, 180));
+        var subtunes = choices.Single(c => c.Name == "BridgeSubtunes");
+        if (WaitFor(() => subtunes.IsEnabled, 180))
+        {
+            subtunes.IsChecked = true;
+            Check("changing subtune coverage refreshes the shortlist without touching the mix",
+                WaitFor(() => subtunes.IsEnabled && candidates.ItemCount > 0, 180)
+                && document.Mix.Clips.Count == timeline && ids.SequenceEqual(document.Mix.Setlist.Select(c => c.Id)));
+        }
         if (!_setlist)
         {
             Activate(dialog, "Hear first");

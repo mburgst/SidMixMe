@@ -37,6 +37,7 @@ internal sealed partial class MainWindow
         var back = new Button { Content = "Previous" };
         var skip = new Button { Content = "Skip" };
         var edit = new Button { Content = "Edit…" };
+        var assist = new Button { Content = "Compare…" };
         var confirm = new Button { Content = "Mark checked", Name = "ApproveTransition" };
         int[] seconds = [1, 2, 4, 8, 12, 16];
         ComboBox MarginChoice(string name) => new()
@@ -67,7 +68,7 @@ internal sealed partial class MainWindow
             var pair = Current();
             list.IsEnabled = play.IsEnabled = confirm.IsEnabled = skip.IsEnabled = pair is not null;
             back.IsEnabled = i > 0;
-            edit.IsEnabled = pair is not null && Blend.CanEdit(_document.Mix, pair.From, pair.To);
+            assist.IsEnabled = edit.IsEnabled = pair is not null && Blend.CanEdit(_document.Mix, pair.From, pair.To);
             if (pair is null)
             {
                 detail.Text = "No transitions match these filters.";
@@ -128,7 +129,7 @@ internal sealed partial class MainWindow
         {
             if (!session.Active || !session.Ready) return;
             if (session.Wrapped) { Advance(true); return; }
-            double at = _document.Player.Position;
+            double at = _document.Monitor.Position;
             progress.Value = Math.Clamp((at - span.From) / Math.Max(0.05, span.To - span.From), 0, 1);
             clock.Text = $"{TimelineView.Clock(at, true)}  /  {TimelineView.Clock(span.To, true)}";
         };
@@ -147,7 +148,8 @@ internal sealed partial class MainWindow
             bool playing = session.Active;
             int index = list.SelectedIndex;
             Stop();
-            _document.Edit(() => TransitionReview.Set(_document.Mix, pair, approve));
+            _document.Edit(() => TransitionReview.Set(_document.Mix, pair, approve),
+                approve ? "Mark transition checked" : "Reopen transition");
             Fill(index);
             if (!approve) return;
             if (pending.IsChecked != true) Advance(playing);
@@ -162,6 +164,14 @@ internal sealed partial class MainWindow
             await editor.ShowDialog(dialog);
             if (dialog.IsVisible) Fill(index);
         };
+        assist.Click += async (_, _) =>
+        {
+            if (Current() is not { } pair) return;
+            Stop();
+            int index = list.SelectedIndex;
+            await CompareTransitions(pair, dialog);
+            if (dialog.IsVisible) Fill(index);
+        };
         var buttons = DialogButtons(dialog, "Close", back, play, skip, edit, confirm);
         foreach (var button in buttons.Children.OfType<Button>()) button.Padding = new Thickness(9, 6);
         dialog.Content = new StackPanel
@@ -173,7 +183,7 @@ internal sealed partial class MainWindow
                 list, detail,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children =
                     { new TextBlock { Text = "Before", VerticalAlignment = VerticalAlignment.Center }, lead,
-                      new TextBlock { Text = "After", VerticalAlignment = VerticalAlignment.Center }, tail, clock } },
+                      new TextBlock { Text = "After", VerticalAlignment = VerticalAlignment.Center }, tail, assist, clock } },
                 progress, buttons
             }
         };

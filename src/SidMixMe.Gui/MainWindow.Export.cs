@@ -54,7 +54,6 @@ internal sealed partial class MainWindow
         var target = new TextBox { Text = "-16", Name = "TargetLufs", Width = 60, MaxLength = 3, IsEnabled = false };
         normalise.IsCheckedChanged += (_, _) => target.IsEnabled = normalise.IsChecked == true;
         var check = new Button { Content = "Check mix…", Name = "CheckMix" };
-        check.Click += async (_, _) => await CheckMaster(dialog, Selection());
         var estimate = new TextBlock { FontWeight = FontWeight.SemiBold };
         var error = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Bad) };
         void Warn(string message)
@@ -112,13 +111,13 @@ internal sealed partial class MainWindow
         });
         form.Children.Add(new TextBlock
         {
-            Text = "Check mix measures the stereo output before encoding. The peak ceiling may limit a boost. Separate tunes retain cuts, effects and fades and are normalised individually if selected. Extra files never overwrite existing ones.",
+            Text = "Check mix reviews the project and measures exact stereo levels. Export runs a quick project check. The peak ceiling may limit a boost. Separate tunes keep cuts, effects and fades. Extra files never overwrite existing ones.",
             TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft), FontSize = 12
         });
         year.TextChanged += (_, _) => error.IsVisible = false;
         target.TextChanged += (_, _) => error.IsVisible = false;
         var start = new Button { Content = "Export", Classes = { "accent" }, IsDefault = true };
-        start.Click += (_, _) =>
+        async void Choose(object? sender, Avalonia.Interactivity.RoutedEventArgs e)
         {
             string date = year.Text?.Trim() ?? "";
             if (date.Length > 0 && (date.Length != 4 || !date.All(char.IsAsciiDigit)))
@@ -138,15 +137,20 @@ internal sealed partial class MainWindow
                 }
                 level = number;
             }
-            if (available < size + 1)
+            bool full = sender == check;
+            if (!full && available < size + 1)
             {
                 Warn("Insufficient disk space. Choose fewer formats or a different drive.");
                 return;
             }
             var metadata = new AudioTags(title.Text?.Trim() ?? "", artist.Text?.Trim() ?? "", album.Text?.Trim() ?? "", date);
-            dialog.Close(new AudioExportOptions(metadata, cue.IsChecked == true, times.IsChecked == true, tracks.IsChecked == true, Selected(), level,
-                Selection(), chapters.IsVisible && chapters.IsEnabled && chapters.IsChecked == true));
-        };
+            var options = new AudioExportOptions(metadata, cue.IsChecked == true, times.IsChecked == true, tracks.IsChecked == true, Selected(), level,
+                Selection(), chapters.IsVisible && chapters.IsEnabled && chapters.IsChecked == true);
+            if (full && !await ReviewExport(path, options, dialog)) return;
+            if (dialog.IsVisible) dialog.Close(options);
+        }
+        check.Click += Choose;
+        start.Click += Choose;
         dialog.Content = new StackPanel
         {
             Margin = new Thickness(16), Spacing = 10, Children =

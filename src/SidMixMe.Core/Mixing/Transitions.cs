@@ -34,6 +34,14 @@ public static partial class Blend
         return result;
     }
 
+    // Same ordering and rating inputs as Transitions, without building
+    // time maps and explanations for every other pair in a long set.
+    internal static (TransitionInfo Into, TransitionInfo Out) BridgeTransitions(Mix mix, int index)
+    {
+        List<Clip> order = InOrder(mix);
+        return (Describe(order[index - 1], order[index]), Describe(order[index], order[index + 1]));
+    }
+
     private static TransitionInfo Describe(Clip old, Clip next)
     {
         TimeMap x = new(old.Speed, old.Tempo), y = new(next.Speed, next.Tempo);
@@ -68,7 +76,7 @@ public static partial class Blend
     private static string CutReason(Clip old, Clip next)
     {
         double bar = BeatsPerBar * 60 / old.Bpm!.Value;
-        if (old.Cues.Any(c => c >= (old.In + old.Out) / 2 && c < old.Out && c + bar > old.Out))
+        if (old.CuePoints.Any(c => c >= (old.In + old.Out) / 2 && c < old.Out && c + bar > old.Out))
             return "The exit cue leaves less than one bar.";
         if (old.Out - old.In < 2 * bar || next.Out - next.In < 2 * BeatsPerBar * 60 / next.Bpm!.Value)
             return "Too little room for a full bar.";

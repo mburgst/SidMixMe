@@ -10,10 +10,10 @@ using SidMixMe.Sid;
 
 namespace SidMixMe.Gui;
 
-internal sealed record SavedGrid(double Bpm, double FirstBeat)
+internal sealed record SavedGrid(double Bpm, double FirstBeat, BeatAnchor[]? Anchors = null)
 {
     internal static string Key(string hash, int song) => $"{hash}/{song}";
-    internal bool IsValid => Bpm is >= Beats.MinBpm and <= Beats.MaxBpm && double.IsFinite(FirstBeat);
+    internal bool IsValid => Bpm is >= Beats.MinBpm and <= Beats.MaxBpm && double.IsFinite(FirstBeat) && BeatAnchor.Valid(Anchors);
 }
 
 internal sealed partial class MainWindow
@@ -21,7 +21,7 @@ internal sealed partial class MainWindow
     private async void EditGrid(Clip clip)
     {
         if (clip.Analysis is null && !_document.IsAnalysing(clip)) _ = _document.MeasureGrid(clip);
-        var dialog = PanelWindow("Beat grid", 520);
+        var dialog = PanelWindow("Beat grid", 600);
         var draft = clip.Copy();
         draft.Mute = false;
         draft.Speed = 1;
@@ -48,6 +48,9 @@ internal sealed partial class MainWindow
         var remember = new CheckBox { Content = "Remember for future additions of this SID and song" };
         var click = new CheckBox { Name = "ClickTrack", Content = "Metronome", IsChecked = true };
         var listen = new Button { Content = "Loop" };
+        var guides = new Button { Name = "OpenGuides", Content = "Hot cues & anchors…" };
+        var detail = new TextBlock { Name = "SectionInfo", TextTrimming = TextTrimming.CharacterEllipsis };
+        double point = start;
         var restore = new Button { Content = "Detected" };
         var apply = new Button { Content = "Apply", IsDefault = true, Classes = { "accent" } };
         var status = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
@@ -56,11 +59,26 @@ internal sealed partial class MainWindow
         bool touched = false, auto = false;
         void Paint() => wave.Show(draft, _document.Stems.Peek(TimelineView.Plain(draft)).Sound, (from, to));
         void Play() => session.Start(mix, from, to, click.IsChecked == true ? new BeatClick(draft, from, to) : null);
+        void Describe()
+        {
+            if (shown?.At(point) is not { } part)
+            {
+                detail.Text = $"{draft.HotCues?.Length ?? 0} hot cues  ·  {draft.GridAnchors?.Length ?? 0} anchors";
+                return;
+            }
+            var grid = Beats.Grid(draft, point);
+            string drift = part.Drift(grid.Bpm, grid.Origin) is double d ? $"  ·  Drift {d * 1000:+0;-0;0} ms" : "";
+            string repeat = part.RepeatOf is double t ? $"  ·  Repeat of {TimelineView.Clock(t, false)}" : "";
+            detail.Text = $"{part.Kind} {part.StructureConfidence:P0}{drift}{repeat}  ·  Energy {part.Energy:P0}";
+            ToolTip.SetTip(detail, detail.Text);
+        }
         sections.SelectionChanged += (_, _) =>
         {
             if (shown is null || sections.SelectedIndex <= 0) return;
             var part = shown.Items[sections.SelectedIndex - 1];
             from = part.From;
+            point = from;
+            Describe();
             to = Math.Min(draft.Length, part.To);
             Paint();
             if (session.Active) Play();
@@ -69,11 +87,12 @@ internal sealed partial class MainWindow
         {
             bool valid = double.TryParse(bpm.Text?.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out double tempo)
                 && tempo is >= Beats.MinBpm and <= Beats.MaxBpm;
-            listen.IsEnabled = apply.IsEnabled = valid;
+            listen.IsEnabled = apply.IsEnabled = valid || string.IsNullOrWhiteSpace(bpm.Text) && clip.Bpm is null;
             draft.Bpm = valid ? tempo : null;
             phase.Text = $"Origin {draft.FirstBeat:0.000} s";
+            Describe();
             Paint();
-            if (!valid)
+            if (!apply.IsEnabled)
             {
                 session.Stop();
                 listen.Content = "Loop";
@@ -99,12 +118,14 @@ internal sealed partial class MainWindow
                 {
                     string grid = part.Bpm is double tempo ? $"{tempo:0.#} BPM {part.Confidence:P0}" : "no beat";
                     string roles = part.Roles is { } v ? $"Bass {v.Bass}  Drums {v.Drums}  Lead {v.Melody}" : "No roles";
-                    return $"{TimelineView.Clock(part.From, false)}  ·  {(part.Stable ? "" : "? ")}{grid}  ·  {roles}";
+                    return $"{TimelineView.Clock(part.From, false)}  ·  {part.Kind}  ·  {(part.Stable ? "" : "? ")}{grid}  ·  {roles}";
                 }
                 sections.ItemsSource = map.Items.Select(Label).Prepend(
                     $"Sections {map.Items.Length}  ·  Tempo changes {map.Changes()}  ·  Uncertain {map.Items.Count(p => !p.Stable)}").ToArray();
                 sections.SelectedIndex = 0;
                 sections.IsVisible = true;
+                draft.Analysis = found;
+                Describe();
             }
             restore.IsEnabled = found.Bpm.HasValue;
             if (found.ContentId is { } hash && identity is null)
@@ -151,6 +172,8 @@ internal sealed partial class MainWindow
         {
             if (clip.Analysis is not { Bpm: double original } analysis) return;
             draft.FirstBeat = analysis.FirstBeat;
+            draft.GridAnchors = null;
+            touched = true;
             bpm.Text = original.ToString("0.#####");
             remember.IsChecked = false;
             auto = true;
@@ -163,18 +186,45 @@ internal sealed partial class MainWindow
             listen.Content = session.Active ? "Stop" : "Loop";
         };
         click.IsCheckedChanged += (_, _) => { if (session.Active) Play(); };
+        guides.Click += async (_, _) =>
+        {
+            session.Stop();
+            listen.Content = "Loop";
+            var before = draft.GridAnchors;
+            point = await EditGuides(dialog, draft, point);
+            if (!ReferenceEquals(before, draft.GridAnchors))
+            {
+                touched = true;
+                if (draft.Bpm is null && draft.GridAnchors is [var first, ..])
+                {
+                    draft.FirstBeat = first.At;
+                    bpm.Text = first.Bpm.ToString("0.#####");
+                }
+            }
+            from = Math.Clamp(point, 0, Math.Max(0, draft.Length - 0.1));
+            to = Math.Min(draft.Length, from + 12);
+            sections.SelectedIndex = sections.ItemCount > 0 ? 0 : -1;
+            Update();
+        };
         apply.Click += (_, _) =>
         {
             Update();
-            if (draft.Bpm is not double tempo || !_document.Mix.Tunes.Contains(clip)) return;
-            if (identity is not null)
+            if (!apply.IsEnabled || !_document.Mix.Tunes.Contains(clip)) return;
+            if (identity is not null && draft.Bpm is double tempo)
             {
-                if (remember.IsChecked == true) _settings.Grids[identity] = new(tempo, draft.FirstBeat);
+                if (remember.IsChecked == true) _settings.Grids[identity] = new(tempo, draft.FirstBeat, draft.GridAnchors);
                 else _settings.Grids.TryRemove(identity, out _);
                 _factsGrown = true;
-                _settings.Save();
             }
-            _document.SetGrid(clip, tempo, draft.FirstBeat, !auto);
+            if ((clip.Md5 ?? clip.Analysis?.ContentId) is { } md5 && !(clip.HotCues ?? []).SequenceEqual(draft.HotCues ?? []))
+            {
+                string key = SavedGrid.Key(md5, clip.Song);
+                if (draft.HotCues is { Length: > 0 } bank) _settings.HotCues[key] = bank;
+                else _settings.HotCues.TryRemove(key, out _);
+            }
+            _settings.Save();
+            bool hand = draft.GridAnchors is { Length: > 0 } || draft.Bpm.HasValue && !auto && (touched || clip.GridByHand || remember.IsChecked == true);
+            _document.SetGuides(clip, touched ? draft.Bpm : clip.Bpm, draft.FirstBeat, hand, draft.GridAnchors, draft.HotCues);
             dialog.Close();
         };
         dialog.Content = new ScrollViewer
@@ -185,8 +235,8 @@ internal sealed partial class MainWindow
                 Children =
                 {
                     new TextBlock { Text = $"{clip.Title}  ·  Song {clip.Song}", FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis },
-                    confidence, sections, wave, speedRow, phaseRow, remember,
-                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { listen, click } },
+                    confidence, sections, detail, wave, speedRow, phaseRow, remember,
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 12, Children = { listen, click, guides } },
                     status, DialogButtons(dialog, "Cancel", apply)
                 }
             }
