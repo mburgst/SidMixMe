@@ -613,9 +613,20 @@ internal static partial class GuiChecks
         foreach (string example in MixDocument.Examples)
         {
             Check($"example \"{Path.GetFileNameWithoutExtension(example)}\" opens as a new mix", document.Open(example) && document.Mix.Clips.Count > 1 && document.FilePath is null && !document.IsModified);
+            if (Path.GetFileNameWithoutExtension(example).EndsWith("Padua DJ Mix", StringComparison.Ordinal))
+            {
+                var decks = document.Mix.Clips.Where(c => c.Lane < 2).OrderBy(c => c.Start).ToArray();
+                Check("the DJ example keeps ten chapters and nine overlapping voice-loop transitions",
+                    document.Mix.Markers.Count == 10 && decks.Length == 10
+                    && decks.Zip(decks.Skip(1)).All(pair => MixPlan.EndOf(pair.First) - pair.Second.Start > 20
+                        && pair.First.Tracks.Any(track => track.Loop is not null)));
+                Check("the third lane brings isolated voices back into the mix",
+                    document.Mix.Clips.Any(c => c.Lane == 2 && c.Tracks.Count(t => !t.Mute) == 1
+                        && c.Tracks.Any(t => !t.Mute && t.Loop is not null)));
+            }
             Wait(0.3);
         }
-        Check($"{MixDocument.Examples.Length} examples ({Named<TextBlock>("StatusText").Text})", MixDocument.Examples.Length == 6);
+        Check($"{MixDocument.Examples.Length} examples ({Named<TextBlock>("StatusText").Text})", MixDocument.Examples.Length == 7);
         Picture("9b-example");
         document.Open(saved);
         ByKey(timeline, document);
@@ -636,7 +647,7 @@ internal static partial class GuiChecks
             && Inside(Named<StackPanel>("Welcome"), timeline));
         Check("the first step offers local files, folders and example mixes",
             Named<StackPanel>("Welcome").IsVisible && Named<Button>("PickButton").IsEnabled && Named<Button>("StartFoldersButton").IsEnabled
-            && Named<Button>("ExamplesButton").IsVisible && MixDocument.Examples.Length == 6);
+            && Named<Button>("ExamplesButton").IsVisible && MixDocument.Examples.Length == 7);
         Picture("16-start");
         ListBox setlist = Named<ListBox>("SetlistBox");
         string Status() => Named<TextBlock>("StatusText").Text ?? "";

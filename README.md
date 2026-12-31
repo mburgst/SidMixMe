@@ -85,10 +85,20 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. **Transitions** (Ctrl+T) lists every pair and explains any warnings. Choose **Loop** to hear a transition repeatedly, or **Edit** to try changes. Space stops the timeline preview.
 6. Save a `.sidmix` to continue later or choose **Export…** for audio or a portable project.
 
-**Example mixes…** offers six arrangements to try with your HVSC. They contain no music.
+**Example mixes…** offers seven arrangements to try with your HVSC. They contain no music.
 **Toggle — Padua SID Mix** uses ten of [Toggle's highest-rated C64 music releases](https://csdb.dk/scener/?id=13501&sort=votes),
 including *Sensory Overload* with c0zmo. Open it with HVSC #86 or later and use the
 timeline markers to jump to each tune. The playing order follows the music.
+
+**Toggle — Padua DJ Mix** reworks the same ten SIDs on three lanes. Jump to
+*Gray Matter* at 1:01 to hear its lead over the looping bass and drums from
+*64K Memory Lane*. Open the voice controls on both clips to see where the
+bass changes hands. At 5:39, mute the short *Friends / B groove* clip on
+the third lane to hear what the loop adds to the break in *Shine Your Light*.
+At 10:01, three beats of *To Absent Friends* fit four beats of *Tao Tao*.
+**Transitions** compares adjacent clips in start order, so it can report
+gaps between the short loops while a main tune is still playing. Use the
+ten timeline markers to navigate the set.
 
 ### Find a tune
 
