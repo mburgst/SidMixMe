@@ -109,6 +109,22 @@ internal static class EngineChecks512
 
     internal static async Task Check(Action<string, bool> check)
     {
+        // One step crosses a buffer boundary. The first hop is discarded,
+        // the next has exactly one change from the sum of both chip outputs.
+        using (var changes = new TuneAnalysis.BeatChanges())
+        {
+            int hop = LoudnessMeter.Rate / 400;
+            var first = new short[hop + 1];
+            var left = new short[hop - 1];
+            var right = new short[hop - 1];
+            Array.Fill(left, (short)4096);
+            Array.Fill(right, (short)12288);
+            changes.Add([first, first], first.Length);
+            changes.Add([left, right], left.Length);
+            check("each chip contributes once to onset power across block boundaries",
+                changes.Count == hop * 2 && changes.Values is [0, 0.25]);
+        }
+
         string old = At("early.sid"), active = At("active.sid");
         File.WriteAllBytes(old, MixChecks.Tune(true, 23));
         File.WriteAllBytes(active, MixChecks.Tune(false));

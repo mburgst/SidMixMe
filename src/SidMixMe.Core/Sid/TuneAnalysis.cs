@@ -227,7 +227,7 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
 
     // Keep only the first 90 s of onset energy. Hops span PCM blocks, so carry
     // the previous sample and the unfinished hop across each boundary.
-    private sealed class BeatChanges : IDisposable
+    internal sealed class BeatChanges : IDisposable
     {
         private const int Limit = (int)(GridSeconds * LoudnessMeter.Rate * 1.003 + Hop);
         public int Count { get; private set; }
@@ -251,7 +251,6 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
             {
                 int sample = chips[0][i];
                 for (int chip = 1; chip < chips.Length; chip++) sample += chips[chip][i];
-                foreach (short[] chip in chips) sample += chip[i];
                 double change = (sample - _previous) / 32768.0;
                 _previous = sample;
                 _sum += change * change;
