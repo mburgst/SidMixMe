@@ -83,59 +83,35 @@
             "Points": [
               {
                 "At": 35.5855238,
-                "Value": 0.09
-              },
-              {
-                "At": 37.15361693,
-                "Value": 0.16
-              },
-              {
-                "At": 37.18154735,
                 "Value": 1
               },
               {
-                "At": 38.75363053,
-                "Value": 1
-              },
-              {
-                "At": 38.77757089,
-                "Value": 0.3
-              },
-              {
-                "At": 40.34965408,
-                "Value": 0.37
-              },
-              {
-                "At": 40.37359443,
-                "Value": 1
-              },
-              {
-                "At": 41.94567762,
+                "At": 41.88183668,
                 "Value": 1
               },
               {
                 "At": 41.96961797,
-                "Value": 0.38
+                "Value": 0.6
               },
               {
-                "At": 43.54170116,
-                "Value": 0.48
+                "At": 43.48584034,
+                "Value": 0.68
               },
               {
                 "At": 43.56564151,
                 "Value": 1
               },
               {
-                "At": 45.1377247,
+                "At": 45.11378435,
                 "Value": 1
               },
               {
                 "At": 45.16166506,
-                "Value": 0.52
+                "Value": 0.65
               },
               {
-                "At": 46.73374824,
-                "Value": 0.62
+                "At": 46.70980789,
+                "Value": 0.74
               },
               {
                 "At": 46.7576886,
@@ -202,14 +178,10 @@
             "Points": [
               {
                 "At": 35.5855238,
-                "Value": 0
+                "Value": 0.92
               },
               {
-                "At": 37.97955912,
-                "Value": 0.24
-              },
-              {
-                "At": 38.77757089,
+                "At": 37.18154735,
                 "Value": 1
               },
               {
@@ -235,14 +207,10 @@
             "Points": [
               {
                 "At": 35.5855238,
-                "Value": 0
+                "Value": 1
               },
               {
-                "At": 40.37359443,
-                "Value": 0
-              },
-              {
-                "At": 41.96961797,
+                "At": 37.18154735,
                 "Value": 1
               },
               {
@@ -459,7 +427,7 @@
         "Points": [
           {
             "At": 35.5855238,
-            "Value": -0.42
+            "Value": 0
           },
           {
             "At": 38.77757089,
@@ -492,8 +460,8 @@
         },
         {
           "Slot": 1,
-          "At": 37.18154734623457,
-          "Name": "64K answers the kick",
+          "At": 41.96961797155516,
+          "Name": "Dano kick joins 64K",
           "Colour": 1,
           "Kind": "Drop"
         },
@@ -4778,6 +4746,13 @@
       }
     },
     {
+      "Sample": {
+        "HostId": "c352f69167d95a89a38746e195da6ddf",
+        "HostVoice": 0,
+        "At": 41.96961797155516,
+        "Until": 48.35371213864928,
+        "Layer": true
+      },
       "Id": "d2cb1c210d8755888b4b06a59147121b",
       "File": "hvsc:/MUSICIANS/T/Toggle/Dano_En_La_Pintura.sid",
       "Md5": "eedaa9e4710cf5f62b983442acd5008c",
@@ -4786,10 +4761,10 @@
       "Song": 1,
       "Length": 204.133,
       "LevelDb": -0.5,
-      "Start": 0,
+      "Start": 6.384094167094118,
       "Lane": 2,
       "In": 19.186282501282356,
-      "Out": 31.954470835470595,
+      "Out": 25.570376668376475,
       "Colour": 7,
       "Mute": false,
       "Solo": false,
@@ -4798,74 +4773,42 @@
         "Points": [
           {
             "At": 19.1862825,
-            "Value": 1.08
-          },
-          {
-            "At": 20.72644522,
-            "Value": 1.06
-          },
-          {
-            "At": 20.78230604,
-            "Value": 0.55
-          },
-          {
-            "At": 22.35837929,
-            "Value": 0.58
-          },
-          {
-            "At": 22.37832958,
-            "Value": 1
-          },
-          {
-            "At": 23.95440283,
-            "Value": 1
-          },
-          {
-            "At": 23.97435313,
-            "Value": 0.46
-          },
-          {
-            "At": 25.17137078,
-            "Value": 0.46
-          },
-          {
-            "At": 25.54643632,
             "Value": 0
           },
           {
+            "At": 19.19745467,
+            "Value": 0.78
+          },
+          {
+            "At": 20.74240545,
+            "Value": 0.84
+          },
+          {
+            "At": 20.78230604,
+            "Value": 0.42
+          },
+          {
+            "At": 22.338429,
+            "Value": 0.45
+          },
+          {
+            "At": 22.37832958,
+            "Value": 0.82
+          },
+          {
+            "At": 23.93445254,
+            "Value": 0.76
+          },
+          {
+            "At": 23.97435313,
+            "Value": 0.34
+          },
+          {
+            "At": 25.09156961,
+            "Value": 0.39
+          },
+          {
             "At": 25.57037667,
-            "Value": 0.99
-          },
-          {
-            "At": 27.14644992,
-            "Value": 0.99
-          },
-          {
-            "At": 27.16640021,
-            "Value": 0.52
-          },
-          {
-            "At": 28.74247346,
-            "Value": 0.52
-          },
-          {
-            "At": 28.76242375,
-            "Value": 0.88
-          },
-          {
-            "At": 30.32652682,
-            "Value": 0.88
-          },
-          {
-            "At": 30.35844729,
-            "Value": 0.35
-          },
-          {
-            "At": 31.55546495,
-            "Value": 0.55
-          },
-          {
-            "At": 31.95447084,
             "Value": 0
           }
         ]
@@ -4888,7 +4831,7 @@
           "Loop": {
             "From": 19.186282501282356,
             "To": 20.782306043055886,
-            "Until": 31.954470835470595,
+            "Until": 25.570376668376475,
             "CrossfadeMs": 3
           }
         },
@@ -4956,6 +4899,13 @@
       "Cues": []
     },
     {
+      "Sample": {
+        "HostId": "c352f69167d95a89a38746e195da6ddf",
+        "HostVoice": 0,
+        "At": 54.73780630574339,
+        "Until": 61.1219004728375,
+        "Layer": true
+      },
       "Id": "418aa0b40f0d5b059188b13fad72e180",
       "File": "hvsc:/MUSICIANS/T/Toggle/Gray_Matter.sid",
       "Md5": "93f8df603fc5fb7e08cd00fd6a9b918d",
@@ -5094,6 +5044,13 @@
       "Cues": []
     },
     {
+      "Sample": {
+        "HostId": "4014d39be2cf5c249604d9e45a01cd81",
+        "HostVoice": 0,
+        "At": 48.553115669915236,
+        "Until": 71.53585467145415,
+        "Layer": true
+      },
       "Id": "eac18094fdd155479e59317f3482adfd",
       "File": "hvsc:/MUSICIANS/T/Toggle/To_Absent_Friends.sid",
       "Md5": "df93565702e3c8960e3be564264104a6",
@@ -5284,6 +5241,13 @@
       "Cues": []
     },
     {
+      "Sample": {
+        "HostId": "fa358a40c91551c48d73ec718201d1a0",
+        "HostVoice": 0,
+        "At": 57.49084750384703,
+        "Until": 65.15176050436004,
+        "Layer": true
+      },
       "Id": "bbc9ef365100548c92f352c924a08dd5",
       "File": "hvsc:/MUSICIANS/T/Toggle/Mayday_in_Monsterland.sid",
       "Md5": "d9f2f7d3aafeeffdd095a8e6e44e5f35",
@@ -5422,6 +5386,13 @@
       "Cues": []
     },
     {
+      "Sample": {
+        "HostId": "fa358a40c91551c48d73ec718201d1a0",
+        "HostVoice": 0,
+        "At": 149.4218035100024,
+        "Until": 164.7436295110283,
+        "Layer": true
+      },
       "Id": "9552c3458c465006b1ead1fbbb2367d6",
       "File": "hvsc:/MUSICIANS/T/Toggle/Tao_Tao.sid",
       "Md5": "9ccbbbce84ee5ab5326d2db47d86cd15",
@@ -5596,6 +5567,13 @@
       "Cues": []
     },
     {
+      "Sample": {
+        "HostId": "7023efc61f1153128b97c21e689f37f2",
+        "HostVoice": 0,
+        "At": 113.03246675756581,
+        "Until": 136.01520575910473,
+        "Layer": true
+      },
       "Id": "6e77d811c2825a888223e7ab8d71fd89",
       "File": "hvsc:/MUSICIANS/T/Toggle/Gray_Matter.sid",
       "Md5": "93f8df603fc5fb7e08cd00fd6a9b918d",
@@ -5770,6 +5748,13 @@
       "Cues": []
     },
     {
+      "Sample": {
+        "HostId": "7023efc61f1153128b97c21e689f37f2",
+        "HostVoice": 0,
+        "At": 185.81114026243887,
+        "Until": 208.79387926397754,
+        "Layer": true
+      },
       "Id": "4330de60b07851aea62a0cd0ea8ea0ae",
       "File": "hvsc:/MUSICIANS/T/Toggle/Dont_Hassel_De_Hoof.sid",
       "Md5": "d6e49a5a42907809fa7d63e2868c6348",
@@ -5940,6 +5925,13 @@
       "Cues": []
     },
     {
+      "Sample": {
+        "HostId": "7023efc61f1153128b97c21e689f37f2",
+        "HostVoice": 0,
+        "At": 145.59134700974602,
+        "Until": 155.16748826038707,
+        "Layer": true
+      },
       "Id": "fde65305caeb55a48d25d8f15f8be175",
       "File": "hvsc:/MUSICIANS/T/Toggle/Tao_Tao.sid",
       "Md5": "9ccbbbce84ee5ab5326d2db47d86cd15",

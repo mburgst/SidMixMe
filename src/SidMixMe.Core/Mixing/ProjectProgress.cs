@@ -62,7 +62,7 @@ internal sealed record SetlistLinks(Dictionary<string, EntryLink> Entries, int R
     {
         var issues = pairs.Where(p => p.HasIssue).ToDictionary(p => p.To, p => p.Reason);
         var locked = Blend.Protected(mix);
-        var ordered = mix.Clips.OrderBy(c => c.Start).ToList();
+        var ordered = mix.Decks.OrderBy(c => c.Start).ToList();
         var byId = ordered.Where(c => c.SourceId is not null).ToLookup(c => c.SourceId!);
         // As in MixUpdate, use one legacy occurrence per row. A repeated filename alone
         // is not enough to merge explicitly linked occurrences.

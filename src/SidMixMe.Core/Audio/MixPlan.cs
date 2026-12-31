@@ -172,6 +172,7 @@ public sealed class MixPlan
                 HeardIn = heardIn, End = end, UsesEqualiser = clip.UsesEqualiser, UsesFilter = clip.UsesFilter
             });
         }
+        DjMix.DuckSamples(plans);
         return new MixPlan([.. plans], mix.Gain, length);
     }
 

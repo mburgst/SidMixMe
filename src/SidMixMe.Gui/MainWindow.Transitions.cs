@@ -64,7 +64,10 @@ internal sealed partial class MainWindow
             };
             if (clip.Transition is { Shape: not TransitionShape.HardCut } local)
                 type += $"  ·  {TransitionWindow.ShapeName(local.Shape)}";
-            if (clip.FadeIn?.Automatic is { } automatic)
+            int loopVoice = DjMix.LoopVoice(pair.From);
+            if (loopVoice > 0)
+                type += $"  ·  DJ Mix · loop V{loopVoice}";
+            else if (clip.FadeIn?.Automatic is { } automatic)
                 type += $"  ·  Auto {Blend.AutoName(automatic)}";
             if (clip.FadeIn?.Voice is { } voice)
                 type += $"  ·  {TransitionWindow.VoiceName(voice.Mode)}";

@@ -22,6 +22,7 @@ internal static class MixChecks
             TransitionChecks.Run(Check);
             UpdateChecks.Run(Check);
             PlanChecks.Run(Check);
+        DjMixChecks.Run(Check);
             ReviewChecks.Run(Check);
             EditingChecks57.Run(Check);
             PatternChecks.Run(Check);

@@ -502,7 +502,11 @@ internal sealed partial class MainWindow : Window
             if (clip.SourceId is { } source && _document.Mix.Setlist.Find(c => c.Id == source) is { } linked)
                 Item("Replace tune…", () => FindBridge(linked, replace: true, timeline: true));
             Item(clip.Locked ? "Unlock tune" : "Lock tune", () => _document.Edit(() => clip.Locked = !clip.Locked));
-            Item(clip.LockTransition ? "Unlock transition" : "Lock transition", () => _document.Edit(() => clip.LockTransition = !clip.LockTransition), null, before is not null || clip.LockTransition);
+            if (clip.Sample is { HostVoice: > 0 } insert)
+                Item(insert.Layer ? $"Duck original V{insert.HostVoice}" : $"Layer over original V{insert.HostVoice}",
+                    () => _document.Edit(() => clip.Sample = insert with { Layer = !insert.Layer }, "Change sample layering"));
+            else if (clip.Sample is null)
+                Item(clip.LockTransition ? "Unlock transition" : "Lock transition", () => _document.Edit(() => clip.LockTransition = !clip.LockTransition), null, before is not null || clip.LockTransition);
             Item(clip.Mute ? "Mute off" : "Mute", () => _document.Edit(() => clip.Mute = !clip.Mute), "M");
             Item(clip.Solo ? "Solo off" : "Solo", () => _document.Edit(() => clip.Solo = !clip.Solo), "S");
             menu.Items.Add(new Separator());

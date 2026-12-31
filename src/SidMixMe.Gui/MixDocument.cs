@@ -453,7 +453,10 @@ internal sealed partial class MixDocument : IDisposable
         if (quick)
             return "Quick Mix ready. Play or edit now. Optimize mix uses full measurements and your duration target.";
         int blended = Blend.Transitions(Mix).Count(t => t.Kind is TransitionKind.Matched or TransitionKind.Faded);
-        string transitions = clips.Count > 1 ? $"  ·  {blended} of {clips.Count - 1} transitions blended" : "";
+        int pairs = Mix.Decks.Count() - 1;
+        string transitions = pairs > 0 ? $"  ·  {blended} of {pairs} transitions blended" : "";
+        if (options.DjMix && pairs > 0)
+            transitions += DjSummary(clips);
         return $"Mix ready  ·  {TimelineView.Clock(proposal.Proposed.Duration, false)}{MainWindow.TargetDifference(proposal.Proposed.Duration, options)}{transitions}.{LargeChanges(clips)} Press Space to play or Ctrl+Z to undo.";
     }
 
@@ -670,9 +673,9 @@ internal sealed partial class MixDocument : IDisposable
         {
             if (clip is null)
             {
-                Mix.Options = Options with { MedianTempo = false };
+                Mix.Options = Options with { MedianTempo = false, DjMix = false };
                 if (Mix.AppliedSetlist is { Options: { } used } state)
-                    Mix.AppliedSetlist = state with { Options = used with { MedianTempo = false } };
+                    Mix.AppliedSetlist = state with { Options = used with { MedianTempo = false, DjMix = false } };
             }
             Blend.ResetTempo(Mix, clip is null ? [.. Mix.Clips] : [clip], Options.Blend);
         });
@@ -710,9 +713,16 @@ internal sealed partial class MixDocument : IDisposable
         return large.Length == 0 ? "" : $" Mind the tempo: {string.Join(", ", large)}.";
     }
 
+    private static string DjSummary(List<Clip> clips)
+    {
+        int samples = clips.Count(c => c.Sample is not null);
+        int loops = clips.Count(c => c.Sample is null && DjMix.LoopVoice(c) > 0);
+        return $"  ·  DJ Mix loops on {loops} of {clips.Count - samples - 1} transitions  ·  {samples} samples";
+    }
+
     public void BlendAll()
     {
-        int done = 0, all = Math.Max(0, Mix.Clips.Count - 1);
+        int done = 0, all = Math.Max(0, Mix.Decks.Count() - 1);
         if (all > 0)
             Edit(() =>
             {
@@ -724,7 +734,7 @@ internal sealed partial class MixDocument : IDisposable
                         MostSeconds = used.MostSeconds, TargetSeconds = used.TargetSeconds, LevelVolumes = used.LevelVolumes
                     } };
             });
-        Failed?.Invoke(all == 0 ? "Blending takes two tunes or more." : $"{done} of {all} transitions blended.{LargeChanges(Mix.Clips)}");
+        Failed?.Invoke(all == 0 ? "Blending takes two tunes or more." : $"{done} of {all} transitions blended{(Options.DjMix ? DjSummary(Mix.Clips) : "")}.{LargeChanges(Mix.Clips)}");
     }
 
     /// <summary>Changes the pitch as little as possible so that the key fits the tune before.</summary>

@@ -4,7 +4,12 @@ using System.Text.Json.Serialization;
 namespace SidMixMe.Mixing;
 
 /// <summary>One point of a curve; At is in seconds of the arranged tune, see <see cref="Clip"/>.</summary>
-public sealed record CurvePoint(double At, double Value);
+public sealed record CurvePoint(double At, double Value)
+{
+    // Rebuilding one boundary must leave the opposite side and manual points alone.
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal DjSide Dj { get; init; }
+}
 
 /// <summary>Straight lines between points, level before the first and after the last.</summary>
 public sealed class Curve
@@ -75,6 +80,9 @@ public sealed record TuneLoop(double From, double To, int Times)
 /// </summary>
 public sealed record VoiceLoop(double From, double To, double Until)
 {
+    [JsonInclude, JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool Dj { get; init; }
+
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? CrossfadeMs { get; init; }
 }
@@ -393,7 +401,7 @@ public sealed partial class Mix
                 throw new InvalidDataException("The project has an invalid hot cue or grid anchor.");
             if (clip.PatternTakes?.Any(t => t is null || !t.Valid(clip)) == true)
                 throw new InvalidDataException("A saved automation edit is invalid.");
-            if (clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
+            if (clip.Sample is { Valid: false } || clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
                 || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)
                 || clip.TempoLimit is < 0 or >= 100 || clip.ProtectTempo && clip.ChangesTempo

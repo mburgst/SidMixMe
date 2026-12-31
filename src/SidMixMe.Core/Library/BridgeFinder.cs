@@ -11,7 +11,7 @@ internal sealed record BridgeTrial(Clip Candidate, Mix Plan, int Index, Transiti
 {
     internal Clip Played => Plan.Clips[Index];
     internal bool HasInto => Index > 0;
-    internal bool HasOut => Index + 1 < Plan.Clips.Count;
+    internal bool HasOut => Index + 1 < Plan.Decks.Count();
     internal double PlayTime => MixPlan.EndOf(Played) - Played.Start;
     internal double? Energy => EnergyGoal.Activity(Played, Played.Out);
     internal double Duration { get; } = AutoMix.Duration(Plan.Clips);
@@ -73,14 +73,14 @@ internal static class BridgeFinder
         TransitionRating Side(int i) => Blend.Edge(mix.Clips[i], mix.Clips[i + 1], options);
         return new(candidate, mix, index,
             index > 0 ? Side(index - 1) : new(0, "Opening tune.", 0),
-            index + 1 < mix.Clips.Count ? Side(index) : new(0, "Closing tune.", 0));
+            index + 1 < mix.Decks.Count() ? Side(index) : new(0, "Closing tune.", 0));
     }
 
     internal static bool CanReplace(Mix mix, int index, bool timeline)
     {
         if (index < 0 || index >= mix.Setlist.Count || mix.Setlist.Count < 2) return false;
         string id = mix.Setlist[index].Id;
-        var order = mix.Clips.OrderBy(c => c.Start).ToList();
+        var order = mix.Decks.OrderBy(c => c.Start).ToList();
         int at = order.FindIndex(c => c.SourceId == id);
         if (at < 0) return !timeline;
         var old = order[at];
@@ -109,7 +109,7 @@ internal static class BridgeFinder
         if (timeline == null) return Build(list, index, options, gain, token);
         if (!CanReplace(timeline, index, true)) throw new InvalidOperationException("The selected timeline tune is protected or edited.");
         var clips = AutoMix.Plan(list, options, timeline, colours, token).Clips;
-        if (!clips.Select(c => c.SourceId).SequenceEqual(list.Select(c => c.Id)))
+        if (!clips.Where(c => c.Sample is null).Select(c => c.SourceId).SequenceEqual(list.Select(c => c.Id)))
             throw new InvalidOperationException("The update would change a protected tune.");
         return Rate(candidate, index, new Mix { Clips = clips, Gain = gain, Options = options }, options);
     }

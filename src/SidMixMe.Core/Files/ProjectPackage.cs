@@ -241,12 +241,16 @@ public static class ProjectPackage
         var text = new StringBuilder();
         text.AppendLine(title);
         if (mix.Clips.Count > 0)
-            text.AppendLine($"Timeline  {mix.Clips.Count} tunes, {Clock(mix.Clips.Max(MixPlan.EndOf))}");
+        {
+            int tunes = mix.Decks.Count(), samples = mix.Clips.Count - tunes;
+            string inserts = samples == 0 ? "" : $", {samples} samples";
+            text.AppendLine($"Timeline  {tunes} tunes{inserts}, {Clock(mix.Clips.Max(MixPlan.EndOf))}");
+        }
         else
             text.AppendLine($"Setlist  {mix.Setlist.Count} tunes");
         text.AppendLine("Made with SidMixMe, https://github.com/mburgst/SidMixMe");
         if (mix.Options is { } options)
-            text.AppendLine($"{(options.MedianTempo ? "Median tempo" : "Gliding tempo")}, {options.Bars} bars, bass swap {(options.SwapBass ? "on" : "off")}, {(options.MostSeconds == 0 ? "whole tunes" : $"up to {Clock(options.MostSeconds)} per tune")}");
+            text.AppendLine($"{(options.DjMix ? "DJ Mix" : options.MedianTempo ? "Median tempo" : "Gliding tempo")}, {options.Bars} bars, bass swap {(options.SwapBass ? "on" : "off")}, {(options.MostSeconds == 0 ? "whole tunes" : $"up to {Clock(options.MostSeconds)} per tune")}");
         text.AppendLine();
         foreach (Clip clip in mix.Clips.OrderBy(c => c.Start))
         {

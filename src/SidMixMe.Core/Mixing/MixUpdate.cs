@@ -31,7 +31,14 @@ public static class MixUpdate
 
     public static List<Clip> Reconcile(Mix original, List<Clip> generated, BlendOptions? options = null)
     {
-        var old = original.Clips.OrderBy(c => c.Start).ToList();
+        var clips = ReconcileDecks(original, generated, options);
+        DjMix.ArrangeSamples(clips, options ?? original.Options?.Blend ?? new(), original.Clips);
+        return clips;
+    }
+
+    internal static List<Clip> ReconcileDecks(Mix original, List<Clip> generated, BlendOptions? options)
+    {
+        var old = original.Decks.OrderBy(c => c.Start).ToList();
         var index = old.Index().ToDictionary(p => p.Item, p => p.Index);
         var locked = Blend.Protected(original);
         var custom = new HashSet<Clip>();
@@ -46,7 +53,7 @@ public static class MixUpdate
             .ToDictionary(g => g.Key, g => new Queue<Clip>(g));
         var slots = new List<Slot>();
         var taken = new HashSet<Clip>();
-        foreach (Clip next in generated)
+        foreach (Clip next in generated.Where(c => c.Sample is null))
         {
             Clip[] matches = next.SourceId is { } source ? [.. linked[source]] : [];
             if (matches.Length == 0 && legacy.TryGetValue((next.File, next.Song), out var candidates) && candidates.TryDequeue(out Clip? migrated))

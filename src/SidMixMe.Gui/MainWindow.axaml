@@ -157,8 +157,8 @@
         <Grid Grid.Row="2" Grid.ColumnSpan="2" Margin="10,2" ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="10">
           <TextBlock x:Name="MixLength" Classes="step" ToolTip.Tip="Total playing time of the timeline" />
           <TextBlock x:Name="LiveTempo" Grid.Column="1" Width="92" Foreground="#5CE1FF" VerticalAlignment="Center" FontWeight="SemiBold" ToolTip.Tip="Tempo at the playhead, including curves and transitions" />
-          <TextBlock Grid.Column="2" Text="Mix tempo" VerticalAlignment="Center" />
-          <ComboBox x:Name="TempoChoice" Grid.Column="3" Width="140" ToolTip.Tip="Used by Make the mix and Blend all. R resets one tune, Shift+R resets all." />
+          <TextBlock Grid.Column="2" Text="Mix mode" VerticalAlignment="Center" />
+          <ComboBox x:Name="TempoChoice" Grid.Column="3" Width="140" ToolTip.Tip="Make the mix or Blend all applies this mode. DJ Mix trades voices during transitions and adds beat-matched samples on lane 3." />
           <DockPanel Grid.Column="4">
             <Button x:Name="TransitionsButton" Classes="tool" Content="Transitions" DockPanel.Dock="Right" ToolTip.Tip="Review transitions and loop a preview (Ctrl+T)" />
             <Button x:Name="RangeButton" Classes="tool" Content="Range…" DockPanel.Dock="Right" Margin="0,0,6,0" ToolTip.Tip="Markers and range (Ctrl+Shift+M). Shift-drag the timeline ruler to select a range." />
@@ -250,7 +250,7 @@
                   <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
                     <TextBlock Text="Each tune" VerticalAlignment="Center" />
                     <ComboBox x:Name="LengthBox" Grid.Column="1" HorizontalAlignment="Stretch" />
-                    <TextBlock Grid.Row="1" Text="Tempo" VerticalAlignment="Center" />
+              <TextBlock Grid.Row="1" Text="Mix mode" VerticalAlignment="Center" />
                     <ComboBox x:Name="MixTempoBox" Grid.Row="1" Grid.Column="1" HorizontalAlignment="Stretch" />
                     <TextBlock Grid.Row="2" Text="Tempo limit" VerticalAlignment="Center" />
                     <ComboBox x:Name="LimitBox" Grid.Row="2" Grid.Column="1" HorizontalAlignment="Stretch" ToolTip.Tip="Limit automatic speed changes. Tunes with no common tempo fade without beat matching." />
@@ -300,10 +300,9 @@
             <TextBlock x:Name="OverviewTitle" Classes="step" Text="3  Mix" />
             <TextBlock x:Name="OverviewHint" Grid.Row="1" Classes="soft" TextWrapping="Wrap" />
             <StackPanel x:Name="MixGuide" Grid.Row="2" Spacing="4">
-              <TextBlock Foreground="#5CE1FF" FontWeight="SemiBold" Text="Glide" />
-              <TextBlock Classes="soft" TextWrapping="Wrap" Text="Tunes keep their original tempo between transitions." />
-              <TextBlock Foreground="#5CE1FF" FontWeight="SemiBold" Text="Median" Margin="0,6,0,0" />
-              <TextBlock Classes="soft" TextWrapping="Wrap" Text="Mix at the median BPM. Reset all tempos restores the original speeds." />
+              <TextBlock Classes="soft" TextWrapping="Wrap"><Run Foreground="#5CE1FF" FontWeight="SemiBold">Glide</Run>  Keep each tune's tempo between transitions.</TextBlock>
+              <TextBlock Classes="soft" TextWrapping="Wrap"><Run Foreground="#5CE1FF" FontWeight="SemiBold">Median</Run>  Mix at the median BPM.</TextBlock>
+              <TextBlock Classes="soft" TextWrapping="Wrap"><Run Foreground="#5CE1FF" FontWeight="SemiBold">DJ Mix</Run>  Loop a voice under the next tune and add samples from other tunes on lane 3 when the beat fits.</TextBlock>
             </StackPanel>
             <ListBox x:Name="OverviewList" Grid.Row="2" Background="Transparent">
               <ListBox.ItemTemplate>

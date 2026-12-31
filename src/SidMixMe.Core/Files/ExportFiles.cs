@@ -252,7 +252,7 @@ internal sealed class ExportFiles : IDisposable
                 marks.Insert(0, new Clip { Title = options.Tags?.Title is { Length: > 0 } title ? title : "Intro" });
             return [.. marks];
         }
-        var order = mix.Clips.OrderBy(c => c.Start).ToArray();
+        var order = mix.Decks.OrderBy(c => c.Start).ToArray();
         if (options.Range is null) return order;
         var chapters = order.Where(c => c.Start >= from && c.Start < to)
             .Select(c => new Clip { Title = c.Title, Author = c.Author, Start = c.Start - from }).ToList();

@@ -45,7 +45,11 @@ public static partial class AutoMix
     /// <param name="most">Seconds that a tune is played at most; null plays it whole.</param>
     /// <returns>The mix's tunes, and how many of the transitions could be blended.</returns>
     public static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, IReadOnlyList<double> ends, double? most, BlendOptions options)
-        => Build(setlist, ends, most, options, null, default);
+    {
+        var result = Build(setlist, ends, most, options, null, default);
+        DjMix.ArrangeSamples(result.Clips, options);
+        return result;
+    }
 
     private static (List<Clip> Clips, int Blended) Build(IReadOnlyList<Clip> setlist, IReadOnlyList<double> ends,
         double? most, BlendOptions options, Blend.PlanCache? cache, CancellationToken cancel)

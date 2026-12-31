@@ -128,6 +128,25 @@ public static partial class Blend
         {
             if (tail is not null) (old.Bpm, old.FirstBeat) = (tail.Bpm, tail.FirstBeat);
             if (head is not null) (next.Bpm, next.FirstBeat) = (head.Bpm, head.FirstBeat);
+            // Some PAL drivers use 32 frames per pulse, others 24. Three
+            // of the slow beats then span exactly four fast ones. Count that
+            // common phrase on the fast grid without changing playback speed.
+            if (project.DjMix && old.Bpm is double a && next.Bpm is double b
+                && old.GridAnchors is not { Length: > 0 } && next.GridAnchors is not { Length: > 0 }
+                && !Uncertain(old, tail) && !Uncertain(next, head)
+                && Math.Abs(Math.Max(a, b) / Math.Min(a, b) * 0.75 - 1) < 0.002)
+            {
+                if (a < b)
+                {
+                    old.Bpm = a * 4 / 3;
+                    if (tail is not null) tail = tail with { Bpm = old.Bpm };
+                }
+                else
+                {
+                    next.Bpm = b * 4 / 3;
+                    if (head is not null) head = head with { Bpm = next.Bpm };
+                }
+            }
             return Smart(old, next, project, tail, head);
         }
         finally { (old.Bpm, old.FirstBeat, next.Bpm, next.FirstBeat) = saved; }
@@ -151,6 +170,8 @@ public static partial class Blend
         // The global bar setting is a ceiling. A wide gap, short intro or
         // harmonic clash calls for Quick. Very close pairs can use Long Mix.
         int wanted = free.HasValue || cramped || clash || gap > 0.14 ? 2 : gap < 0.04 && room >= 16 * bar ? 16 : 8;
+        // A drum loop also works under a new key. Reserve the full phrase when the grids agree.
+        if (project.DjMix && free is null) wanted = project.Bars;
         int bars = Math.Min(wanted, project.Bars);
         if (tail is not null) room = Math.Min(room, tail.To - tail.From);
         if (head is not null) room = Math.Min(room, head.To - head.From);
@@ -181,18 +202,18 @@ public static partial class Blend
             if (!old.TransitionCue(false, old.In, old.Out, (old.In + old.Out) / 2).HasValue) leave = null;
         }
         var settings = new TransitionSettings(bars, shape, free.HasValue ? TransitionTempo.Keep : TransitionTempo.Match,
-            shape == TransitionShape.Mixer, leave, enter);
+            project.DjMix && free is null ? project.SwapBass : shape == TransitionShape.Mixer, leave, enter);
         var options = project with { Bars = bars, SwapBass = settings.SwapBass, SmartTransitions = false };
         try
         {
             // The automatic choice is metadata on the generated fade. It must
             // never turn this into a hand-edited transition on Update mix.
             next.Transition = settings;
-            string? done = free.HasValue ? ByTime(old, next, options, free.Value) : Draw(old, next, options);
+            string? done = free.HasValue ? ByTime(old, next, options, free.Value) : Draw(old, next, options, automatic: true);
             if (done is null && (free.HasValue || tail is null && head is null))
             {
                 next.Transition = settings = settings with { MixIn = null, MixOut = null };
-                done = free.HasValue ? ByTime(old, next, options, free.Value) : Draw(old, next, options);
+                done = free.HasValue ? ByTime(old, next, options, free.Value) : Draw(old, next, options, automatic: true);
             }
             if (done is null && !free.HasValue)
             {

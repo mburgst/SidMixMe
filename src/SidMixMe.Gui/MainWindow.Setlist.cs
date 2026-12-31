@@ -106,13 +106,13 @@ internal sealed partial class MainWindow
         };
         foreach (ComboBox box in new[] { TempoChoice, MixTempoBox })
         {
-            box.ItemsSource = new[] { "Glide", "Median" };
+            box.ItemsSource = new[] { "Glide", "Median", "DJ Mix" };
             box.SelectionChanged += (_, _) =>
             {
                 if (_showing || box.SelectedIndex < 0) return;
-                _document.SetOptions(_document.Options with { MedianTempo = box.SelectedIndex == 1 });
+                _document.SetOptions(_document.Options with { MedianTempo = box.SelectedIndex == 1, DjMix = box.SelectedIndex == 2 });
                 if (_document.Mix.Clips.Count > 1)
-                    Say("Press Blend all to apply the new tempo to the timeline. Manually set speeds are kept.");
+                    Say("Press Blend all to apply the mix mode. Manually set speeds are kept.");
             };
         }
         foreach (ComboBox box in new[] { BarsBox, MixBarsBox })
@@ -181,11 +181,12 @@ internal sealed partial class MainWindow
         AutoMixOptions options = _document.Options;
         LimitBox.SelectedIndex = Array.IndexOf(Limits, options.MaxTempoPercent);
         LevelBox.IsChecked = options.LevelVolumes;
-        SmartBox.IsChecked = options.SmartTransitions;
+        SmartBox.IsEnabled = !options.DjMix;
+        SmartBox.IsChecked = options.SmartTransitions || options.DjMix;
         TargetButton.Content = options.TargetSeconds > 0 ? TimelineView.Clock(options.TargetSeconds, false) + "…" : "No target…";
         EnergyButton.Content = EnergyName(options.Energy) + "…";
         LengthBox.SelectedIndex = Array.FindIndex(Lengths, l => l.Seconds == options.MostSeconds);
-        TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.MedianTempo ? 1 : 0;
+        TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.DjMix ? 2 : options.MedianTempo ? 1 : 0;
         BarsBox.SelectedIndex = MixBarsBox.SelectedIndex = Array.IndexOf(BarChoices, options.Bars);
         SwapBassBox.IsChecked = MixSwapBassBox.IsChecked = options.SwapBass;
         bool empty = mix.Clips.Count == 0;
@@ -199,15 +200,17 @@ internal sealed partial class MainWindow
             ? "Add SID files or double-click tunes in the browser to start your setlist."
             : "Drag to reorder. Use … beside a tune to set its length or pin it.";
         MixLength.Text = $"Mix  {TimelineView.Clock(_document.Player.Plan.Length, false)}";
-        BlendAllButton.IsEnabled = mix.Clips.Count > 1;
+        int tunes = mix.Decks.Count(), samples = mix.Clips.Count - tunes;
+        BlendAllButton.IsEnabled = tunes > 1;
         AllTemposButton.IsEnabled = mix.Clips.Any(c => !MixDocument.HasOwnTempo(c));
-        string mode = options.MedianTempo
-            ? Blend.MedianTempo(empty ? mix.Setlist : mix.Clips) is double bpm ? $"Median {bpm:F1} BPM" : "Median of detected tempos"
+        string mode = options.DjMix ? "Rhythm loops and voice swaps" : options.MedianTempo
+            ? Blend.MedianTempo(empty ? mix.Setlist : mix.Decks) is double bpm ? $"Median {bpm:F1} BPM" : "Median of detected tempos"
             : "Smooth tempo changes";
         ShowTransitionSummary(mode, options);
 
         if (!NothingSelected.IsVisible) return;
-        OverviewTitle.Text = empty ? "3  Mix settings" : $"3  Timeline  ·  {mix.Clips.Count} {(mix.Clips.Count == 1 ? "tune" : "tunes")}";
+        OverviewTitle.Text = empty ? "3  Mix settings" : $"3  Timeline  ·  {tunes} {(tunes == 1 ? "tune" : "tunes")}"
+            + (samples == 0 ? "" : $"  ·  {samples} {(samples == 1 ? "sample" : "samples")}");
         string duration = options.MostSeconds == 0 ? "Whole tunes" : $"Up to {TimelineView.Clock(options.MostSeconds, false)} per tune";
         OverviewHint.Text = empty
             ? $"{duration}  ·  {options.Bars} bars per transition. Change these under Options."

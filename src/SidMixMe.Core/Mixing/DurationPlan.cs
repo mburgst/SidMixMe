@@ -23,7 +23,7 @@ public static partial class AutoMix
                 for (int i = 0; i < proposal.Clips.Count; i++)
                     proposal.Clips[i].Colour = i % colours;
             if (original is not null)
-                proposal.Clips = MixUpdate.Reconcile(original, proposal.Clips, options.Blend);
+                proposal.Clips = MixUpdate.ReconcileDecks(original, proposal.Clips, options.Blend);
             return proposal;
         }
 
@@ -122,6 +122,7 @@ public static partial class AutoMix
         cancel.ThrowIfCancellationRequested();
         if (colours > 0 && original is null)
             foreach (var clip in best.Clips) MixUpdate.MarkBuilt(clip);
+        DjMix.ArrangeSamples(best.Clips, options.Blend, original?.Clips, cancel);
         return best;
     }
 

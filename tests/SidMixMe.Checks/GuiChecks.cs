@@ -620,6 +620,12 @@ internal static partial class GuiChecks
                     document.Mix.Markers.Count == 10 && decks.Length == 10
                     && decks.Zip(decks.Skip(1)).All(pair => MixPlan.EndOf(pair.First) - pair.Second.Start > 20
                         && pair.First.Tracks.Any(track => track.Loop is not null)));
+                var kick = document.Mix.Clips.Single(c => c.Title == "Dano / kick");
+                var firstDeck = decks[0];
+                Check("the opening has a full groove before the kick joins on bar five",
+                    firstDeck.Tracks.Take(3).All(t => !t.Mute && t.Volume.At(firstDeck.In) >= 0.75) &&
+                    Math.Abs(kick.Start - 4 * 240 / firstDeck.Bpm!.Value) < 0.001 &&
+                    kick.Sample is { Layer: true } && Blend.Transitions(document.Mix).Count == 9);
                 Check("the third lane brings isolated voices back into the mix",
                     document.Mix.Clips.Any(c => c.Lane == 2 && c.Tracks.Count(t => !t.Mute) == 1
                         && c.Tracks.Any(t => !t.Mute && t.Loop is not null)));
@@ -823,7 +829,14 @@ internal static partial class GuiChecks
         Check("the first tune at 94 BPM leaves both 120 BPM tunes at their own speed",
             clips is [{ Bpm: > 93 and < 95 }, { Bpm: > 119 and < 121 }, { Bpm: > 119 and < 121 }]
             && clips.All(MixDocument.HasOwnTempo) && clips.Skip(1).All(c => c.FadeIn is not null));
+        Named<ComboBox>("TempoChoice").SelectedIndex = 2;
+        Check("DJ Mix is offered on both selectors and includes smart transitions",
+            document.Options is { DjMix: true, MedianTempo: false }
+            && Named<ComboBox>("MixTempoBox", true).SelectedIndex == 2
+            && Named<CheckBox>("SmartBox", true) is { IsChecked: true, IsEnabled: false });
         Named<ComboBox>("TempoChoice").SelectedIndex = 1;
+        Check("leaving DJ Mix restores the smart transition preference",
+            !document.Options.DjMix && Named<CheckBox>("SmartBox", true) is { IsChecked: false, IsEnabled: true });
         Check("choosing the median is explicit, changing the setting alone leaves the timeline intact",
             Named<ComboBox>("MixTempoBox", true).SelectedIndex == 1 && clips.All(MixDocument.HasOwnTempo));
         Press("BlendAllButton");

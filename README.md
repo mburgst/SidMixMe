@@ -80,7 +80,7 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 1. Choose **Add SID files…** (Ctrl+I) and pick one or more files, or drop them into the empty window. To browse a collection, choose **Folders…** and add your HVSC or personal folders. **Listen** previews a search result. Double-click to add it to the setlist.
 2. Drag the setlist into order or use **Best order**. Use **…** beside a tune (F2) to pin its position or give it an individual length. Right-click a tune to pick another song. **Fits** puts matches for the selected timeline tune or the last tune in your setlist first.
-3. Choose **Glide** or **Median** below the timeline. Under **Options…**, set the maximum length per tune, the tempo limit, the number of bars in each transition and whether to swap basses or match loudness.
+3. Choose **Glide**, **Median** or **DJ Mix** below the timeline. Under **Options…**, set the maximum length per tune, the tempo limit, the number of bars in each transition and whether to swap basses or match loudness.
 4. Press **Make the mix** (Ctrl+M). Once a timeline exists, the button becomes **Update mix…**. You can keep your edits or start over. Compare the proposal and apply or cancel.
 5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. **Transitions** (Ctrl+T) lists every pair and explains any warnings. Choose **Loop** to hear a transition repeatedly, or **Edit** to try changes. Space stops the timeline preview.
 6. Save a `.sidmix` to continue later or choose **Export…** for audio or a portable project.
@@ -90,7 +90,9 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 including *Sensory Overload* with c0zmo. Open it with HVSC #86 or later and use the
 timeline markers to jump to each tune. The playing order follows the music.
 
-**Toggle — Padua DJ Mix** reworks the same ten SIDs on three lanes. Jump to
+**Toggle — Padua DJ Mix** reworks the same ten SIDs on three lanes.
+*64K Memory Lane* opens with all three voices. The kick from
+*Dano En La Pintura* joins on bar five. Jump to
 *Gray Matter* at 1:01 to hear its lead over the looping bass and drums from
 *64K Memory Lane*. Open the voice controls on both clips to see where the
 bass changes hands. At 5:39, mute the short *Friends / B groove* clip on
@@ -372,6 +374,44 @@ target at the playhead. You can set a different automatic limit for this
 tune or protect its original speed. **Reset automatic** keeps your own
 tempo edits. For instance, if a 94 BPM intro is followed by 120 BPM,
 protect the faster tune and use a free fade when the tempos cannot meet.
+
+Choose **DJ Mix** to combine individual SID voices. Start with **16 bars** and
+**Swap bass** under **Options…**, then choose **Make the mix** or **Blend all**.
+Use **Transitions** (Ctrl+T) to find the looped voice and audition each pair.
+You can edit its loop and volume points directly on the timeline.
+
+DJ Mix includes smart transitions. It looks for a steady phrase, repeats a
+bar or two of drums or bass and brings in the next lead over that loop. With
+separate drums, the bass can change hands first. When bass and drums share
+one oscillator, short filtered hits bring the old rhythm back after the swap.
+Compatible keys allow the two leads to answer each other. When three beats
+of one tune fit four of the other, the loop can follow that shared pulse.
+
+The bar setting is a maximum. An uncertain grid or incompatible tempo limits
+call for a free fade. A missing voice assignment, a hand-drawn voice envelope
+or an occupied loop can also leave a pair with a regular transition. Explicit
+pair settings take priority. Switching modes and applying **Blend all** again
+removes the generated voice moves.
+
+**Samples on lane 3** appear automatically in DJ Mix. The first tune gets
+at least four bars to itself. The planner leaves room around transitions
+and looks for a steady break or a less busy phrase. It borrows one voice
+from another tune in the setlist, loops it for two, four or eight bars and
+marks its source with a loop cue. Bass and arpeggio parts need compatible
+keys. A tune can stay on its own if no suitable sample fits. The extra
+clips do not add chapters or transitions.
+
+Drums and arpeggios come in as extra layers. A borrowed bass usually
+lowers the original bass for the duration of its envelope. Where a matching
+voice was found, right-click the sample and choose **Layer over original**
+or **Duck original** to change how the two play together. Mute the sample to
+hear the untouched main part. You can also edit its loop, level and envelope.
+Playback and export use the same settings.
+
+**Update mix** and **Blend all** refresh automatic samples and keep edited
+or locked ones. Applying **Glide** or **Median** removes untouched samples.
+Hand-arranged clips remain in place. SidMixMe identifies sample clips
+by their project links, so you can still put a full tune on the third lane.
 
 With **Glide**, a set of 94, 120 and 120 BPM plays at those three base tempos. The first
 transition gradually moves from 94 to 120. **Median** targets 120 BPM for all three.
