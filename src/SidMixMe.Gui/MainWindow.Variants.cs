@@ -41,6 +41,7 @@ internal sealed partial class MainWindow
         var name = new TextBox { Name = "VariantName", MaxLength = 64, Width = 218, PlaceholderText = "Enter a new name" };
         var rename = new Button { Content = "Rename" };
         var duplicate = new Button { Content = "Duplicate" };
+        var changes = new ComboBox { Name = "VariantChanges", HorizontalAlignment = HorizontalAlignment.Stretch, MaxDropDownHeight = 210 };
         var edge = new ComboBox { Name = "VariantEdge", Width = 396, PlaceholderText = "No shared, editable transition" };
         var take = new Button { Content = "Use transition" };
         var save = new Button { Content = "Save current", IsEnabled = _document.Mix.Tunes.Any() };
@@ -78,6 +79,9 @@ internal sealed partial class MainWindow
             export.IsEnabled = chosen.Length > 0 && chosen.All(s => s.State.Clips.Count > 0);
             export.Content = chosen.Length > 1 ? $"Queue {chosen.Length} exports…" : "Queue export…";
             VariantComparison? diff = saved == null ? null : VariantComparison.Between(_document.Mix, saved.State);
+            changes.ItemsSource = diff?.Details ?? [];
+            changes.IsVisible = changes.ItemCount > 0;
+            changes.SelectedIndex = changes.IsVisible ? 0 : -1;
             edge.ItemsSource = diff?.Choices ?? [];
             edge.SelectedIndex = edge.ItemCount > 0 ? Math.Max(0, Array.FindIndex(diff!.Choices, c => c.Changed)) : -1;
             take.IsEnabled = edge.ItemCount > 0;
@@ -234,7 +238,7 @@ internal sealed partial class MainWindow
             Margin = new Thickness(14), Spacing = 8, Children =
             {
                 new TextBlock { Text = "Save your project to keep variants. Export leaves the working mix open.", TextWrapping = TextWrapping.Wrap },
-                Row(name, save, rename, duplicate), list, hint, Row(edge, take),
+                Row(name, save, rename, duplicate), list, hint, changes, Row(edge, take),
                 Row(a, b, stop, entire), status, Row(format, export, replace, remove),
                 DialogButtons(dialog, "Close", open)
             }

@@ -16,7 +16,7 @@ internal sealed record VariantEdge(string From, string To, string Label, Transit
 }
 
 internal sealed record VariantComparison(int Added, int Removed, int Moved, int TempoChanges,
-    int DifferentEdges, VariantEdge[] Choices)
+    int DifferentEdges, VariantEdge[] Choices, string[] Details)
 {
     private static bool SameTune(Clip a, Clip b) => a.Song == b.Song &&
         (a.Md5 is { Length: > 0 } && b.Md5 is { Length: > 0 } ? a.Md5 == b.Md5 : a.File == b.File);
@@ -24,7 +24,7 @@ internal sealed record VariantComparison(int Added, int Removed, int Moved, int 
     private static TransitionSettings Recipe(Clip a, Clip b, AutoMixOptions? defaults) =>
         b.Transition ?? b.FadeIn?.Automatic ?? new(b.FadeIn?.Timed?.Bars ?? defaults?.Bars ?? 8,
             TransitionShape.Mixer, b.FadeIn?.Timed is null ? TransitionTempo.Match : TransitionTempo.Keep,
-            !(b.FadeIn?.KeepBass ?? !(defaults?.SwapBass ?? true)), a.FadeOut?.From, b.FadeIn?.From);
+            b.FadeIn is { } mark ? !mark.KeepBass : defaults?.SwapBass ?? true, a.FadeOut?.From, b.FadeIn?.From);
 
     internal static VariantComparison Between(Mix current, Mix variant)
     {
@@ -32,6 +32,14 @@ internal sealed record VariantComparison(int Added, int Removed, int Moved, int 
         var after = variant.Clips.OrderBy(c => c.Start).ToList();
         var used = new HashSet<Clip>();
         var frozen = Blend.Protected(current);
+        static string Tempo(Clip c)
+        {
+            if (c.Bpm is null) return $"{c.Speed * 100:0.#}%";
+            var map = new TimeMap(c.Speed, c.Tempo);
+            double At(double at) => (Beats.Tempo(c, at) ?? c.Bpm.Value) * map.TempoAt(at);
+            return c.Tempo.IsEmpty ? $"{At(c.In):0.#} BPM" : $"{At(c.In):0.#}…{At(c.Out):0.#} BPM";
+        }
+        List<string> details = [];
         List<VariantEdge> choices = [];
         int moved = 0, tempos = 0, sameEdges = 0;
         Clip? previous = null;
@@ -47,9 +55,18 @@ internal sealed record VariantComparison(int Added, int Removed, int Moved, int 
             {
                 used.Add(match);
                 int pos = before.IndexOf(match);
-                if (pos != i) moved++;
+                if (pos != i)
+                {
+                    moved++;
+                    details.Add($"{incoming.Title}  ·  position {pos + 1} → {i + 1}");
+                }
                 if (match.Speed != incoming.Speed || match.Bpm != incoming.Bpm ||
-                    !match.Tempo.Points.SequenceEqual(incoming.Tempo.Points)) tempos++;
+                    !match.Tempo.Points.SequenceEqual(incoming.Tempo.Points))
+                {
+                    tempos++;
+                    details.Add($"{incoming.Title}  ·  {Tempo(match)} → {Tempo(incoming)}" +
+                        (!match.Tempo.Points.SequenceEqual(incoming.Tempo.Points) ? "  ·  curve changed" : ""));
+                }
                 if (previous != null && pos > 0 && before[pos - 1] == previous)
                 {
                     Clip outgoing = after[i - 1];
@@ -63,9 +80,12 @@ internal sealed record VariantComparison(int Added, int Removed, int Moved, int 
                         choices.Add(new(previous.Id, match.Id, $"{i}  {outgoing.Title} → {incoming.Title} · {recipe.Shape} · {recipe.Bars} bars", recipe, changed));
                 }
             }
+            else details.Add($"+  {incoming.Title}  ·  song {incoming.Song}");
             previous = match;
         }
+        foreach (var clip in before.Where(c => !used.Contains(c)))
+            details.Add($"−  {clip.Title}  ·  song {clip.Song}");
         return new(after.Count - used.Count, before.Count - used.Count, moved, tempos,
-            Math.Max(0, Math.Max(before.Count, after.Count) - 1 - sameEdges), [.. choices]);
+            Math.Max(0, Math.Max(before.Count, after.Count) - 1 - sameEdges), [.. choices], [.. details]);
     }
 }

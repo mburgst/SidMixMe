@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.11
+
+- Follow original, current and target BPM on the timeline. Double-click the tempo to restore the original speed.
+- Start a Quick Mix with Ctrl+Alt+M. Refine the draft with the fully analysed setlist and keep manual edits.
+- Compare automation takes before applying them. Punch into a selected interval, move or scale groups of points and preview smoothing and beat snapping.
+- Inspect SID voice roles by section, override uncertain assignments and follow bass, drums, arpeggios or melody with solo, mute and automatic voice fades.
+- Duplicate, rename and compare variants. Reuse an individual transition or export several versions without changing the open mix.
+- Reduce register processing, resampling, analysis and stereo effect work. The optional CI comparison measures the same synthetic sources across three versions.
+- Seek large automation curves by binary search and advance through them with a cursor. Test 10,000 points with seeks and loops.
+- Start reading settings during launch, cancel obsolete searches and reuse sorted pages. Reopen the last browser page and selected song.
+- Reuse audio and loudness results across name, colour and path changes when source content and audible settings match.
+- Persist mixer state for range exports, including filters, echo and limiting. Missing or damaged entries fall back to a fresh render.
+
 ## 0.5.10
 
 - Select several browser results or an entire filtered playlist with Ctrl+Shift+B. Sort, shuffle, limit, rate, tag, add to a crate or build a mix.

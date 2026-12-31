@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.10**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.11**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -100,7 +100,19 @@ At 10:01, three beats of *To Absent Friends* fit four beats of *Tao Tao*.
 gaps between the short loops while a main tune is still playing. Use the
 ten timeline markers to navigate the set.
 
+For an immediate draft, choose **Quick Mix** or **Ctrl+Alt+M**. It uses
+available estimates and leaves detailed analysis running. Play and edit the
+draft while measurements finish. **Optimize mix** (**Ctrl+M** on a draft)
+uses the complete measurements, your target duration and the active mix
+options. Compare the proposal before applying it. Locks and manual edits
+are preserved. The right-click menu on the mix button also offers these
+actions.
+
 ### Find a tune
+
+The browser remembers your search, filters, order, page and selected song.
+Typing a new query cancels the last search. Page changes reuse the last
+complete sort while its inputs are unchanged.
 
 Press **Ctrl+K** anywhere in the main window to search for a command.
 Try `tempo`, `voice` or `export`. Use the arrows and Enter to run a command.
@@ -343,6 +355,17 @@ the oscillator. Its repetitions must fit inside the trimmed tune.
 
 ### Tempo and transitions
 
+The timeline shows the current BPM in cyan, green for faster and amber
+for slower. Wider strips show original → current → target and the percentage
+change. Hover over the BPM for details or double-click it to reset the
+tune. Locked transitions protect both neighbours.
+
+**Roles…** or **Ctrl+Shift+U** opens a section-by-section estimate of bass,
+drums, melody and arpeggios. Listen, check the confidence scores and correct
+an oscillator where needed. Role solo and mute follow changes during the
+tune. Automatic bass and melody fades follow these assignments. Explicit
+voice numbers remain fixed.
+
 Click **Tempo…** or right-click a tune and open **Tempo assistant…**.
 Check the source tempo, base speed, local tempo, percentage change and
 target at the playhead. You can set a different automatic limit for this
@@ -389,10 +412,13 @@ oscillator. Start at the playhead or use an intersecting project range.
 * **Write** replaces the whole interval. Set the initial value before
   pressing **Record**. Stopping early holds the last value through the end.
 
-**Stop** ends the private monitor pass. Select **Snap to beats** or
-**Smooth** before **Apply**. The resulting points use the usual curve tools.
-Undo restores the entire take. To change the original tempo protection or
-avoid overwriting a transition glide, check the tempo assistant first.
+**Stop** ends the private monitor pass. Compare the original with the
+recorded curve using **A · Original** and **B · Take**. Select a region to
+record again or move several points together. The width and height controls
+scale the selected points in time and value. Preview **Snap to beats** or
+**Smooth** and use **Keep** to retain the edit in the draft before selecting
+another region. **Apply** writes the curve in one undo step. Check the tempo
+assistant before replacing an automatic glide.
 
 Select a timeline tune and press **Ctrl+Shift+A** or right-click at the
 desired start and choose **Automation patterns…**. Choose the closest beat
@@ -586,8 +612,15 @@ Open **Mix variants** with **Ctrl+Shift+V**. Name a version and choose
 arrangement, setlist, markers and options. A and B compare the current
 mix with the saved one at the corresponding tune position when possible.
 **Open** loads a working copy in one undo step. **Replace** updates the
-named snapshot. **Open & export…** loads the copy and opens the export
-dialog. Project packages include tunes used only in variants.
+named snapshot. Enter a new name and choose **Duplicate** or **Rename**.
+The comparison lists tune, tempo, transition and duration differences.
+**Use transition** applies the selected recipe to an editable pair in the
+current mix. The tunes must still be neighbours in the same order.
+
+Select several versions with Ctrl or Shift, choose WAV, FLAC or MP3 and
+press **Queue export…**. Each export uses its own snapshot. Existing files
+get a numbered alternative, and the working mix stays open. Project
+packages include tunes used only in variants.
 
 Choose **Report (.json)** for a `.report.json` file with integrated
 loudness, true peak after gain and before encoding, frame counts and file
@@ -872,6 +905,14 @@ managed allocations and peak working set in bytes, and the SHA-256 of
 decoded PCM samples. Analysis covers 120 seconds of synthetic pulses
 after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
+
+Use the optional **Audio and library comparison** in a manual CI run
+to time 0.5.9, 0.5.10 and the chosen revision on the same Linux runner.
+The three runs per revision rotate their order. The job compares decoded
+PCM and analysis fields, then checks startup and indexing at 10,000,
+50,000 and 100,000 entries. The standalone benchmark also reports
+register recording, arrangement, emulation, interpolation and effect
+timings separately from the end-to-end export.
 The separate index benchmark times opening and filtering a generated
 index, excluding application startup, source validation and audio analysis.
 The startup benchmark measures Avalonia initialisation through the first

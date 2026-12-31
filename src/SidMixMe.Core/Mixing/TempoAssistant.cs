@@ -10,9 +10,10 @@ public sealed record TempoReading(double? Original, double? Base, double? Curren
         double at = Math.Clamp(arranged, clip.In, clip.Out);
         double? original = Beats.Tempo(clip, at);
         double factor = playback.TempoAt(at);
+        int following = clip.Tempo.UpperBound(at + 1e-6);
         double to = clip.FadeIn?.Tempo is { } entry && entry.From <= at && at < entry.To ? Math.Min(entry.To, clip.Out)
             : clip.FadeOut?.Tempo is { } exit && exit.From <= at && at < exit.To ? Math.Min(exit.To, clip.Out)
-            : clip.Tempo.Points.FirstOrDefault(p => p.At > at + 1e-6 && p.At <= clip.Out)?.At ?? clip.Out;
+            : following < clip.Tempo.Points.Count ? Math.Min(clip.Out, clip.Tempo.Points[following].At) : clip.Out;
         double? target = Beats.Tempo(clip, to) * playback.TempoAt(to);
         string cause = clip.ProtectTempo ? "Original tempo protected"
             : Blend.AutomaticAt(clip, at) ? "Automatic transition"

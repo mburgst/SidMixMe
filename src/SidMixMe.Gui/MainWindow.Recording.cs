@@ -19,7 +19,7 @@ internal sealed partial class MainWindow
             Say("Select an unlocked timeline tune first.");
             return;
         }
-        var dialog = PanelWindow("Record automation", 638);
+        var dialog = PanelWindow("Record automation", 720);
         var voices = Enumerable.Range(0, clip.Tracks.Count).Where(i => i % 4 != 3).ToArray();
         string[] lanes = ["Volume", "Bass", "Mid", "Treble", "Filter", "Tempo",
             .. voices.Select(i => $"SID {i / 4 + 1} · Voice {i % 4 + 1}")];
@@ -70,7 +70,7 @@ internal sealed partial class MainWindow
         Curve Target(Clip c) => LiveTake.Target(c, Lane(), Track());
         static NumericUpDown TimeBox(string name) => new()
         {
-            Name = name, Width = 112, Minimum = 0, Increment = 0.01m, FormatString = "0.000"
+            Name = name, Width = 166, Minimum = 0, Increment = 0.01m, FormatString = "0.000"
         };
         static TextBlock Label(string s) => new() { Text = s, VerticalAlignment = VerticalAlignment.Center };
         static StackPanel Row(params Control[] controls)

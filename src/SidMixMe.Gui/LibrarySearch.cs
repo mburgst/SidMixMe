@@ -32,10 +32,12 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
     private readonly string? _preferred = settings.CrateSource;
     // Keep the selected copy when a package, another folder or a backup contains
     // the same SID. Pick an existing fallback without removing any missing links.
-    public string[] Personal => Criteria.View != 3 ? _personal :
+    public string[] Personal => PersonalFiles(default);
+    internal string[] PersonalFiles(CancellationToken cancel) => Criteria.View != 3 ? _personal :
         [.. _cards.Files.Where(p => _cards.Records.TryGetValue(p.Value, out var songs) && songs.Any(c => c.Matches(Criteria)))
             .OrderByDescending(p => p.Key == _preferred).ThenBy(p => p.Key, StringComparer.Ordinal)
-            .Where(p => File.Exists(p.Key)).DistinctBy(p => p.Value).Select(p => p.Key)];
+            .Where(p => { cancel.ThrowIfCancellationRequested(); return File.Exists(p.Key); })
+            .DistinctBy(p => p.Value).Select(p => p.Key)];
     public Dictionary<string, int> Songs { get; } = new(settings.Songs);
     private readonly CardIndex _cards = settings.Catalogue.Snapshot();
     internal readonly Dictionary<string, int[]> Matches = [];
@@ -44,12 +46,15 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
     internal bool Reused { get; set; }
     private readonly long _revision = facts.Revision;
 
+    private bool UsesFacts => Criteria.HasMusic || Criteria.HasCards ||
+        Order is BrowserOrder.BPM or BrowserOrder.Key or BrowserOrder.Energy;
+    internal bool Stable => !UsesFacts || _revision == facts.Revision;
+
     internal bool SameOrder(LibrarySearch other) =>
         Criteria == other.Criteria && Order == other.Order && Descending == other.Descending &&
         _cards == other._cards && _preferred == other._preferred && _personal.SequenceEqual(other._personal) &&
         Songs.Count == other.Songs.Count && Songs.All(s => other.Songs.TryGetValue(s.Key, out int n) && n == s.Value) &&
-        (!(Criteria.HasMusic || Criteria.HasCards || Order is BrowserOrder.BPM or BrowserOrder.Key or BrowserOrder.Energy) ||
-            _revision == other._revision && _revision == facts.Revision);
+        (!UsesFacts || _revision == other._revision && Stable);
 
     public static string FullPath(FoundTune tune, string? root) => Path.GetFullPath(root is null
         ? tune.Path : Path.Combine(root, tune.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));

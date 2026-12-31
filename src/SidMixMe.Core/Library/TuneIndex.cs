@@ -32,12 +32,12 @@ public sealed class TuneIndex
     private readonly int[] _years;
     private readonly Lazy<string[]> _words;
 
-    private TuneIndex(FoundTune[] tunes, Dictionary<string, string> stil)
+    private TuneIndex(FoundTune[] tunes, Dictionary<string, string> stil, CancellationToken cancel = default)
     {
         _tunes = tunes;
         _keys = new string[tunes.Length][];
         _years = new int[tunes.Length];
-        Parallel.For(0, tunes.Length, i =>
+        Parallel.For(0, tunes.Length, new ParallelOptions { CancellationToken = cancel }, i =>
         {
             FoundTune tune = tunes[i];
             int slash = tune.Path.LastIndexOf('/');
@@ -358,10 +358,16 @@ public sealed class TuneIndex
         return new TuneIndex(tunes, []);
     }
 
-    internal static TuneIndex FromFiles(IEnumerable<string> paths)
+    internal static TuneIndex FromFiles(IEnumerable<string> paths, CancellationToken cancel = default)
     {
         var buffer = new byte[HeaderLength];
-        return new TuneIndex([.. paths.Where(File.Exists).Select(path => ReadHeader("", path.Replace('\\', '/'), buffer))], []);
+        List<FoundTune> files = [];
+        foreach (string path in paths)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (File.Exists(path)) files.Add(ReadHeader("", path.Replace('\\', '/'), buffer));
+        }
+        return new TuneIndex([.. files], [], cancel);
     }
 
     private static FoundTune[] ReadHeaders(string root, HvscPathList paths, int first, int count, Action<double>? progress, CancellationToken cancel)

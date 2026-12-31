@@ -186,7 +186,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         bool personal = filter?.Criteria.View is 1 or 2 or 3;
         if (personal)
         {
-            folders = [TuneIndex.FromFiles(filter!.Personal)];
+            folders = [TuneIndex.FromFiles(filter!.PersonalFiles(cancel), cancel)];
             hvsc = null;
             pending = failed = 0;
         }
@@ -240,7 +240,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         {
             // Retain a single stable order. Never cache incomplete searches or a growing index.
             bool keep = global && rows.Count > size && pending == 0 && failed == 0 && (hvsc is null || collection != null)
-                && filter is { Unknown: 0 } && filter.SameOrder(filter);
+                && filter is { Unknown: 0, Stable: true };
             lock (_gate)
                 if (generation == _generation && !cancel.IsCancellationRequested)
                     _sorted = keep ? new(query, filter!, rows, [.. notes]) : null;

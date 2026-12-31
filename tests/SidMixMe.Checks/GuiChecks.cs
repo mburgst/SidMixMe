@@ -694,6 +694,20 @@ internal static partial class GuiChecks
             document.Mix.Clips.Count == 2 && Named<Button>("MakeMixButton").IsEnabled, 40));
         Check("the next step offers full optimisation", Named<Button>("MakeMixButton").Content?.ToString() == "Optimize mix");
         Picture("511-quick");
+        document.Edit(() => document.Mix.Clips[0].Filter = -0.37);
+        string kept = document.Mix.Clips[0].Id;
+        Press("MakeMixButton");
+        Check("Optimize offers a preview while preserving the draft",
+            WaitFor(() => _window.OwnedWindows.Any(w => w.Title?.StartsWith("Mix preview") == true), 400)
+            && document.Mix.QuickMix);
+        Activate(Dialog("Mix preview"), "Apply");
+        Check("Optimize uses complete measurements and preserves manual filter changes",
+            WaitFor(() => !document.Mix.QuickMix && !Named<Button>("CancelButton").IsVisible, 10)
+            && document.Mix.Setlist.All(c => c.Analysis != null)
+            && document.Mix.Clips.Single(c => c.Id == kept).Filter == -0.37);
+        document.Undo();
+        Check("undo returns to the edited draft", document.Mix.QuickMix && document.Mix.Clips[0].Filter == -0.37);
+        document.Undo();
         document.Undo();
         Check("undo removes the draft without clearing the setlist", !document.Mix.QuickMix && document.Mix.Clips.Count == 0 &&
             document.Mix.Setlist.Count == 2);
