@@ -8,6 +8,7 @@ namespace SidMixMe.Sid;
 internal sealed class AnalysisTiming
 {
     internal double ChipSetupMs, EmulationMs, OnsetsMs, MeterMs, RhythmMs, SectionsMs;
+    internal bool ReusedPcm;
 }
 
 /// <summary>K-weight the two output channels, then gate 400 ms windows at -70 LUFS
@@ -41,25 +42,57 @@ internal static class LoudnessMeter
     /// <summary>One tenth of a second of PCM per SID, regardless of tune length.</summary>
     public static (double? Loudness, double Peak, double First, double Last) Measure(SidRecording recording, CancellationToken cancel,
         Action<double[]>? levels = null, Action<short[][], int>? samples = null,
-        AnalysisTiming? timing = null, RenderBudget? budget = null)
+        AnalysisTiming? timing = null, RenderBudget? budget = null, StemSet? verified = null)
     {
         cancel.ThrowIfCancellationRequested();
         long stamp = timing is null ? 0 : Stopwatch.GetTimestamp();
         int chips = recording.Chips.Count;
         var blocks = new short[chips][];
-        var readers = new ManagedChip.Reader[chips];
+        // A clipped residual cannot prove the original waveform. Check every
+        // chip before consuming a block and re-emulate if the sum is ambiguous.
+        bool reuse = verified != null && CanReconstruct(verified, recording, cancel);
+        if (timing != null) timing.ReusedPcm = reuse;
+        var readers = reuse ? null : new ManagedChip.Reader[chips];
         for (int chip = 0; chip < chips; chip++)
         {
             blocks[chip] = new short[Step];
-            readers[chip] = new ManagedChip.Reader(recording, chip, 7, Rate);
+            if (readers != null) readers[chip] = new ManagedChip.Reader(recording, chip, 7, Rate);
         }
         if (timing is not null) timing.ChipSetupMs = Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
-        return Measure(blocks, recording.Seconds, cancel, levels, readers, samples, timing, budget);
+        return Measure(blocks, recording.Seconds, cancel, levels, readers, samples, timing, budget, reuse ? verified : null);
+    }
+
+    private static bool CanReconstruct(StemSet sound, SidRecording source, CancellationToken cancel)
+    {
+        if (sound.DisplayOnly || sound.IsLive || sound.Seconds != source.Seconds || sound.TrackCount != 4 * source.Chips.Count)
+            return false;
+        for (int first = 0; first < sound.TrackCount; first += 4)
+        {
+            cancel.ThrowIfCancellationRequested();
+            using var rest = sound.ReadTrack(first + 3);
+            if (rest.Samples.IndexOfAny(short.MinValue, short.MaxValue) >= 0) return false;
+        }
+        return true;
+    }
+
+    private static void Original(StemSet sound, int chip, int start, Span<short> target)
+    {
+        int first = chip * 4;
+        using var a = sound.ReadTrack(first);
+        using var b = sound.ReadTrack(first + 1);
+        using var c = sound.ReadTrack(first + 2);
+        using var r = sound.ReadTrack(first + 3);
+        var x = a.Samples.Slice(start, target.Length);
+        var y = b.Samples.Slice(start, target.Length);
+        var z = c.Samples.Slice(start, target.Length);
+        var residual = r.Samples.Slice(start, target.Length);
+        for (int i = 0; i < target.Length; i++)
+            target[i] = (short)(x[i] + y[i] + z[i] + residual[i]);
     }
 
     private static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration,
         CancellationToken cancel, Action<double[]>? levels, ManagedChip.Reader[]? readers, Action<short[][], int>? samples,
-        AnalysisTiming? timing = null, RenderBudget? budget = null)
+        AnalysisTiming? timing = null, RenderBudget? budget = null, StemSet? ready = null)
     {
         if (chips.Length == 0) return default;
         int count = 0, available = chips.Min(c => c.Length);
@@ -76,15 +109,29 @@ internal static class LoudnessMeter
             return false;
         }
         Func<int, bool> read = Read;
-        while (true)
+        // A single SID or a reconstructed mix has no independently runnable
+        // readers. Let one pool job yield at each block, so pressure and queued
+        // playback work take effect without a round trip to the waiting caller.
+        if (budget is not null && (ready != null || readers is { Length: 1 }))
+            RenderPool.Run(1, budget, cancel, Block);
+        else
+            while (Block(0)) { }
+
+        bool Block(int _)
         {
             cancel.ThrowIfCancellationRequested();
-            int start = readers is null ? count : 0;
+            int start = ready is null && readers is null ? count : 0;
             int length = Math.Min(available - start, Step);
             long stamp = timing is null ? 0 : Stopwatch.GetTimestamp();
-            if (readers is not null)
+            if (ready != null)
             {
-                if (budget is null && readers.Length == 1) Read(0);
+                length = Math.Min(ready.Frames - count, Step);
+                for (int chip = 0; chip < chips.Length; chip++)
+                    Original(ready, chip, count, chips[chip].AsSpan(0, length));
+            }
+            else if (readers is not null)
+            {
+                if (readers.Length == 1) Read(0);
                 else RenderPool.Run(readers.Length, budget ?? RenderPool.Default, cancel, read);
                 length = counts[0];
                 for (int chip = 1; chip < counts.Length; chip++) length = Math.Min(length, counts[chip]);
@@ -94,7 +141,7 @@ internal static class LoudnessMeter
                 timing.EmulationMs += Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
                 stamp = Stopwatch.GetTimestamp();
             }
-            if (length == 0) break;
+            if (length == 0) return false;
             samples?.Invoke(chips, length);
             if (timing is not null)
             {
@@ -125,7 +172,7 @@ internal static class LoudnessMeter
             if (timing is not null) timing.MeterMs += Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
             blocks.Add(sum / length);
             count += length;
-            if (length < Step) break;
+            return length == Step;
         }
 
         if (count == 0) return default;

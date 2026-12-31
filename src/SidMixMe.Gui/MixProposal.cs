@@ -26,6 +26,7 @@ internal sealed record PlanSummary(double Duration, int Good, int Difficult, int
 internal sealed record MixProposal(Mix Before, Mix After, PlanSummary Current, PlanSummary Proposed, List<Clip>? Order)
 {
     internal SelectedMix? Accepted { get; set; }
+    internal Mix? Timed { get; set; }
     internal static MixProposal ForSelection(Mix before, AutoMixOptions options)
     {
         var summary = PlanSummary.Of(before, options);

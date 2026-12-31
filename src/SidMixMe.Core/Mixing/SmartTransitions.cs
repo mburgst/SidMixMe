@@ -126,6 +126,23 @@ public static partial class Blend
         var saved = (old.Bpm, old.FirstBeat, next.Bpm, next.FirstBeat);
         try
         {
+            if (project.DjMix && DjMix.FindPhrases(old, next, project) is { } match)
+            {
+                (old.Bpm, next.Bpm) = (match.OutBpm, match.InBpm);
+                (old.FirstBeat, next.FirstBeat) = (old.Analysis!.FirstBeat, next.Analysis!.FirstBeat);
+                var choice = new TransitionSettings(match.Bars, TransitionShape.Mixer, TransitionTempo.Match,
+                    project.SwapBass, match.Leave, match.Enter);
+                next.Transition = choice;
+                string? result;
+                try { result = Draw(old, next, project, automatic: true); }
+                finally { next.Transition = null; }
+                if (result != null)
+                {
+                    if (next.FadeIn is { Timed: null } fade) next.FadeIn = fade with { Automatic = choice };
+                    return $"Auto · DJ · {result}";
+                }
+                (old.Bpm, old.FirstBeat, next.Bpm, next.FirstBeat) = saved;
+            }
             if (tail is not null) (old.Bpm, old.FirstBeat) = (tail.Bpm, tail.FirstBeat);
             if (head is not null) (next.Bpm, next.FirstBeat) = (head.Bpm, head.FirstBeat);
             // Some PAL drivers use 32 frames per pulse, others 24. Three

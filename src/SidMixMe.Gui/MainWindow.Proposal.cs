@@ -157,6 +157,13 @@ internal sealed partial class MainWindow
             session.Stop();
             if (await ChooseTransitions(dialog, result, false)) dialog.Close(true);
         };
+        var target = new Button { Content = "Target assistant…", IsVisible = !quick && !sort &&
+            result.After.Options!.TargetSeconds > 0 && Math.Abs(b.Duration - result.After.Options.TargetSeconds) >= 0.05 };
+        target.Click += async (_, _) =>
+        {
+            session.Stop();
+            if (await ChooseTargetEdits(dialog, result)) dialog.Close(true);
+        };
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
             Margin = new Thickness(16), Spacing = 7, Children =
@@ -168,7 +175,7 @@ internal sealed partial class MainWindow
                 new TextBlock { Text = difference.TrimStart(' ', '·'), IsVisible = difference != "", TextWrapping = TextWrapping.Wrap },
                 list,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { current, proposed, stop } },
-                status, DialogButtons(dialog, "Cancel", choose, use)
+                status, DialogButtons(dialog, "Cancel", target, choose, use)
             }
         } };
         return await dialog.ShowDialog<bool>(this);

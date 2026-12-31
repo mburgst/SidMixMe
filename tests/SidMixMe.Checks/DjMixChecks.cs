@@ -163,6 +163,91 @@ internal static class DjMixChecks
         }
         var limited = AutoMix.Build([a, Tune("fast", new(2, 2, 1), 150)], options with { MaxTempoPercent = 6 }).Clips;
         check("tempo limits still govern DJ transitions", limited[0].FadeOut?.Timed is not null && DjMix.LoopVoice(limited[0]) == 0);
+        Clip Measured(string name, bool intro, double bpm = 120)
+        {
+            var roles = new VoiceRoles(1, 1, 3);
+            var clip = Tune(name, roles, bpm);
+            var cells = new DjCell[64 * 3];
+            byte[] pulses = new byte[64];
+            for (int bar = intro ? 6 : 0; bar < 64; bar++)
+            {
+                pulses[bar] = 100;
+                cells[bar * 3] = new(0x1111, 0x4444, 1, 35);
+                cells[bar * 3 + 1] = new(0x5555, 0, 1, 60);
+                cells[bar * 3 + 2] = new(0x1111, 0, 1, 72);
+            }
+            clip.Analysis = clip.Analysis! with
+            {
+                Patterns = new(3, cells, pulses),
+                Sections = new([new(0, 128, null, 0, 0, roles) { Energy = 0.7 }])
+            };
+            return clip;
+        }
+        var groove = Measured("groove", false);
+        var pickup = Measured("pickup", true);
+        pickup.FirstBeat = 0.15; // A saved automatic estimate, superseded by full measurement.
+        var matched = new Mix { Clips = AutoMix.Build([groove, pickup], options).Clips };
+        var source = matched.Clips[0];
+        var target = matched.Clips[1];
+        check("bar evidence avoids the empty intro and rescues a long mix across uncertain short sections",
+            target.FadeIn is { Timed: null, Automatic.Bars: 16 } && target.In >= 12 &&
+            target.FirstBeat == 0.15 && target.In % 2 == 0 &&
+            Math.Abs(MixPlan.EndOf(source) - target.Start - 32) < 1e-6);
+        check("a measured answer exchanges space with the incoming lead and both loops survive reload",
+            DjMix.LoopVoices(Mix.FromJson(matched.ToJson()).Clips[0]).SequenceEqual([1, 2]) &&
+            source.Tracks[1].Volume.At(source.Out - 22) > 0.6 && target.Tracks[2].Volume.At(target.In + 10) < 0.2 &&
+            source.Tracks[1].Volume.At(source.Out - 18) == 0 && target.Tracks[2].Volume.At(target.In + 14) == 1);
+        Blend.All(matched, new BlendOptions());
+        check("changing mode clears both generated loops and all answer points",
+            matched.Clips.All(t => t.Tracks.All(v => v.Loop == null && v.Volume.IsEmpty)));
+        pickup.Cues.Add(6);
+        check("a saved cue prevents the phrase search from replacing a deliberate pickup",
+            DjMix.FindPhrases(groove, pickup, options.Blend) == null);
+        pickup.Cues.Clear();
+        pickup.GridByHand = true;
+        check("bar evidence never overrides a manual grid or forces a tempo beyond the limit",
+            DjMix.FindPhrases(groove, pickup, options.Blend) == null &&
+            DjMix.FindPhrases(groove, Measured("fast", false, 150), options.Blend with { MaxTempoPercent = 6 }) == null);
+        pickup.GridByHand = false;
+        pickup.MustPlay = [new(0, 8)];
+        check("phrase selection cannot trim away a protected opening",
+            DjMix.FindPhrases(groove, pickup, options.Blend) == null);
+        pickup.MustPlay = null;
+        var breakAfter = Measured("break after overlap", false);
+        var grooveMap = breakAfter.Analysis!.Patterns!;
+        for (int bar = 16; bar < 18; bar++)
+        {
+            grooveMap.Cells[bar * 3 + 1] = default;
+            grooveMap.Cells[bar * 3 + 2] = default;
+        }
+        check("a steady solo just after the fade moves the entry to a fuller landing",
+            DjMix.FindPhrases(groove, breakAfter, options.Blend) is { Enter: > 0, Bars: 16 });
+        var busy = Measured("noise plus bass", false);
+        var data = busy.Analysis!.Patterns!;
+        for (int bar = 0; bar < data.Pulse.Length; bar++)
+        {
+            data.Cells[bar * 3] = new(0xffff, 0xffff, 1, 33);
+            data.Cells[bar * 3 + 1] = new(0x5555, 0, 1, 39);
+        }
+        var layered = AutoMix.Build([busy, pickup], options).Clips[0];
+        check("the low register of a rapid noise part does not push a separate bass off its fader",
+            layered.Tracks[1].Volume.At(layered.Out - 20) == 1 &&
+            layered.Tracks[1].Volume.At(layered.Out - 12) == 0 &&
+            layered.Tracks[0].Volume.At(layered.Out - 12) == 1);
+        var donor = Measured("drums after intro", true);
+        var host = Measured("host", false);
+        foreach (var clip in new[] { host, donor })
+            clip.Analysis = clip.Analysis! with { Sections = new([new(0, 128, 120, 0, 1, new(1, 2, 3)) { Energy = 0.7 }]) };
+        for (int bar = 6; bar < 64; bar++)
+            donor.Analysis!.Patterns!.Cells[bar * 3 + 1] = new(0x1111, 0x1111, 0, 0);
+        var automatic = AutoMix.Build([host, donor], options).Clips;
+        check("lane three takes a repeating drum bar past the donor's silent pickup",
+            automatic.Any(sample => sample.Sample is not null && sample.File == donor.File &&
+                sample.In >= 12 && sample.Tracks[1].Loop != null));
+        var irregular = Measured("irregular", false);
+        irregular.Analysis = irregular.Analysis! with { Patterns = new(3, new DjCell[192], new byte[64]) };
+        check("weak bar evidence plus an uncertain section stays a timed fade",
+            AutoMix.Build([irregular, pickup], options).Clips[0].FadeOut?.Timed != null);
         check("legacy modes do not insert voice loops", new[] { new AutoMixOptions(), new(MedianTempo: true), new(SmartTransitions: true) }
             .All(mode => AutoMix.Build(input, mode).Clips.All(t => DjMix.LoopVoice(t) == 0)));
     }

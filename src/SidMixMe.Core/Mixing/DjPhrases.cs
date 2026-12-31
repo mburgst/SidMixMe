@@ -1,0 +1,185 @@
+using System.Numerics;
+using SidMixMe.Sid;
+
+namespace SidMixMe.Mixing;
+
+internal static partial class DjMix
+{
+    internal sealed record Match(int Bars, double Leave, double Enter, double OutBpm, double InBpm);
+    private readonly record struct Candidate(double At, double Score, ushort Notes);
+
+    // Stay on the original downbeats. The short section scan may have picked a
+    // different subdivision, so verify the gates throughout each proposed overlap.
+    internal static Match? FindPhrases(Clip old, Clip next, BlendOptions options)
+    {
+        static bool Ready(Clip c) => c is { GridByHand: false, GridAnchors: null or { Length: 0 },
+            Loop: null, SpeedByHand: false, RoleMap: not { Active: true } } &&
+            c.Analysis is { Patterns: not null, Sections: not null, Bpm: > 0, Confidence: >= 0.6 } &&
+            !c.Tracks.Any(t => t.Loop is not null);
+        if (options.Bars < 4 || !Ready(old) || !Ready(next) ||
+            old.TransitionCue(false, old.In, old.Out, (old.In + old.Out) / 2) != null ||
+            next.TransitionCue(true, next.In, next.Out, (next.In + next.Out) / 2) != null) return null;
+        double a = old.Analysis!.Bpm!.Value, b = next.Analysis!.Bpm!.Value;
+        // For a near match, require two adjacent sections confirming the
+        // alternative pulse in the tune itself before regrouping its beats.
+        static bool Alternate(Clip c, double target)
+        {
+            int run = 0;
+            foreach (var part in c.Analysis!.Sections!.Items)
+            {
+                if (!part.Stable || Math.Abs(part.Bpm!.Value / target - 1) > 0.005) run = 0;
+                else if (++run >= 2) return true;
+            }
+            return false;
+        }
+        double grouping = Math.Abs(Math.Max(a, b) / Math.Min(a, b) * 0.75 - 1);
+        if (grouping < 0.002 || grouping < 0.09 && Alternate(a < b ? old : next, Math.Min(a, b) * 4 / 3))
+        {
+            if (a < b) a *= 4.0 / 3;
+            else b *= 4.0 / 3;
+        }
+        double ratio = Beats.Fold(a / b);
+        double cap = old.EffectiveTempoLimit(options.MaxTempoPercent);
+        double other = next.EffectiveTempoLimit(options.MaxTempoPercent);
+        if (ratio * (1 - cap) > 1 + other || 1 - other > ratio * (1 + cap)) return null;
+        double gap = Math.Abs(Math.Log2(ratio));
+        // Permit the wider double-time glide only with two well-supported
+        // phrases and room for a gradual change. Respect per-tune protection.
+        if (gap > 0.33 || gap > 0.24 && (options.Bars < 12 || a / b is >= 0.71 and <= 1.41)) return null;
+        Match? best = null;
+        double score = double.NegativeInfinity;
+        for (int bars = options.Bars; bars >= (gap > 0.24 ? 12 : 4); bars -= 4)
+        {
+            double span = bars * 240 / a;
+            var leaving = Candidates(old, false, span).OrderByDescending(x => x.Score).Take(8).ToArray();
+            if (leaving.Length == 0) continue;
+            var entering = Candidates(next, true, span * ratio).OrderByDescending(x => x.Score).Take(8);
+            foreach (var right in entering)
+            foreach (var left in leaving)
+            {
+                double fit = Math.Abs(old.Semitones - next.Semitones) < 0.1 && (left.Notes & right.Notes) != 0 ? 0.45 : 0;
+                double value = left.Score + right.Score + fit + 0.13 * bars - 0.15 * Math.Max(0, span - 31);
+                if (value <= score) continue;
+                best = new(bars, left.At, right.At, a, b);
+                score = value;
+            }
+        }
+        return best;
+    }
+
+    private static IEnumerable<Candidate> Candidates(Clip clip, bool incoming, double span)
+    {
+        var grid = clip.Analysis!.Patterns!;
+        double period = 240 / clip.Analysis.Bpm!.Value;
+        double origin = clip.Analysis.FirstBeat;
+        double low = incoming ? clip.In : Math.Max(clip.LastHighlight,
+            Math.Max((clip.In + clip.Out) / 2, clip.FadeIn?.Tempo?.To ?? clip.FadeIn?.To ?? clip.In));
+        double high = incoming ? Math.Min(clip.FirstHighlight, clip.FadeOut?.Tempo?.From ?? clip.FadeOut?.From ?? clip.Out) : clip.Out;
+        double margin = (clip.Out - clip.In) * (incoming ? 0.20 : 0.15);
+        int count = (int)Math.Ceiling(span / period - 1e-6);
+        double earliest = incoming ? low : Math.Max(low, high - span - margin);
+        int first = Math.Max(0, (int)Math.Ceiling((earliest - origin) / period - 1e-6));
+        for (int index = first; index + count <= grid.Pulse.Length; index++)
+        {
+            double at = origin + index * period;
+            double trim = incoming ? at - low : high - at - span;
+            if (at + span > high + 1e-6 || incoming && (trim > margin || at + 2 * span > clip.Out)) break;
+            if (trim < -1e-6 || trim > margin || at < low || count < 2) continue;
+            int total = 0, weak = 0;
+            for (int j = index; j < index + count; j++)
+            {
+                total += grid.Pulse[j];
+                if (grid.Pulse[j] < 45) weak++;
+            }
+            if (weak * 5 > count || total < count * 56 || grid.Pulse[index] < 45) continue;
+            var roles = Roles(clip, at + period / 2);
+            if (roles is null) continue;
+            var bass = grid.Cell(index, roles.Bass);
+            var drums = grid.Cell(index, roles.Drums);
+            var lead = grid.Cell(index, roles.Melody);
+            var part = clip.Analysis.Sections?.At(at + period / 2);
+            double score = total / (100.0 * count) - trim / Math.Max(1, margin) * 0.55;
+            if (index % 4 == 0) score += 0.35;
+            if (part?.Kind is SectionKind.Intro or SectionKind.Outro or SectionKind.Break) score -= 0.75;
+            if (incoming)
+            {
+                if (lead.Hits == 0 && lead.Notes == 0) continue;
+                // Give the new lead room, but ensure there is a rhythm at handover.
+                var takeover = grid.Cell(index + count / 2, roles.Bass);
+                score += Math.Min(1, lead.Hits / 4.0) + Math.Min(1, takeover.Hits / 4.0);
+                if (bass.Hits < 2 && takeover.Hits >= 4) score += 0.35;
+                if (takeover.Hits == 0 && takeover.Notes == 0) continue;
+                // A strong handover can still land directly in a breakdown.
+                // Prefer a different entry if only one voice keeps playing.
+                if (index + count + 1 < grid.Pulse.Length && at + span + 2 * period <= high)
+                {
+                    int moving = 0;
+                    for (int v = 1; v <= grid.Voices; v++)
+                        if (grid.Cell(index + count, v).Hits + grid.Cell(index + count + 1, v).Hits >= 2)
+                            moving++;
+                    if (moving < 2) score -= 2;
+                }
+            }
+            else
+            {
+                if (drums.Hits < 2 && bass.Hits < 2) continue;
+                score += Math.Min(1, drums.Hits / 6.0) + Math.Min(1, bass.Hits / 4.0);
+                score += drums.Similarity(grid.Cell(index + 1, roles.Drums));
+                score += 0.5 * bass.Similarity(grid.Cell(index + 1, roles.Bass));
+                if (BitOperations.PopCount(bass.Notes) == 1) score += 0.4;
+            }
+            yield return new(at, score, incoming ? lead.Notes : bass.Notes);
+        }
+    }
+
+    // A rapid noise part may have a low pitch register between attacks.
+    // A separate low, articulated part should still carry the bass fader.
+    private static VoiceRoles SeparateBass(Clip clip, VoiceRoles roles, double at)
+    {
+        if (roles.Bass != roles.Drums || clip.RoleMap is { Edited: true } || clip.GridByHand ||
+            clip.GridAnchors is { Length: > 0 } || clip.Analysis is not { Patterns: { } grid, Bpm: > 0 } a) return roles;
+        double position = (at - a.FirstBeat) * a.Bpm.Value / 240;
+        int index = (int)Math.Round(position);
+        if (Math.Abs(position - index) > 0.02 || BitOperations.PopCount(grid.Cell(index, roles.Drums).Noise) < 12)
+            return roles;
+        int lowest = 48;
+        for (int v = 1; v <= grid.Voices; v++)
+        {
+            if (v == roles.Drums || v == roles.Melody || TrackIndex(v) >= clip.Tracks.Count ||
+                clip.Tracks[TrackIndex(v)] is not { Mute: false, Gain: > 0, Loop: null }) continue;
+            var part = grid.Cell(index, v);
+            if (part.Height == 0 || part.Height >= lowest || part.Notes == 0 || part.Hits < 3) continue;
+            lowest = part.Height;
+            roles = roles with { Bass = v };
+        }
+        return roles;
+    }
+
+    // Keep an independent bass under drums, or let a recurring upper figure
+    // answer the new lead when bass and drums share a channel.
+    private static int CounterVoice(Clip clip, VoiceRoles roles, int rhythm, double start, double bar)
+    {
+        if (clip.GridByHand || clip.GridAnchors is { Length: > 0 } || clip.RoleMap is { Active: true } ||
+            clip.Analysis is not { Patterns: { } grid, Bpm: > 0 } a) return 0;
+        double period = 240 / a.Bpm.Value;
+        double first = (start - a.FirstBeat) / period;
+        int index = (int)Math.Round(first);
+        if (Math.Abs(first - index) > 0.02 || Math.Abs(bar / period - 1) > 0.01 && Math.Abs(bar / period - 0.75) > 0.01)
+            return 0;
+        int best = 0;
+        double score = 0;
+        for (int i = 0; i < clip.Tracks.Count; i++)
+        {
+            int v = Voice(i);
+            if (v == 0 || v == rhythm || rhythm != roles.Bass && v != roles.Bass ||
+                clip.Tracks[i] is not { Mute: false, Gain: > 0, Loop: null }) continue;
+            var cell = grid.Cell(index, v);
+            double repeat = cell.Similarity(grid.Cell(index + 1, v));
+            if (cell.Hits < 2 || repeat < 0.45 ||
+                v != roles.Bass && cell.Height is > 0 and < 48) continue;
+            double value = repeat + Math.Min(1, cell.Hits / 8.0) + (v != roles.Melody ? 0.25 : 0);
+            if (value > score) (score, best) = (value, v);
+        }
+        return best;
+    }
+}

@@ -69,7 +69,9 @@ internal static partial class DjMix
                         if (sample.File == deck.File && sample.Song == deck.Song && original.Voice == number &&
                             Math.Abs(at - sample.In) < 1e-6 && Math.Abs(original.Length - pick.Period) < 1e-6 &&
                             original.Plays == plays) continue;
-                        var rank = (pick.Score - i * 0.1, -order++);
+                        double fit = SampleFit(pick, Signature(deck, at, number));
+                        if (!double.IsFinite(fit)) continue;
+                        var rank = (pick.Score + fit - i * 0.1, -order++);
                         if (candidates.Count == cap)
                         {
                             candidates.TryPeek(out _, out var minimum);

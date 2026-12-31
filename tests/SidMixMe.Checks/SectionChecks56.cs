@@ -31,6 +31,14 @@ internal static class SectionChecks56
             CpuHz = cpu, Chips = [SidModel.Mos8580], Writes = [.. writes], StartCycle = 0, EndCycle = 36L * cpu
         };
         var parts = TuneAnalysis.AnalyseSections(recording, 0, default);
+        var patterns = DjPatterns.Measure(recording, new TuneAnalysis(120, 0, "C", 0), default)!;
+        check("bar analysis separates pitched gates from noise and leaves the silent tail empty",
+            patterns.Valid && patterns.Pulse.Length == 18 && patterns.Pulse[0] == 100 &&
+            patterns.Cell(0, 1) is { Hits: 4, Noise: 0, Notes: > 0 } &&
+            patterns.Cell(0, 3) is { Hits: 4, Noise: > 0, Notes: 0 } &&
+            patterns.Cell(0, 1).Height < patterns.Cell(0, 2).Height &&
+            patterns.Cell(0, 1).Similarity(patterns.Cell(1, 1)) == 1 &&
+            patterns.Pulse.Skip(12).All(p => p == 0) && patterns.Cell(17, 1) == default);
         var first = parts.Items[0];
         var second = parts.Items[1];
         VoiceChecks511.Run(check, parts);

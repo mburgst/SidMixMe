@@ -12,11 +12,10 @@ internal static partial class DjMix
     private static int Voice(int track) => track % Clip.TracksPerChip == 3 ? 0 : track - track / Clip.TracksPerChip + 1;
     private static int TrackIndex(int voice) => voice - 1 + (voice - 1) / 3;
 
-    internal static int LoopVoice(Clip clip)
-    {
-        int index = clip.Tracks.FindIndex(t => t.Loop is { Dj: true });
-        return index < 0 ? 0 : Voice(index);
-    }
+    internal static IEnumerable<int> LoopVoices(Clip clip) => clip.Tracks.Index()
+        .Where(t => t.Item.Loop is { Dj: true }).Select(t => Voice(t.Index));
+
+    internal static int LoopVoice(Clip clip) => LoopVoices(clip).FirstOrDefault();
 
     private static VoiceRoles? Roles(Clip clip, double at)
     {
@@ -47,6 +46,8 @@ internal static partial class DjMix
         var outgoing = Roles(old, start + bar / 2);
         var incoming = Roles(next, anchor + entryBar / 2);
         if (outgoing is null || incoming is null || bar <= 0.01 || entryBar <= 0.01) return false;
+        outgoing = SeparateBass(old, outgoing, start);
+        incoming = SeparateBass(next, incoming, anchor);
         int rhythm = outgoing.Drums == outgoing.Melody ? outgoing.Bass : outgoing.Drums;
         var track = old.Tracks[TrackIndex(rhythm)];
         if (track.Loop is not null) return false;
@@ -59,6 +60,10 @@ internal static partial class DjMix
         // pattern run for two bars before repeating it.
         int loopBars = harmonic && !shared && bars >= 8 ? 2 : 1;
         track.Loop = new VoiceLoop(start, start + bar * loopBars, end) { CrossfadeMs = 4, Dj = true };
+        int counter = bars >= 8 ? CounterVoice(old, outgoing, rhythm, start, bar) : 0;
+        if (counter > 0)
+            old.Tracks[TrackIndex(counter)].Loop = new VoiceLoop(start, start + bar, end) { CrossfadeMs = 4, Dj = true };
+        bool answer = counter > 0 && counter != outgoing.Bass;
 
         var exit = new Phrase(start, end, DjSide.Exit);
         var entry = new Phrase(anchor, nextEnd, DjSide.Entry);
@@ -83,6 +88,12 @@ internal static partial class DjMix
                 exit.Switch(fader, 0.75, 1, 0);
                 if (bars >= 4) exit.Pulse(fader, 0.875, 0.9375, 0.65);
             }
+            else if (v == counter && answer)
+            {
+                exit.Line(fader, (0, 1), (0.125, 0));
+                exit.Pulse(fader, 0.25, 0.375, harmonic ? 0.85 : 0.67);
+                if (harmonic) exit.Pulse(fader, 0.625, 0.75, 0.52);
+            }
             else if (v == outgoing.Melody)
             {
                 exit.Line(fader, (0, 1), (0.125, 0));
@@ -106,11 +117,16 @@ internal static partial class DjMix
             }
             else if (v == incoming.Melody)
             {
-                entry.Line(fader, (0, 0), (0.125, harmonic ? 1 : 0.65));
-                if (harmonic && bars >= 4)
+                entry.Line(fader, (0, 0), (0.125, harmonic || answer ? 1 : 0.65));
+                if (answer || harmonic && bars >= 4)
                 {
                     entry.Switch(fader, 0.25, 1, 0.18);
                     entry.Switch(fader, 0.375, 0.18, 1);
+                    if (answer && harmonic)
+                    {
+                        entry.Switch(fader, 0.625, 1, 0.42);
+                        entry.Switch(fader, 0.75, 0.42, 1);
+                    }
                 }
                 else entry.Line(fader, (0.5, 1));
             }

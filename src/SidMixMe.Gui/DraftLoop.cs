@@ -44,11 +44,13 @@ internal sealed class DraftLoop : IDisposable
     internal bool Ready => _pass is not null;
     public bool Active => _timer.IsEnabled;
     public Action<string>? Status { get; set; }
+    internal Action<Mix?>? Heard { get; set; }
+    internal bool Alternating => _other != null;
 
     public DraftLoop(MixDocument document)
     {
         _document = document;
-        _timer.Tick += (_, _) => Refresh();
+        _timer.Tick += (_, _) => { Refresh(); Heard?.Invoke(HeardMix); };
     }
 
     public void Start(Mix mix, double from, double to, BeatClick? click = null)
@@ -186,6 +188,7 @@ internal sealed class DraftLoop : IDisposable
         _pass = null;
         _document.Stems.HoldPreview(this, null);
         Status?.Invoke("");
+        Heard?.Invoke(null);
     }
 
     public void Dispose()

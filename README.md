@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.12**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.13**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -124,6 +124,12 @@ tune. Press **Add range** for each highlight, then **Apply**. Overlaps merge.
 Automatic cuts, crossfades and new DJ layers avoid these ranges. A highlight
 can override a time limit. Check the duration in the preview if the mix runs
 long, or resolve an incompatible locked trim before updating.
+
+In **Move** mode, Alt-drag across a tune header to draw a Must Play range.
+Drag the gold bracket to move it or either end to resize it. Use beat snapping,
+hold Ctrl for bars or Shift for free placement. Esc cancels the gesture.
+Click the bracket to loop the range. Red indicates a trim, fade or DJ layer
+over the protected notes. Edits also update the linked setlist entry.
 
 ### Find a tune
 
@@ -285,6 +291,14 @@ and can end the last automatic tune on a nearby beat. Individual lengths, whole
 tunes and locked material take priority. If the set is too short, add more tunes
 or raise the per-tune limit. If it is too long, check individual overrides and locks.
 
+If the preview misses the target, open **Target assistant…**. Each option shows
+its effect in seconds. Try a shorter intro or outro, remove a repeat, extend a
+crossfade or add a repeated phrase on the beat grid. **Suggest** selects a
+combination. **Clear all** lets you start manually. Selecting a different edit
+on the same tune replaces the first. Compare A and B before **Apply mix**.
+The assistant leaves manual edits, locks and hosts of DJ samples in place.
+If no safe change gets closer, the original preview remains available.
+
 ### Update an existing mix
 
 Right-click **Undo** or **Redo**, or press **Ctrl+H**, to browse named steps
@@ -405,14 +419,20 @@ only that sample. **Regenerate** looks for a fresh alternative.
 
 Choose **DJ Mix** to combine individual SID voices. Start with **16 bars** and
 **Swap bass** under **Options…**, then choose **Make the mix** or **Blend all**.
-Use **Transitions** (Ctrl+T) to find the looped voice and audition each pair.
-You can edit its loop and volume points directly on the timeline.
+Use **Transitions** (Ctrl+T) to find the looped voices and audition each pair.
+You can edit their loops and volume points directly on the timeline.
 
-DJ Mix includes smart transitions. It looks for a steady phrase, repeats a
-bar or two of drums or bass and brings in the next lead over that loop. With
+DJ Mix checks gate attacks, noise bursts and sustained pitches for each
+oscillator on the beat grid. It compares several entry and exit points,
+preferring repeating rhythms, a clear incoming lead and a bass part ready
+for the handover. This can move the start past a sparse intro. Set a Mix In
+or Mix Out cue to keep a particular entry or exit.
+
+The old groove can carry a second loop when another oscillator repeats its
+rhythm across bars. An upper voice can answer the incoming lead. With
 separate drums, the bass can change hands first. When bass and drums share
 one oscillator, short filtered hits bring the old rhythm back after the swap.
-Compatible keys allow the two leads to answer each other. When three beats
+Compatible keys allow a longer exchange. When three beats
 of one tune fit four of the other, the loop can follow that shared pulse.
 
 The bar setting is a maximum. An uncertain grid or incompatible tempo limits
@@ -435,6 +455,19 @@ voice was found, right-click the sample and choose **Layer over original**
 or **Duck original** to change how the two play together. Mute the sample to
 hear the untouched main part. You can also edit its loop, level and envelope.
 Playback and export use the same settings.
+
+Open **Options… → Sample library…**. Choose **Save voice…** to bookmark a
+passage in one SID voice. Give it a name, category, rating or favourite star.
+The library stores local references, so keep the SID files available.
+Select a host tune, then compare **Solo**, **At BPM** and **In mix**. **At BPM**
+plays the isolated voice at the playhead's current tempo. Choose the number
+of passes and use **Insert at playhead** or drag the sample onto the timeline.
+Listen to lane 3 and use Undo to reverse the insertion.
+
+Enable **Include library in DJ Mix** to let automatic plans borrow saved samples.
+Choose **Subtle**, **Balanced** or **Creative** and a minimum gap in seconds.
+The planner checks rhythm, pitch and overlapping melodic parts, and favours
+variety. It can leave a passage alone when no candidate fits.
 
 **Update mix** and **Blend all** refresh automatic samples and keep edited
 or locked ones. Applying **Glide** or **Median** removes untouched samples.
@@ -599,6 +632,11 @@ frequencies and **Echo Out** lets the previous tune trail away. The scores
 describe timing, key, level and overlap. Two styles can have the same score
 and sound very different.
 
+Search the command palette for **DJ transition assistant** to jump to a
+nearby pair. Suitable tunes can also offer drum loops, a bass handover,
+a double loop or a filter sweep. Check the voices, length, score and warnings.
+**Lock after applying** protects the handover. Undo reverts both changes.
+
 Choose **Loop** and switch rows to compare. Press A for the original or
 B for the last alternative. A short crossfade preserves playback as the
 position switches by beat, or by relative loop position without a grid.
@@ -606,6 +644,10 @@ With a grid you can switch automatically every 2, 4, 8, 16 or 32 bars. **Match l
 adjusts only the preview, using a short excerpt near the handover. The
 same controls are available in the transition editor. **Apply** commits one edit.
 **Find bridge…** is available for adjacent linked tunes in setlist order.
+
+The sample, selective transition, automation, tempo and variant previews
+also offer manual A/B, switches every 2, 4, 8 or 16 bars and **Match level**.
+When either side lacks a beat grid, use manual comparison.
 It opens the two-sided bridge search. A chosen bridge goes into the setlist
 first. Restore project defaults on a custom handover before splitting the pair.
 
@@ -757,6 +799,11 @@ beyond the final audio block and limiter lookahead are skipped for that range.
 **Export…** or press Ctrl+Shift+E to reopen the queue. Select a job to review
 progress, estimated time left and stage timings. **Pause** and **Resume** keep
 the current export in memory. Rendering shared with playback may continue.
+For a waiting job, **Up** and **Down** move it one place and **Run next**
+puts it first in line. The current render keeps running. The queue remembers
+the order across restarts. Remaining time uses recent completed exports
+and current progress. Space checks account for pending outputs on each drive
+and show when temporary recovery storage is limited.
 **Retry** uses the original snapshot after a failed or cancelled export. Keep the
 source files in place. Choose **Save queue and quit** to keep unfinished jobs.
 On the next start, including after an interruption, choose **Restore** for one job
@@ -981,14 +1028,14 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.9, 0.5.10, 0.5.11 and the chosen revision on the same Linux runner.
-The four runs per revision rotate their order. The job compares decoded
+to time 0.5.11, 0.5.12 and the chosen revision on the same Linux runner.
+The six runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports
 register recording, arrangement, emulation, interpolation and effect
 timings separately from the end-to-end export.
-Use `--analysis-benchmark` for the individual stages, `--range-benchmark`
-for a five-minute tail after restarting the renderer, and
+Use `--analysis-benchmark` to compare fresh emulation with verified PCM reuse,
+`--range-benchmark` for the final five minutes of a one-hour DJ mix after restart, and
 `--browser-benchmark` for 100,000 synthetic candidates with concurrent
 library updates and device-free audio rendering.
 The separate index benchmark times opening and filtering a generated

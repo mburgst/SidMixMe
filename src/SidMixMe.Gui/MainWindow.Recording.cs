@@ -53,6 +53,7 @@ internal sealed partial class MainWindow
         var heightUp = new Button { Content = "+", Name = "TakeRaise" };
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(33) };
         using var session = new DraftLoop(_document);
+        var compare = new PreviewSwitch(session);
         var monitor = _document.Monitor;
         CancellationTokenSource? preparation = null;
         Player.PreviewPass? pass = null;
@@ -63,7 +64,7 @@ internal sealed partial class MainWindow
         TimeMap map = new(draft.Speed, draft.Tempo);
         ClipSound[] sounds = [];
         double from = 0, to = 0, first = 0, last = 0, position = 0;
-        bool moving = false, dirty = false, adjusting = false, recording = false, compareB = false, blocked = false;
+        bool moving = false, dirty = false, adjusting = false, recording = false, blocked = false;
         PatternLane Lane() => (PatternLane)Math.Clamp(lane.SelectedIndex, 0, (int)PatternLane.Voices);
         int Track() => lane.SelectedIndex < 6 ? -1 : voices[lane.SelectedIndex - 6];
         RecordMode Mode() => (RecordMode)mode.SelectedIndex;
@@ -91,7 +92,7 @@ internal sealed partial class MainWindow
         void SetOptions(bool enabled)
         {
             graph.IsEnabled = left.IsEnabled = right.IsEnabled = mode.IsEnabled = all.IsEnabled = enabled;
-            original.IsEnabled = enabled;
+            original.IsEnabled = compare.Controls.IsEnabled = enabled;
             stop.IsEnabled = !enabled || session.Active;
         }
         bool Protected(CurveSelection area) => Lane() == PatternLane.Tempo && (clip.ProtectTempo ||
@@ -153,24 +154,25 @@ internal sealed partial class MainWindow
         void Hear(bool b)
         {
             if (recording) return;
-            compareB = b;
             var sample = clip.Copy();
-            if (b) Target(sample).Points = [.. graph.Draft.Points];
+            Target(sample).Points = [.. graph.Draft.Points];
             var preview = new Mix { Gain = _document.Mix.Gain,
                 Clips = [.. _document.Mix.Clips.Select(c => c == clip ? sample : c)] };
             double a = graph.Selection.From, z = graph.Selection.To;
             if (z - a < 0.2) { a = Math.Max(clip.In, a - 2); z = Math.Min(clip.Out, z + 2); }
-            session.Compare(preview, MixDocument.PlaceOf(sample, a), MixDocument.PlaceOf(sample, z), sample, false);
+            PreviewSwitch.Region Region(Mix mix, Clip target)
+                => new(mix, MixDocument.PlaceOf(target, a), MixDocument.PlaceOf(target, z), target);
+            compare.Play(b, Region(_document.Mix, clip), edited.IsEnabled ? Region(preview, sample) : null);
             stop.IsEnabled = session.Active;
         }
         session.Status = message =>
         {
-            if (message.Length > 0) status.Text = (compareB ? "B · " : "A · ") + message;
+            if (message.Length > 0) status.Text = message;
             stop.IsEnabled = session.Active || recording;
         };
         void UpdateAudition()
         {
-            if (session.Active) Hear(compareB);
+            if (session.Active) Hear(edited.IsEnabled && compare.HearingB);
         }
         void RangeChanged()
         {
@@ -389,7 +391,7 @@ internal sealed partial class MainWindow
                 Row(lane, mode, selection), info, graph,
                 Row(Label("Punch in"), left, Label("Out"), right, all, points),
                 Row(Label("Time"), widthDown, widthUp, Label("Level"), heightDown, heightUp, snap, smooth, keep),
-                Row(slider, readout), status,
+                Row(slider, readout), compare.Controls, status,
                 DialogButtons(dialog, "Cancel", original, edited, start, stop, undo, apply)
             }
         } };

@@ -84,8 +84,7 @@ internal sealed partial class MainWindow
         stop.Click += (_, _) => session.Stop();
         apply.Click += (_, _) =>
         {
-            if (_document.Mix.Setlist.Contains(tune) && !(tune.MustPlay ?? []).SequenceEqual(parts))
-                _document.Edit(() => tune.MustPlay = parts.Length == 0 ? null : parts, "Must Play");
+            _document.UpdateHighlights(tune, parts);
             dialog.Close();
         };
         Refresh(0);
@@ -94,7 +93,7 @@ internal sealed partial class MainWindow
             Margin = new Thickness(16), Spacing = 9, Children =
             {
                 new TextBlock { Text = $"{tune.Title}   ·   {RangeTime(tune.Length)}", TextTrimming = TextTrimming.CharacterEllipsis, FontWeight = FontWeight.SemiBold },
-                new TextBlock { Text = "Enter original tune times (m:ss). Add each range to keep it clear of automatic cuts and crossfades, even if the mix runs longer.", TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "Enter original tune times (m:ss). Alt-drag on a timeline header in Move mode to mark a passage. Red indicates a conflict with a fade, trim or DJ sample.", TextWrapping = TextWrapping.Wrap },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children =
                     { new TextBlock { Text = "From", VerticalAlignment = VerticalAlignment.Center }, from,
                       new TextBlock { Text = "To", VerticalAlignment = VerticalAlignment.Center }, to, add } },

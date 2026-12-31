@@ -46,8 +46,14 @@ public static class MixExport
         if (range is null) return [.. mix.Clips];
         double length = AutoMix.Duration(mix.Clips);
         long end = ExportWindow.Of(length, range).RenderEnd(length) + Limiter.Delay;
-        return [.. mix.Clips.Where(c => Math.Ceiling(c.Start * Player.SampleRate) < end)];
+        bool BeforeEnd(Clip c) => Math.Ceiling(c.Start * Player.SampleRate) < end;
+        // A later insert can change the host's envelope before the insert starts.
+        var hosts = mix.Clips.Where(c => c.Sample is null && BeforeEnd(c)).Select(c => c.Id).ToHashSet();
+        return [.. mix.Clips.Where(c => BeforeEnd(c) || Ducks(c, hosts))];
     }
+
+    private static bool Ducks(Clip c, HashSet<string> hosts) =>
+        c.Sample is { Layer: false, HostVoice: >= 1 and <= 9 } link && hosts.Contains(link.HostId);
 
     private static async Task<(MixPlan Plan, ClipSound[] Sounds, Dictionary<string, string> Sources, ExportReuse Reuse)> Prepare(
         Mix mix, StemService stems, MixRange? range, Action<double> progress, CancellationToken cancel,
@@ -58,16 +64,22 @@ public static class MixExport
         ExportReuse? reuse = null;
         bool[]? Select(string?[] arranged)
         {
-            // Voice replacement depends on the rendered sample channels. If that
-            // routing is present, build the full ducked plan before probing the cache.
-            if (range is null || required.Any(c => c.Sample is not null)) return null;
+            // Hash the unmodified clips for both full and sparse renders. The plan
+            // applies voice replacement later, after the tracks have been opened.
             bool solo = mix.Clips.Any(c => c.Solo);
             bool Audible(Clip c) => !c.Mute && (!solo || c.Solo);
             reuse = new ExportReuse(stems, mix.Gain,
                 [.. required.Index().Where(p => Audible(p.Item)).Select(p => (p.Item, arranged[p.Index]))], identities);
+            if (!excerptOnly || range is null) return null;
             long start = reuse.Pin(ExportWindow.Of(AutoMix.Duration(mix.Clips), range).Start);
             if (start == 0) return null;
-            return [.. required.Select(c => Audible(c) && MixPlan.LastFrameExclusive(c) > start)];
+            bool[] selected = [.. required.Select(c => Audible(c) && MixPlan.LastFrameExclusive(c) > start)];
+            // Replay every insert that constructs the remaining hosts' envelopes,
+            // including ones whose own audio ended before the checkpoint.
+            var hosts = required.Where((c, i) => selected[i] && c.Sample is null).Select(c => c.Id).ToHashSet();
+            for (int i = 0; i < required.Length; i++)
+                if (Audible(required[i]) && Ducks(required[i], hosts)) selected[i] = true;
+            return selected;
         }
         ClipSound[] sounds = await stems.FinalSounds(required, progress, cancel, current =>
         {
@@ -76,7 +88,7 @@ public static class MixExport
                 throw new IOException("A SID changed after the project check. Repair the project or restore the original SID.");
             job?.VerifySources(current);
             identities = current;
-        }, excerptOnly && range is not null ? Select : null).ConfigureAwait(false);
+        }, Select).ConfigureAwait(false);
         // Keep the full project length and global solo rules even if no SID plays in this range.
         int index = 0;
         var plan = MixPlan.Create(mix, c => index < required.Length && c == required[index]

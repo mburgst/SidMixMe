@@ -40,7 +40,7 @@ public sealed class TuneFacts : IDisposable
     private readonly ConcurrentDictionary<string, Songs> _songs = new();
     private readonly Func<byte[], int, double> _length;
     private readonly StemService _stems;
-    private readonly SemaphoreSlim _details = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 2));
+    private readonly SemaphoreSlim _details = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
     private readonly CancellationTokenSource _stop;
     private readonly AutoResetEvent _wake = new(false);
     private readonly Thread _thread;
@@ -219,7 +219,23 @@ public sealed class TuneFacts : IDisposable
             await _details.WaitAsync(_stop.Token).ConfigureAwait(false);
             // Share the adaptive playback budget with stem renders. The pool
             // re-evaluates it every 100 ms of emulated audio, even mid-tune.
-            try { return beat.Measure(source.With(sound), _stop.Token, budget: _stems.Budget); }
+            try
+            {
+                var ready = _stems.VerifiedOriginal(hash, song, seconds, sound);
+                return beat.Measure(source.With(sound), _stop.Token, budget: _stems.Budget, verified: ready);
+            }
+            finally { _details.Release(); }
+        }
+
+        async Task<TuneAnalysis> Upgrade(TuneAnalysis old)
+        {
+            if (old.Bpm is null) return old;
+            _stop.Token.ThrowIfCancellationRequested();
+            PublishFact(old);
+            gridReady?.Invoke(old);
+            SidRecording source = await recording.Value.ConfigureAwait(false);
+            await _details.WaitAsync(_stop.Token).ConfigureAwait(false);
+            try { return old with { Patterns = DjPatterns.Measure(source.With(sound), old, _stop.Token) }; }
             finally { _details.Release(); }
         }
 
@@ -227,7 +243,7 @@ public sealed class TuneFacts : IDisposable
         {
             TuneAnalysis result = length is null
                 ? await _cache.Find(file, grid, FindGrid, requireEnergy: provided != null).ConfigureAwait(false)
-                : await _cache.Find(file, new(hash, song, seconds, true, sound), FindFull).ConfigureAwait(false);
+                : await _cache.Find(file, new(hash, song, seconds, true, sound), FindFull, upgrade: Upgrade).ConfigureAwait(false);
             PublishFact(result);
             return result;
         }

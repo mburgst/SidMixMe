@@ -36,6 +36,7 @@ internal static partial class GuiChecks
             }
             Activate(commands, "Run");
             var versions = Dialog("Mix variants");
+            CheckPreview513(versions);
             if (w == 960)
             {
                 Part<TextBox>(versions, "VariantName").Text = "Radio edit";
@@ -99,6 +100,7 @@ internal static partial class GuiChecks
             timeline.Focus();
             Key(PhysicalKey.R, both);
             var recording = Dialog("Record automation");
+            CheckPreview513(recording);
             var slider = Part<Slider>(recording, "TakeValue");
             var graph = Part<TakeCurveView>(recording, "TakeGraph");
             var begin = Part<NumericUpDown>(recording, "TakeFrom");

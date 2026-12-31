@@ -42,6 +42,17 @@ internal sealed class AudioExportJob(SavedExport saved, Action persist, string? 
     internal static double EstimateWork(Mix mix, AudioExportOptions options) =>
         (options.TargetLufs.HasValue || options.Report ? 2 : 1) * AutoMix.Duration(mix.Clips);
     internal string Snapshot => saved.Snapshot;
+    private readonly Lazy<ExportDemand> _demand = new(() =>
+    {
+        Mix mix;
+        try { mix = Mix.FromJson(saved.Snapshot); }
+        catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException or NullReferenceException)
+        {
+            throw new IOException($"Cannot read the saved mix for {System.IO.Path.GetFileName(saved.Path)}. {ex.Message}", ex);
+        }
+        return ExportDemand.Of(saved, mix);
+    });
+    internal ExportDemand Demand => _demand.Value;
     internal Dictionary<string, ExportFiles.Stamp>? Outputs { get; private set; } = saved.Outputs;
     internal Dictionary<string, string>? Sources { get; private set; } = saved.Sources;
     internal Task Completion { get; set; } = Task.CompletedTask;
@@ -366,7 +377,9 @@ internal sealed partial class AudioExportQueue : IDisposable
             var pending = ReservedOutputs();
             foreach (string output in ExportReview.Paths(full, options))
                 if (pending.Contains(output)) throw new IOException($"{Path.GetFileName(output)} is already queued.");
-            return Start(NewJob(full, snapshot, options, original, paused), false);
+            var job = NewJob(full, snapshot, options, original, paused);
+            EnsureSpace([job]);
+            return Start(job, false);
         }
     }
 
@@ -404,8 +417,11 @@ internal sealed partial class AudioExportQueue : IDisposable
                 foreach (string output in ExportReview.Paths(old.Path, old.Options))
                     if (pending.Contains(output)) throw new IOException($"{Path.GetFileName(output)} is already queued. Use Retry as.");
             }
-            if (!_jobs.Remove(failed)) throw new InvalidOperationException("This job is no longer in the queue.");
-            return Start(Restart(old), true);
+            var restarted = Restart(old);
+            EnsureSpace([restarted]);
+            if (!_jobs.Contains(failed)) throw new InvalidOperationException("This job is no longer in the queue.");
+            CommitBatch([restarted], [failed]);
+            return restarted;
         }
     }
 
@@ -427,6 +443,7 @@ internal sealed partial class AudioExportQueue : IDisposable
                 if (!reserved.Add(path)) throw new IOException($"{Path.GetFileName(path)} is queued twice. Use Retry as.");
             var jobs = old.Select(j => Restart(j.Save())).ToArray();
             if (paused) foreach (var job in jobs) job.Pause();
+            EnsureSpace(jobs);
             CommitBatch(jobs, old.ToHashSet());
             return jobs;
         }
@@ -465,13 +482,32 @@ internal sealed partial class AudioExportQueue : IDisposable
         return job;
     }
 
+    private sealed record Work(AudioExportJob Job, bool Retry, TaskCompletionSource Done);
+    private readonly List<Work> _waiting = [];
+
+    // Each slot consumes the first waiting item only when the previous slot
+    // releases the renderer. A job keeps its own completion across reorders.
     private void Schedule(AudioExportJob job, bool retry)
     {
+        var work = new Work(job, retry, new(TaskCreationOptions.RunContinuationsAsynchronously));
+        job.Completion = work.Done.Task;
+        _waiting.Add(work);
         Task previous = _tail;
-        job.Completion = _tail = Task.Run(async () =>
+        _tail = Task.Run(async () =>
         {
             await previous.ConfigureAwait(false);
-            await job.Run(_stems, retry).ConfigureAwait(false);
+            Work next;
+            lock (_journal)
+            {
+                next = _waiting[0];
+                _waiting.RemoveAt(0);
+            }
+            try
+            {
+                await next.Job.Run(_stems, next.Retry).ConfigureAwait(false);
+                next.Done.TrySetResult();
+            }
+            catch (Exception ex) { next.Done.TrySetException(ex); }
         });
     }
 

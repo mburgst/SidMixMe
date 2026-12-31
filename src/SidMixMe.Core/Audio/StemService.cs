@@ -671,9 +671,26 @@ public sealed class StemService : IDisposable
     private static string Text(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 
     private string OriginalKey(Clip clip, double semitones) =>
-        $"{Fingerprint(clip.File)}-{clip.Song}-{Text(clip.Length)}-{Text(semitones)}-{_sampleRate}-v{FormatVersion}-{_machine}{SoundName(clip)}";
+        OriginalKey(Fingerprint(clip.File), clip.Song, clip.Length, semitones, clip.Sound);
 
-    private static string SoundName(Clip clip) => clip.Sound?.Reduced is { } sound ? "-" + ShortHash(JsonSerializer.Serialize(sound)) : "";
+    private string OriginalKey(string hash, int song, double length, double semitones, ChipSound? settings)
+    {
+        return $"{hash}-{song}-{Text(length)}-{Text(semitones)}-{_sampleRate}-v{FormatVersion}-{_machine}{SoundName(settings)}";
+    }
+
+    private static string SoundName(ChipSound? settings) =>
+        settings?.Reduced is { } custom ? "-" + ShortHash(JsonSerializer.Serialize(custom)) : "";
+
+    // Only completed, checksum-verified PCM at native tempo, pitch and sampling
+    // rate. Neither live tracks nor waveform previews are valid for analysis.
+    internal StemSet? VerifiedOriginal(string hash, int song, double length, ChipSound? settings)
+    {
+        if (_sampleRate != LoudnessMeter.Rate) return null;
+        string key = OriginalKey(hash, song, length, 0, settings);
+        lock (_gate)
+            if (_jobs.TryGetValue(key, out var job)) return job.Result;
+        return StemSet.TryOpen(Path.Combine(_folder, key + ".stems"));
+    }
 
     private static string ShortHash(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)))[..24].ToLowerInvariant();
 
@@ -684,7 +701,7 @@ public sealed class StemService : IDisposable
     });
 
     /// <summary>What .NET prepares when it is used for the first time takes a tenth of a second.</summary>
-    public static void WarmUp(Clip clip) => _ = ShortHash(Shape(clip)) + Convert.ToHexString(MD5.HashData([0])) + SoundName(clip);
+    public static void WarmUp(Clip clip) => _ = ShortHash(Shape(clip)) + Convert.ToHexString(MD5.HashData([0])) + SoundName(clip.Sound);
 
     private string ArrangedKey(Clip clip)
     {

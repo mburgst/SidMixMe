@@ -21,6 +21,7 @@ internal static class DjEditorChecks512
 
     internal static void Run(Action<string, bool> check)
     {
+        SampleChecks513.Run(check);
         var mix = Fixture();
         var sample = mix.Clips.First(c => c.Sample != null);
         var host = mix.Decks.Single(c => c.Id == sample.Sample!.HostId);

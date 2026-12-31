@@ -1,3 +1,4 @@
+using System.Text.Json;
 using SidMixMe.Audio;
 using SidMixMe.Files;
 using SidMixMe.Gui;
@@ -251,6 +252,7 @@ internal static class VariantChecks510
         string second = Directory.CreateDirectory(Path.Combine(folder, "custom")).FullName;
         string journal = Path.Combine(folder, "queue.json");
         var mix = new Mix { Clips = [Tune(Path.Combine(root, "early.sid"))] };
+        ResumeSpace513(check, document.Stems, folder, mix);
         var settings = new VariantProfile(".flac", new(new("Set", "Artist", "Album", "2026"), Cue: true,
             Tracklist: true, Additional: AudioFormats.Mp3, TargetLufs: -16, Report: true));
         for (int i = 1; i <= 20; i++) mix.StoreVariant($"Set {i}");
@@ -262,6 +264,35 @@ internal static class VariantChecks510
             !mix.ToJson().Contains("custom"));
         var destinations = versions.Select(v => VariantDestination.InFolder(v, folder, ".wav")).ToArray();
         destinations[1] = destinations[1] with { Path = Path.Combine(second, "Chosen.wav") };
+        string priority = Path.Combine(folder, "priority.json");
+        double room = 1 + destinations[1].Profile.Options.TotalMiB(mix, ".wav") * 1.5;
+        double? Probe(string path, out string rootName) { rootName = "Test"; return room; }
+        using (var queue = new AudioExportQueue(document.Stems, priority) { Available = Probe })
+        {
+            var a = queue.PlanVariants([destinations[1]]);
+            var b = queue.PlanVariants([destinations[2]]);
+            var held = queue.QueueVariants(a, paused: true).Single();
+            bool noSpace = false;
+            try { queue.QueueVariants(b, paused: true); }
+            catch (IOException) { noSpace = true; }
+            check("two batches fitting separately are blocked together on the same volume",
+                a.Issues.Length == 0 && b.Issues.Length == 0 && noSpace && queue.Jobs.Count == 1 &&
+                queue.PlanVariants([destinations[2]]).Issues.Any(i => i.Contains("queued")));
+            room = 5000;
+            var waiting = queue.QueueVariants(queue.PlanVariants([.. destinations.Skip(2).Take(3)]), paused: true);
+            SpinWait.SpinUntil(() => !queue.CanMove(held, 1), TimeSpan.FromSeconds(5));
+            check("priority changes preserve the renderer owner and individual task handles",
+                queue.MoveWaiting(waiting[2], int.MinValue) && queue.MoveWaiting(waiting[0], 1)
+                && queue.Jobs.SequenceEqual([held, waiting[2], waiting[1], waiting[0]]) && !held.Completion.IsCompleted
+                && queue.RemainingWork().TotalSeconds > b.Seconds);
+            File.Copy(priority, priority + ".restart");
+        }
+        using (var queue = new AudioExportQueue(document.Stems, priority + ".restart"))
+        {
+            check("recovery retains priority without starting any job",
+                queue.Jobs.Select(j => j.Path).SequenceEqual(new[] { 1, 4, 3, 2 }.Select(i => destinations[i].Path)) &&
+                queue.Jobs.All(j => j.Status.State == ExportState.Interrupted));
+        }
         string cue = Path.ChangeExtension(destinations[0].Path, ".cue");
         File.WriteAllText(cue, "preserve");
         string crash = Path.Combine(folder, "restart.json");
@@ -326,6 +357,46 @@ internal static class VariantChecks510
             check("failed atomic journal replacement leaves no admitted jobs or temporary files",
                 refused && queue.Jobs.Count == 0 && !queue.Active && !Directory.EnumerateFiles(folder, "*.tmp").Any());
         }
+    }
+
+    private static void ResumeSpace513(Action<string, bool> check, StemService stems, string folder, Mix mix)
+    {
+        string journal = Path.Combine(folder, "partial.json");
+        string path = Path.Combine(folder, "partial.wav"), extra = Path.ChangeExtension(path, ".flac");
+        string tracks = Directory.CreateDirectory(Path.Combine(folder, "partial tracks")).FullName;
+        File.WriteAllBytes(extra, [1, 2]);
+        File.WriteAllBytes(Path.Combine(tracks, "tune.wav"), [3, 4]);
+        var options = new AudioExportOptions(Separate: true, Additional: AudioFormats.Flac);
+        var saved = new SavedExport(path, mix.ToJson(), options, null, ExportState.Interrupted, DateTime.UtcNow,
+            default, 0, null, new() { [extra] = ExportFiles.Stamp.OfOutput(extra)!.Value,
+                [tracks] = ExportFiles.Stamp.OfOutput(tracks)!.Value });
+        File.WriteAllText(journal, JsonSerializer.Serialize(new[] { saved }, Mix.Json));
+        double main = AudioExportOptions.EstimatedMiB(mix, ".wav", false);
+        double? Probe(string _, out string root) { root = "Test"; return 1 + main * 1.1; }
+        using (var queue = new AudioExportQueue(stems, journal) { Available = Probe })
+        {
+            File.Move(extra, extra + ".pending");
+            bool refused = false;
+            try { queue.RestoreInterrupted(paused: true); }
+            catch (IOException) { refused = true; }
+            File.Move(extra + ".pending", extra);
+            var job = queue.RestoreInterrupted(paused: true).Single();
+            check("restore reserves missing formats but avoids charging published audio and tracks twice",
+                refused && queue.JournalWrites == 1 && Math.Abs(job.Demand.Size - main) < 1e-8);
+        }
+
+        string broken = Path.Combine(folder, "bad-mix.json");
+        File.WriteAllText(broken, JsonSerializer.Serialize(new[] { saved with { Snapshot = "{" },
+            saved with { Path = Path.Combine(folder, "other.wav"), Snapshot = "null" } }, Mix.Json));
+        using var recovery = new AudioExportQueue(stems, broken);
+        int errors = 0;
+        foreach (var job in recovery.Jobs.ToArray())
+            try { recovery.Retry(job); }
+            catch (IOException ex) when (ex.InnerException is JsonException or InvalidDataException) { errors++; }
+        try { recovery.RestoreInterrupted(paused: true); }
+        catch (IOException ex) when (ex.InnerException is JsonException) { errors++; }
+        check("invalid embedded mixes produce recoverable errors without replacing interrupted jobs",
+            errors == 3 && recovery.JournalWrites == 0 && recovery.Jobs.All(j => j.Status.State == ExportState.Interrupted));
     }
 
     private static void Document(Action<string, bool> check, string root)

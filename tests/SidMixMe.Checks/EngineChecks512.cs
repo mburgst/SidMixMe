@@ -5,6 +5,7 @@ using System.Text.Json;
 using SidMixMe;
 using SidMixMe.Audio;
 using SidMixMe.Files;
+using SidMixMe.Library;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -24,16 +25,40 @@ internal static class EngineChecks512
         var result = grid.Measure(recording, default, timing);
         double analysisMs = timer.Elapsed.TotalMilliseconds;
         long analysisBytes = GC.GetTotalAllocatedBytes(true) - allocated;
+        // Prepare the same verified original a previously played tune leaves
+        // behind. Include opening the mapped data in the warm measurement.
+        string file = At("analysis.sid");
+        File.WriteAllBytes(file, sid);
+        var clip = new Clip { File = file, Song = 1, Length = 120, Out = 120 };
+        using (var first = new StemService(C64Roms.None, LoudnessMeter.Rate))
+            first.FinalSounds([clip], null, default).GetAwaiter().GetResult();
+        var warm = new AnalysisTiming();
+        using var stems = new StemService(C64Roms.None, LoudnessMeter.Rate);
+        timer.Restart();
+        var pcm = stems.VerifiedOriginal(stems.Identify(file, sid), 1, 120, null);
+        var measured = TuneAnalysis.Of(recording).Measure(recording, default, warm, verified: pcm);
+        double verifiedMs = timer.Elapsed.TotalMilliseconds;
+        bool identical = JsonSerializer.Serialize(result) == JsonSerializer.Serialize(measured);
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             recordingMs, gridMs, timing.ChipSetupMs, timing.EmulationMs, timing.OnsetsMs, timing.MeterMs,
             timing.RhythmMs, timing.SectionsMs, analysisMs, analysisBytes,
+            verifiedMs, warm.ReusedPcm, identical,
             result.Bpm, result.FirstBeat, result.Loudness, result.Peak
         }));
-        return result.Loudness.HasValue && result.Peak > 0 && timing.EmulationMs > 0 ? 0 : 1;
+        return result.Loudness.HasValue && result.Peak > 0 && timing.EmulationMs > 0 && warm.ReusedPcm && identical ? 0 : 1;
     }
 
     private static string At(string name) => Path.Combine(AppFolders.Data, name);
+
+    private static Clip Insert(Clip host, string file, bool layer, double offset, double seconds) => new()
+    {
+        File = file, Song = 1, Length = 3.25, Start = host.Start + offset, Out = seconds, Lane = 2,
+        Sample = new DjSample(host.Id, 1, offset, offset + seconds) { Layer = layer },
+        Tracks = [new Track { Loop = new VoiceLoop(0, 0.6, seconds) { CrossfadeMs = 4 } },
+            new Track { Mute = true }, new Track { Mute = true }, new Track { Mute = true }],
+        Volume = new Curve { Points = [new(0, 0), new(0.1, 0.8), new(seconds - 0.1, 0.8), new(seconds, 0)] }
+    };
 
     internal static async Task<int> Range()
     {
@@ -54,6 +79,13 @@ internal static class EngineChecks512
                 Volume = new Curve { Points = [new(0, 0.78), new(60, 1.1)] },
                 FadeOut = minute == 59 ? null : new BlendMark(59, 61.2, Echo: true)
             });
+        }
+        string donor = At("dj-donor.sid");
+        File.WriteAllBytes(donor, MixChecks.Tune(true, 18));
+        foreach (var host in mix.Clips.ToArray())
+        {
+            mix.Clips.Add(Insert(host, donor, false, 5, 3));
+            mix.Clips.Add(Insert(host, donor, true, 28, 3));
         }
         File.WriteAllText(At("hour.json"), mix.ToJson());
         var timer = Stopwatch.StartNew();
@@ -99,12 +131,15 @@ internal static class EngineChecks512
             hash.AppendData(b, 0, count);
         }
         int prepared = stems.Status.Total;
+        int exchanges = mix.Clips.Count(c => c.Sample is { Layer: false });
+        int layers = mix.Clips.Count(c => c.Sample is { Layer: true });
         Console.WriteLine(JsonSerializer.Serialize(new
         {
             from, to, fullMs, rangeMs = timer.ElapsedMilliseconds, prepared, bytes,
+            exchanges, layers,
             exact, audible, pcmSha256 = Convert.ToHexString(hash.GetHashAndReset())
         }));
-        return exact && audible && prepared == 1 ? 0 : 1;
+        return exact && audible && prepared == 2 && exchanges == 60 && layers == 60 ? 0 : 1;
     }
 
     internal static async Task Check(Action<string, bool> check)
@@ -154,6 +189,38 @@ internal static class EngineChecks512
         check("a changed early SID forces full preparation", changed.Status.Total == 2 &&
             changed.Inspect(mix.Clips[0]).Sound is not null);
 
+        string donor = At("insert.sid");
+        File.WriteAllBytes(donor, MixChecks.Tune(true, 18));
+        var host = new Clip { File = active, Song = 1, Length = 4, Out = 4, Filter = -0.3 };
+        var insert = Insert(host, donor, false, 1, 2.8);
+        var dj = new Mix { Clips = [host, mix.Clips[0], insert] };
+        using (var cold = new StemService(C64Roms.None, Player.SampleRate))
+            await MixExport.ToFile(dj, cold, At("duck.wav"), options, null, default);
+        using (var warm = new StemService(C64Roms.None, Player.SampleRate))
+        {
+            await MixExport.ToFile(dj, warm, At("sparse.wav"), options, null, default);
+            check("a DJ excerpt preserves the ducked voice and skips completed decks", warm.Status.Total == 2 &&
+                warm.Inspect(mix.Clips[0]).Sound is null && warm.Inspect(insert).Sound is not null &&
+                FileChecks.ReadWav(At("duck.wav")).SequenceEqual(FileChecks.ReadWav(At("sparse.wav"))));
+        }
+
+        // The loop is a host dependency even before the first sample starts.
+        insert.Tracks[0].Loop = new VoiceLoop(0, 0.4, 2.8) { CrossfadeMs = 4 };
+        using (var revised = new StemService(C64Roms.None, Player.SampleRate))
+        {
+            await MixExport.ToFile(dj, revised, At("loop.wav"), options, null, default);
+            check("editing a replacement loop invalidates the checkpoint from its host's start",
+                revised.Inspect(mix.Clips[0]).Sound is not null);
+        }
+        insert.Sample = insert.Sample! with { Layer = true };
+        using (var layered = new StemService(C64Roms.None, Player.SampleRate))
+        {
+            await MixExport.ToFile(dj, layered, At("layer.wav"), options, null, default);
+            check("changing a replacement to a layer restores the host and falls back to full preparation",
+                layered.Inspect(mix.Clips[0]).Sound is not null &&
+                !FileChecks.ReadWav(At("loop.wav")).SequenceEqual(FileChecks.ReadWav(At("layer.wav"))));
+        }
+
         // Independent, doubled filter states are the reference for mono.
         var source = SidRecording.Record(MixChecks.Tune(true), 1, 2.013, C64Roms.None);
         var samples = source.Render(0, 7, LoudnessMeter.Rate);
@@ -186,5 +253,52 @@ internal static class EngineChecks512
         _ = LoudnessMeter.Measure(source, default, values => actual = values, budget: budget);
         check("single-SID energy matches two filters through the last partial block during playback",
             actual.Length > 20 && actual.SequenceEqual(expected));
+        var pcm = StemSet.Save(At("verified.stems"), solo);
+        var timing = new AnalysisTiming();
+        _ = LoudnessMeter.Measure(source, default, values => actual = values, timing: timing, verified: pcm);
+        check("verified original PCM yields identical K-weighted blocks", timing.ReusedPcm && actual.SequenceEqual(expected));
+        solo.Tracks[3][0] = short.MaxValue;
+        var clipped = StemSet.Save(At("clipped.stems"), solo);
+        _ = LoudnessMeter.Measure(source, default, values => actual = values, timing: timing, verified: clipped);
+        check("a saturated residual falls back to chip emulation", !timing.ReusedPcm && actual.SequenceEqual(expected));
+        await Migration(source, pcm, check);
+    }
+
+    private static async Task Migration(SidRecording source, StemSet pcm, Action<string, bool> check)
+    {
+        AnalysisCache Open() => new("migration", At("migration"));
+        var cache = Open();
+        var id = new AnalysisCache.Key(new string('f', 32), 1, source.Seconds, true, null);
+        var grid = new TuneAnalysis(150, 0, "C", 0);
+        var full = grid.Measure(source, default, verified: pcm);
+        var old = await cache.Find("old.sid", id, () => Task.FromResult(full with { Patterns = null }));
+        string current = Directory.GetFiles(cache.Folder, "*.bars.detail").Single();
+        string legacy = current[..^".bars.detail".Length] + ".detail";
+        File.Move(current, legacy);
+        int analyses = 0, upgrades = 0;
+        Task<TuneAnalysis> Analyse() { analyses++; return Task.FromResult(full); }
+        Task<TuneAnalysis> Upgrade(TuneAnalysis saved)
+        {
+            upgrades++;
+            return Task.FromResult(saved with { Patterns = DjPatterns.Measure(source, saved, default) });
+        }
+        var migrated = await Open().Find("old.sid", id, Analyse, upgrade: Upgrade);
+        var loaded = await Open().Find("old.sid", id, Analyse, upgrade: Upgrade);
+        check("legacy details gain DJ bars once without remeasuring beat or levels",
+            analyses == 0 && upgrades == 1 && migrated.Patterns is { Valid: true } &&
+            JsonSerializer.Serialize(loaded) == JsonSerializer.Serialize(migrated) &&
+            JsonSerializer.Serialize(loaded with { Patterns = null }) == JsonSerializer.Serialize(old));
+        File.Delete(current);
+        byte[] bytes = File.ReadAllBytes(legacy);
+        bytes[^1] ^= 1;
+        File.WriteAllBytes(legacy, bytes);
+        var repaired = Open();
+        await repaired.Find("old.sid", id, Analyse, upgrade: Upgrade);
+        check("corrupt legacy details require a full measurement", analyses == 1 && upgrades == 1 && File.Exists(current));
+        string other = Path.Combine(cache.Folder, "personal.detail");
+        File.WriteAllText(other, "keep");
+        repaired.Clear();
+        check("clearing analysis removes both formats while preserving unrelated files",
+            !File.Exists(current) && !File.Exists(legacy) && File.Exists(other) && !repaired.Contains(id));
     }
 }

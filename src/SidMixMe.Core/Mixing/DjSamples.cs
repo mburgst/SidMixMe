@@ -66,7 +66,7 @@ internal static partial class DjMix
     private sealed record Slot(SamplePhrase Host, double From, double Until, double Start, double Duration, int Bars, double Score);
 
     // Stay inside one measured section and outside both overlaps, including the tempo recovery.
-    private static IEnumerable<Slot> Spaces(Clip clip, SamplePhrase[] phrases, double after, double before, bool opening)
+    private static IEnumerable<Slot> Spaces(Clip clip, SamplePhrase[] phrases, double after, double before, bool opening, bool late = false)
     {
         var time = new TimeMap(clip.Speed, clip.Tempo);
         double offset = clip.Start - time.ToHeard(clip.In);
@@ -82,6 +82,7 @@ internal static partial class DjMix
             double room = Math.Min(hi - p.Bar, p.Part.To) - from;
             int bars = room >= 8 * p.Bar ? 8 : room >= 4 * p.Bar ? 4 : 2;
             if (room < bars * p.Bar) continue;
+            if (late) from += Math.Floor((room - bars * p.Bar) / p.Bar) * p.Bar;
             double to = from + bars * p.Bar;
             if (clip.CoversHighlight(from, to)) continue;
             double start = offset + time.ToHeard(from), end = offset + time.ToHeard(to);
@@ -133,8 +134,39 @@ internal static partial class DjMix
             if (role == VoiceRole.Bass && h.Bass != 0 && replace == 0) return;
             double score = space.Score + (role == prefer ? 1 : 0) + (replace > 0 ? 0.4 : 0)
                 + (source.Part.Energy ?? 0.5) - 12 * shift;
+            double pickFrom = from;
+            // The editor offers its own downbeat choices. For automatic inserts,
+            // measure the actual oscillator instead of taking the first bar of a
+            // twelve-second section (which may still be a rest or another role).
+            if (voiceFilter == 0 && !clip.GridByHand && clip.GridAnchors is not { Length: > 0 } &&
+                clip.Analysis is { Patterns: { } grid, Bpm: > 0 } scan)
+            {
+                double bar = 240 / scan.Bpm.Value;
+                if (Math.Abs(source.Bar / bar - 1) < 0.005)
+                {
+                    int first = Math.Max(0, (int)Math.Ceiling((source.Part.From - scan.FirstBeat) / bar));
+                    double quality = double.NegativeInfinity;
+                    for (int j = first; j < grid.Pulse.Length; j++)
+                    {
+                        double at = scan.FirstBeat + j * bar;
+                        if (at + period > source.Part.To || at + period * space.Bars > clip.Length) break;
+                        var cell = grid.Cell(j, voice);
+                        if (cell.Hits < 2 || grid.Pulse[j] < 50) continue;
+                        if (clip.RoleMap is not { Edited: true } && (role switch
+                        {
+                            VoiceRole.Bass => cell.Height is 0 or > 55,
+                            VoiceRole.Drums => cell.Noise == 0 && cell.Notes != 0,
+                            _ => cell.Height < 45 || cell.Notes == 0
+                        })) continue;
+                        double value = cell.Similarity(grid.Cell(j + 1, voice)) + Math.Min(1, cell.Hits / 8.0);
+                        if (value > quality) (quality, pickFrom) = (value, at);
+                    }
+                    if (!double.IsFinite(quality)) return;
+                    score += quality - 1;
+                }
+            }
             if (best is null || score > best.Score)
-                best = new(space, source, from, period, voice, role, replace, score);
+                best = new(space, source, pickFrom, period, voice, role, replace, score);
         }
         // A drum and a bass often share one SID oscillator. A borrowed bass
         // belongs on the bass fader even if its first attack sounds like a kick.
@@ -151,7 +183,7 @@ internal static partial class DjMix
         int track = TrackIndex(pick.Voice);
         string label = $"{pick.Role} V{pick.Voice}";
         double speed = (to - from) / pick.Space.Duration;
-        bool layer = pick.Role != VoiceRole.Bass || pick.HostVoice == 0;
+        bool layer = IsLayer(pick);
         var sample = new Clip
         {
             Sample = new(pick.Space.Host.Clip.Id, pick.HostVoice, pick.Space.From, pick.Space.Until) { Layer = layer },
@@ -234,7 +266,7 @@ internal static partial class DjMix
         var decks = clips.OrderBy(c => c.Start).ToArray();
         var hosts = decks.ToLookup(c => c.Id);
         var held = new HashSet<string>();
-        var ids = new Dictionary<string, string>();
+        var ids = new Dictionary<string, Queue<string>>();
         foreach (var sample in old)
         {
             string host = sample.Sample!.HostId;
@@ -244,56 +276,20 @@ internal static partial class DjMix
                 held.Add(host);
             }
             else if (options.DjMix && hosts[host].FirstOrDefault() is { } deck &&
-                (deck.Analysis is null || deck.Locked || deck.LockTransition) &&
-                decks.Any(c => c.File == sample.File && c.Song == sample.Song))
+                (deck.Analysis is null || deck.Locked || deck.LockTransition))
             {
                 var kept = previous is null ? sample : sample.Copy();
                 if (Align(kept, deck, options)) clips.Add(kept);
                 held.Add(host);
             }
-            else ids[host] = sample.Id;
-        }
-        if (!options.DjMix || decks.Length < 2) return;
-
-        var phrases = decks.Select(c => SamplePhrases(c).ToArray()).ToArray();
-        var ends = decks.Select(MixPlan.EndOf).ToArray();
-        var reserved = clips.Where(c => c.Sample is not null).Select(c => (c.Start, End: MixPlan.EndOf(c))).ToArray();
-        VoiceRole[] roles = [VoiceRole.Drums, VoiceRole.Bass, VoiceRole.Arpeggio];
-        Insert? last = null;
-        double after = 0;
-        for (int i = 0; i < decks.Length; i++)
-        {
-            cancel.ThrowIfCancellationRequested();
-            var host = decks[i];
-            if (i > 0) after = Math.Max(after, ends[i - 1]);
-            if (held.Contains(host.Id) || host.Lane >= 2 || host.LockTransition) continue;
-            double before = i + 1 < decks.Length ? decks[i + 1].Start : ends[i];
-            Insert? best = null;
-            foreach (var slot in Spaces(host, phrases[i], after, before, i == 0))
+            else
             {
-                if (reserved.Any(r => r.Start < slot.Start + slot.Duration && r.End > slot.Start)) continue;
-                for (int j = Math.Max(0, i - 3); j <= Math.Min(decks.Length - 1, i + 3); j++)
-                {
-                    var other = decks[j];
-                    if (other.Song == host.Song && (other.File == host.File ||
-                        host.Md5 is not null && other.Md5 == host.Md5)) continue;
-                    foreach (var source in phrases[j])
-                    {
-                        var pick = Choose(slot, source, roles[i % roles.Length], options.MaxTempoPercent);
-                        if (pick is null) continue;
-                        if (last is not null && last.Source.Clip == other)
-                        {
-                            if (last.From == pick.From && last.Voice == pick.Voice) continue;
-                            pick = pick with { Score = pick.Score - 0.5 };
-                        }
-                        if (best is null || pick.Score > best.Score) best = pick;
-                    }
-                }
+                if (!ids.TryGetValue(host, out var saved)) ids[host] = saved = new();
+                saved.Enqueue(sample.Id);
             }
-            if (best is null) continue;
-            clips.Add(MakeSample(best, ids.GetValueOrDefault(host.Id)));
-            last = best;
         }
+        if (options.DjMix && (decks.Length > 1 || options.LocalSamples?.Length > 0))
+            Distribute(clips, decks, options, held, ids, cancel);
     }
 
     // Only the private playback plan gets the complementary envelope. Muting or deleting

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       benchmark:
-        description: Compare synthetic PCM and performance against 0.5.9, 0.5.10 and 0.5.11
+        description: Compare synthetic PCM and performance against 0.5.11 and 0.5.12
         type: boolean
         default: false
 
@@ -30,7 +30,7 @@ jobs:
         with:
           fetch-depth: 0
       - uses: ./.github/actions/native
-      - name: Compare four builds with one set of native libraries
+      - name: Compare three builds with one set of native libraries
         run: bash .github/compare.sh
   check:
     name: ${{ matrix.os }}

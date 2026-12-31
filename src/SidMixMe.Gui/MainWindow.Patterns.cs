@@ -58,7 +58,10 @@ internal sealed partial class MainWindow
         var copy = new Button { Content = "Copy" };
         var save = new Button { Content = "Save copy" };
         var delete = new Button { Content = "Delete saved" };
-        var preview = new Button { Content = "Hear" };
+        var compare = new PreviewSwitch(session);
+        var current = new Button { Content = "A · Original" };
+        var preview = new Button { Content = "B · Pattern" };
+        var stop = new Button { Content = "Stop" };
         var paste = new Button { Content = "Paste", IsDefault = true };
         AutomationPattern[] choices = [];
         AutomationPattern? selected = null;
@@ -66,11 +69,7 @@ internal sealed partial class MainWindow
         bool filling = false;
         int savedStart = 0;
 
-        void Stop()
-        {
-            session.Stop();
-            preview.Content = "Hear";
-        }
+        void Stop() => session.Stop();
         void Refresh()
         {
             if (filling || length.SelectedIndex < 0 || selected is null) return;
@@ -90,7 +89,7 @@ internal sealed partial class MainWindow
             if (Route().Strength == 0) error = "Increase the amount above 0% to paste.";
             graph.Display(selected, backwards, Route(), clip, error is null ? span : null, previous, outgoing);
             copy.IsEnabled = span is not null;
-            preview.IsEnabled = paste.IsEnabled = error is null;
+            current.IsEnabled = preview.IsEnabled = paste.IsEnabled = error is null;
             delete.IsEnabled = presets.SelectedIndex >= savedStart;
             save.IsEnabled = _clipboard is not null;
             status.Text = error ?? (selected.Effect switch
@@ -100,7 +99,7 @@ internal sealed partial class MainWindow
                 PatternEffect.MelodyOnly => "Keep the melody and fade the other two voices. Choose a voice to override detection.",
                 PatternEffect.Exchange => $"Hand the melody from {previous?.Title} to this tune. Both curves are one edit.",
                 _ => voices ? "Route the voice curves to all oscillators or just one. The residual stays unchanged."
-                    : "Amount blends the pattern into the existing curve. Hear previews the edit in the mix."
+                    : "Amount blends the pattern into the existing curve. B previews the edit in the mix."
             });
         }
         void Choose()
@@ -124,7 +123,7 @@ internal sealed partial class MainWindow
             filling = false;
             Choose();
         }
-        session.Status = text => { status.Text = text; if (!session.Active) preview.Content = "Hear"; };
+        session.Status = text => status.Text = text;
         origin.SelectionChanged += (_, _) => Refresh();
         length.SelectionChanged += (_, _) => Refresh();
         reverse.IsCheckedChanged += (_, _) => Refresh();
@@ -182,18 +181,21 @@ internal sealed partial class MainWindow
             _settings.Save();
             Reload(_clipboard);
         };
-        preview.Click += (_, _) =>
+        void Hear(bool useB)
         {
-            if (session.Active) { Stop(); return; }
             if (span is null || selected is null) return;
             var draft = clip.Copy();
             selected.Apply(draft, span, reverse.IsChecked == true, Route(), false);
             var mix = new Mix { Gain = _document.Mix.Gain, Clips = [.. _document.Mix.Clips.Select(c => c == clip ? draft : c.Copy())] };
             if (outgoing is not null && previous is not null)
                 selected.Apply(mix.Clips.First(c => c.Id == previous.Id), outgoing, reverse.IsChecked == true, Route(), false, true);
-            session.Start(mix, MixDocument.PlaceOf(draft, span.Start), MixDocument.PlaceOf(draft, span.End));
-            if (session.Active) preview.Content = "Stop";
-        };
+            PreviewSwitch.Region Region(Mix project, Clip anchor) =>
+                new(project, MixDocument.PlaceOf(anchor, span.Start), MixDocument.PlaceOf(anchor, span.End), anchor);
+            compare.Play(useB, Region(_document.Mix, clip), Region(mix, draft));
+        }
+        current.Click += (_, _) => Hear(false);
+        preview.Click += (_, _) => Hear(true);
+        stop.Click += (_, _) => Stop();
         paste.Click += (_, _) =>
         {
             if (span is null || selected is null || !_document.Mix.Clips.Contains(clip)) return;
@@ -211,7 +213,7 @@ internal sealed partial class MainWindow
         {
             Content = new StackPanel
             {
-                Margin = new Thickness(14), Spacing = 7,
+                Margin = new Thickness(14), Spacing = 5,
                 Children =
                 {
                     new TextBlock { Text = clip.Title, FontWeight = FontWeight.Bold, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -219,10 +221,10 @@ internal sealed partial class MainWindow
                     Row(Label("Pattern"), presets, delete), graph, range,
                     Row(Label("Amount"), strength, amount, chip, voice),
                     applied,
-                    new Separator(),
+                    Row(current, preview, stop, compare.Controls),
                     Row(Label("Copy from this tune"), lane, copy),
                     Row(Label("Keep clipboard"), name, save),
-                    status, DialogButtons(dialog, "Cancel", preview, paste)
+                    status, DialogButtons(dialog, "Cancel", paste)
                 }
             }
         };

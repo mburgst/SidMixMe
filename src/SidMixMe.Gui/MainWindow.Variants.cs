@@ -35,7 +35,7 @@ internal sealed partial class MainWindow
     {
         if (_document.IsEditing) return;
         using var session = new DraftLoop(_document);
-        var dialog = PanelWindow("Mix variants", 652);
+        var dialog = PanelWindow("Mix variants", 692);
         var list = new ListBox { Name = "Variants", Height = 109, SelectionMode = SelectionMode.Multiple };
         var name = new TextBox { Name = "VariantName", MaxLength = 64, Width = 218, PlaceholderText = "Enter a new name" };
         var rename = new Button { Content = "Rename" };
@@ -174,9 +174,10 @@ internal sealed partial class MainWindow
             }, "Delete mix variant");
             Reload(list.SelectedIndex);
         };
-        void Hear(Mix mix)
+        var compare = new PreviewSwitch(session);
+        PreviewSwitch.Region? Region(Mix mix)
         {
-            if (mix.Clips.Count == 0) return;
+            if (mix.Clips.Count == 0) return null;
             Clip? current = _document.Mix.Clips.Where(c => c.Start <= _cursor && MixPlan.EndOf(c) > _cursor)
                 .OrderByDescending(c => c == _document.Selected).ThenByDescending(c => c.Start).FirstOrDefault();
             Clip? anchor = current is null ? null : mix.Clips.Find(c => c.Id == current.Id && c.File == current.File && c.Song == current.Song)
@@ -196,8 +197,10 @@ internal sealed partial class MainWindow
             if (start >= end - 0.05) start = 0;
             var reference = anchor ?? mix.Clips.FirstOrDefault(c => c.Start <= start && MixPlan.EndOf(c) > start)
                 ?? mix.Clips.MinBy(c => c.Start)!;
-            session.Compare(mix, start, entire.IsChecked == true ? end : Math.Min(end, start + 16), reference, false);
+            return new(mix, start, entire.IsChecked == true ? end : Math.Min(end, start + 16), reference);
         }
+        void Hear(Mix mix) => compare.Play(mix != _document.Mix, Region(_document.Mix),
+            Selected() is { } v ? Region(v.State) : null);
         a.Click += (_, _) => Hear(_document.Mix);
         b.Click += (_, _) => { if (Selected() is { } v) Hear(v.State); };
         stop.Click += (_, _) => session.Stop();
@@ -243,7 +246,7 @@ internal sealed partial class MainWindow
             {
                 new TextBlock { Text = "Save your project to keep variants. Export leaves the working mix open.", TextWrapping = TextWrapping.Wrap },
                 Row(name, save, rename, duplicate), list, hint, changes, Row(edge, take),
-                Row(a, b, stop, entire), status, Row(format, profile, export, replace, remove),
+                Row(a, b, stop, entire, compare.Controls), status, Row(format, profile, export, replace, remove),
                 DialogButtons(dialog, "Close", open)
             }
         }};

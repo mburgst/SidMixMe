@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.13
+
+- Compare DJ handovers, see which SID voices are involved and lock the chosen transition in the same edit.
+- Draw, move, resize and audition Must Play ranges on the timeline. Gold marks protected notes and red indicates a conflict.
+- Save individual SID voice samples locally, rate them, audition them in the mix and drag them to the third lane.
+- Adjust a planned duration with individual trims, crossfades and phrase repeats. See the time change before applying.
+- Compare edits by ear with timed A/B switching and optional level matching across the editors.
+- Reuse verified PCM for full analysis and add missing DJ phrase measurements to compatible analysis records.
+- Reuse unchanged transitions in the background when selecting individual edits. Cancel obsolete previews.
+- Reuse verified mixer checkpoints for range exports with DJ layers, ducking, voice replacements and loops.
+- Rank samples by rhythm, pitch and role. Control repetition, spacing and intensity.
+- Check disk space across queued exports, estimate time left and reorder waiting jobs with persistent priorities.
+
 ## 0.5.12
 
 - Choose individual automatic transitions, audition changes, protect a pair or start with warnings only.

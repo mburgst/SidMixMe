@@ -24,6 +24,7 @@ internal static partial class GuiChecks
             timeline.Focus();
             Key(PhysicalKey.A, RawInputModifiers.Control | RawInputModifiers.Shift);
             var editor = Dialog("Automation patterns");
+            CheckPreview513(editor);
             Part<ComboBox>(editor, "PatternStart").SelectedIndex = 1;
             Part<ComboBox>(editor, "PatternLength").SelectedIndex = 2;
             Wait(0.1);
@@ -34,7 +35,7 @@ internal static partial class GuiChecks
             Picture("58-patterns", editor);
             if (!_setlist)
             {
-                Activate(editor, "Hear");
+                Activate(editor, "B · Pattern");
                 Check("automation preview plays a private draft", WaitFor(() => document.Monitor.IsLooping, 15) && document.Snapshot == before);
                 Activate(editor, "Stop");
             }

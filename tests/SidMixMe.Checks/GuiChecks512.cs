@@ -43,10 +43,12 @@ internal static partial class GuiChecks
             return;
         }
         var dialog = Dialog("Choose transitions");
+        CheckPreview513(dialog);
         Activate(dialog, "All editable");
         var fields = dialog.GetVisualDescendants().OfType<CheckBox>().ToList();
         fields.Single(c => c.Name == "ProtectPair").IsChecked = true;
-        Wait(0.15);
+        Check("only the latest selection is ready to apply", WaitFor(() =>
+            dialog.GetVisualDescendants().OfType<Button>().Any(b => Equals(b.Content, "Apply selection") && b.IsEnabled), 10));
         Picture("512-pairs", dialog);
         Check("the transition can be selected individually", fields.Single(c => c.Name == "SelectPair").IsChecked == true);
         Activate(dialog, "Apply selection");
@@ -54,5 +56,33 @@ internal static partial class GuiChecks
             WaitFor(() => task.IsCompleted && document.Mix.Clips[1].LockTransition, 10));
         document.Undo();
         Check("undo also removes the new protection", !document.Mix.Clips[1].LockTransition);
+        Highlights513(document);
+        TargetAssistant513();
+    }
+
+    private static void TargetAssistant513()
+    {
+        Size size = _window.ClientSize;
+        _window.Width = 960;
+        _window.Height = 600;
+        Wait(0.1);
+        var plan = PlanningChecks512.TimeProposal();
+        var task = _window.ChooseTargetEdits(_window, plan);
+        var dialog = Dialog("Target assistant");
+        var include = dialog.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "TimeInclude");
+        var apply = dialog.GetVisualDescendants().OfType<Button>().Single(c => Equals(c.Content, "Apply mix"));
+        Check("target suggestions fit the compact preview", WaitFor(() => include.IsChecked == true && Inside(apply, dialog), 10));
+        Picture("513-target", dialog);
+        Activate(dialog, "Clear all");
+        Check("discarded time changes cannot be applied", !apply.IsEnabled && include.IsChecked == false);
+        include.IsChecked = true;
+        Activate(dialog, "Apply mix");
+        Check("accepting one suggestion changes the draft and keeps the original plan",
+            WaitFor(() => task.IsCompleted, 5) && task.Result && plan.Timed is { } adjusted &&
+            AutoMix.Duration(adjusted.Clips) == plan.After.Options!.TargetSeconds &&
+            AutoMix.Duration(plan.After.Clips) == plan.Proposed.Duration);
+        _window.Width = size.Width;
+        _window.Height = size.Height;
+        Wait(0.1);
     }
 }

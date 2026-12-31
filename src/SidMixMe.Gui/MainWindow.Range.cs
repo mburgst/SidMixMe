@@ -27,7 +27,13 @@ internal sealed partial class MainWindow
 
     private void LoopRange()
     {
-        if (_document.Mix.Range?.Within(_document.Player.Plan.Length) is not { } range || range.To - range.From < 0.05)
+        if (_document.Mix.Range == null) { Say("Select a passage on the ruler first."); return; }
+        LoopSelection(_document.Mix.Range);
+    }
+
+    private void LoopSelection(MixRange selection)
+    {
+        if (selection.Within(_document.Player.Plan.Length) is not { } range || range.To - range.From < 0.05)
         {
             Say("Shift-drag the time ruler to select at least 50 ms.");
             return;

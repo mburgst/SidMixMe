@@ -33,7 +33,7 @@ internal sealed partial class TimelineView : Control
         CuePen = new(Cue, 1.2), CurveEdge = new(Brush.Parse("#C0101217"), 4.5), PointEdge = new(Brush.Parse("#101217"), 1.5);
     private static readonly Typeface Face = new("Inter, $Default");
 
-    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead, Pan, Range, Marquee }
+    private enum Drag { None, Clip, TrimLeft, TrimRight, Point, LoopNew, LoopFrom, LoopTo, LoopEnd, Playhead, Pan, Highlight, Range, Marquee }
     private Rect? _marquee;
     private TimelineBlock? _dragGroup;
     private bool _extend, _moved;
@@ -154,7 +154,7 @@ internal sealed partial class TimelineView : Control
             EditMode.Bass or EditMode.Mid or EditMode.Treble => $"{mode}: click a tune's header to set a point, drag it to the bottom to take the {mode.ToString().ToLowerInvariant()} out, right-click removes it.",
             EditMode.Filter => "Filter: click a tune's header to set a point. Below the middle the treble goes, above it the bass. Right-click removes it.",
             EditMode.Loop => "Loop: drag across a voice, or across the header for the whole tune. Drag its edges and its end, right-click removes it.",
-            _ => "Ctrl-click to toggle tunes, Shift-click for a range or drag a box on empty space. Shift-drag bypasses snapping."
+            _ => "Ctrl-click selects tunes, Alt-drag across a header creates Must Play. Shift-drag bypasses snapping."
         });
     }
 
@@ -441,6 +441,7 @@ internal sealed partial class TimelineView : Control
                     }
                 }
             }
+        PaintHighlights(context, clip, area);
         if (selected)
             context.DrawRectangle(null, SelectedPen, new RoundedRect(area.Deflate(0.75), 5));
     }
@@ -754,6 +755,7 @@ internal sealed partial class TimelineView : Control
             return;
         }
         (Clip clip, int track, Rect strip) = hit;
+        if (buttons.IsLeftButtonPressed && BeginHighlight(e, hit, at)) return;
         if (buttons.IsLeftButtonPressed && e.KeyModifiers == KeyModifiers.None && BadgeAt(hit, at) is { } badge)
         {
             _document.Select(clip);
@@ -825,7 +827,7 @@ internal sealed partial class TimelineView : Control
     {
         _drag = drag;
         _pointer = e.GetPosition(this);
-        if (drag is not (Drag.Playhead or Drag.Pan or Drag.Range or Drag.Marquee))
+        if (drag is not (Drag.Playhead or Drag.Pan or Drag.Highlight or Drag.Range or Drag.Marquee))
             _document!.Begin(drag switch
             {
                 Drag.Clip => _dragGroup is null ? "Move tune" : "Move selection",
@@ -913,6 +915,14 @@ internal sealed partial class TimelineView : Control
                 if (_rulerHint != hint) Hint?.Invoke(hint);
                 _rulerHint = hint;
             }
+            else if (HitTest(at) is { } marked && HighlightAt(marked, at) is { } part)
+            {
+                string hint = $"Must Play   {Clock(part.Part.From, true)} – {Clock(part.Part.To, true)}   ·   " +
+                    (part.To == 0 ? "Trimmed out. Click to edit the protected range." :
+                        (part.Conflict ? "Conflict with trim, fade or DJ sample. " : "") + "Click to loop, drag to move or resize.");
+                if (_rulerHint != hint) Hint?.Invoke(hint);
+                _rulerHint = hint;
+            }
             else if (HitTest(at) is { Track: < 0 } hit && _tempos.TryGetValue(hit.Clip, out var label) && label.Area.Contains(at))
             {
                 string hint = TempoHint(hit.Clip, label.Time);
@@ -929,6 +939,7 @@ internal sealed partial class TimelineView : Control
             return;
         }
         (_pointer, _free) = (at, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
+        _byBar = (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0;
         DragTo(at);
     }
 
@@ -1029,7 +1040,8 @@ internal sealed partial class TimelineView : Control
     {
         if (_drag == Drag.None)
             return false;
-        bool edits = _drag is not (Drag.Playhead or Drag.Pan or Drag.Range or Drag.Marquee);
+        bool edits = _drag is not (Drag.Playhead or Drag.Pan or Drag.Highlight or Drag.Range or Drag.Marquee);
+        (_highlightEdit, _movingPart) = (null, null);
         _previewRange = null;
         _marquee = null;
         _dragGroup = null;
@@ -1044,6 +1056,7 @@ internal sealed partial class TimelineView : Control
     private void DragTo(Point at)
     {
         bool snap = SnapToBeat && !_free;
+        if (_drag == Drag.Highlight) { MoveHighlight(at); return; }
         if (_drag == Drag.Marquee)
         {
             _marquee = new Rect(new Point(Math.Min(ToX(_anchor), at.X), Math.Min(_pressed.Y, at.Y)),
@@ -1230,7 +1243,10 @@ internal sealed partial class TimelineView : Control
         if (HitTest(at) is { } hit)
         {
             Rect area = Area(hit.Clip);
-            if (Mode == EditMode.Move && (Math.Abs(at.X - area.X) <= Grip || Math.Abs(at.X - area.Right) <= Grip))
+            if (HighlightAt(hit, at) is { } mark)
+                type = Math.Min(at.X - mark.Band.X, mark.Band.Right - at.X) <= Math.Min(Grip, mark.Band.Width / 3)
+                    ? StandardCursorType.SizeWestEast : StandardCursorType.Hand;
+            else if (Mode == EditMode.Move && (Math.Abs(at.X - area.X) <= Grip || Math.Abs(at.X - area.Right) <= Grip))
                 type = StandardCursorType.SizeWestEast;
             else if (BadgeAt(hit, at) != null)
                 type = StandardCursorType.Hand;
@@ -1269,7 +1285,8 @@ internal sealed partial class TimelineView : Control
         var target = _clip;
         (_drag, _point, _curve, _clip) = (Drag.None, null, null, null);
         _edge.Stop();
-        if (done == Drag.Marquee && _document is { } doc)
+        if (done == Drag.Highlight && target != null) FinishHighlight(target);
+        else if (done == Drag.Marquee && _document is { } doc)
         {
             var selected = _extend ? doc.Selection.ToList() : [];
             if (_marquee is { } box && (box.Width >= 3 || box.Height >= 3))
@@ -1312,11 +1329,11 @@ internal sealed partial class TimelineView : Control
     // ---- dropping -------------------------------------------------------------------
 
     /// <summary>Shows where a tune dragged over the timeline would go; null hides it.</summary>
-    public void ShowDrop(Point? at)
+    public void ShowDrop(Point? at, bool sample = false)
     {
         _dropAt = at is { } point ? Math.Max(0, ToSeconds(point.X)) : null;
         if (at is { } p)
-            _dropLane = LaneAt(p.Y);
+            _dropLane = sample ? 2 : LaneAt(p.Y);
         InvalidateVisual();
     }
 

@@ -247,7 +247,7 @@
             <Button x:Name="OptionsButton" Classes="tool" Content="Options…" Padding="5,3" FontSize="13" ToolTip.Tip="Set tune length, tempo, transition length and bass swap">
               <Button.Flyout>
                 <Flyout Placement="TopEdgeAlignedLeft">
-                  <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
+                  <Grid ColumnDefinitions="Auto,224" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="4">
                     <TextBlock Text="Each tune" VerticalAlignment="Center" />
                     <ComboBox x:Name="LengthBox" Grid.Column="1" HorizontalAlignment="Stretch" />
               <TextBlock Grid.Row="1" Text="Mix mode" VerticalAlignment="Center" />
@@ -263,6 +263,8 @@
                     <Button x:Name="TargetButton" Grid.Row="7" Grid.Column="1" HorizontalAlignment="Stretch" Content="No target…" ToolTip.Tip="Plan a mix to a duration in minutes and seconds" />
                     <TextBlock Grid.Row="8" Text="Energy goal" VerticalAlignment="Center" />
                     <Button x:Name="EnergyButton" Grid.Row="8" Grid.Column="1" HorizontalAlignment="Stretch" Content="Off…" ToolTip.Tip="Choose a curve to guide Best order" />
+                    <TextBlock Grid.Row="9" Text="DJ samples" VerticalAlignment="Center" />
+                    <Button x:Name="SampleLibraryButton" Grid.Row="9" Grid.Column="1" HorizontalAlignment="Stretch" Content="Sample library…" ToolTip.Tip="Save, audition and insert voices. Set the intensity and minimum gap for DJ Mix." />
                   </Grid>
                 </Flyout>
               </Button.Flyout>

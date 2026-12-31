@@ -36,6 +36,7 @@ internal static class EditingChecks57
         check("all choices apply the timeline heard in the preview", equal);
         mix.Clips[1].LockTransition = true;
         check("a locked handover offers no alternatives", TransitionChoice.Compare(mix, pair, options).Count == 0);
+        AssistantChecks513.Run(check);
 
         var history = new EditHistory();
         var states = Enumerable.Range(0, 112).Select(i => $"{original} {i} {(i % 2 == 0 ? "🎧" : "🎵")} {original}").ToArray();

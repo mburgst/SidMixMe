@@ -3,7 +3,23 @@ using SidMixMe.Audio;
 namespace SidMixMe.Mixing;
 
 internal sealed record PairDecision(TransitionInfo Original, bool Warning, string? Block);
-internal sealed record SelectedMix(Mix Draft, HashSet<int> Applied, Dictionary<int, string> Skipped);
+internal sealed record SelectedMix(Mix Draft, HashSet<int> Applied, Dictionary<int, string> Skipped)
+{
+    internal SelectedMix Detach() => this with { Draft = Draft.WorkingCopy() };
+}
+
+public sealed partial class Clip
+{
+    // Private preview snapshots can share envelopes. Only placement and
+    // protection change here. Draw and the final accepted mix own deep copies.
+    internal Clip PreviewAt(double start, bool automatic)
+    {
+        Clip copy = (Clip)MemberwiseClone();
+        copy.Start = start;
+        if (automatic) copy.BuiltStart = start;
+        return copy;
+    }
+}
 
 /// <summary>One immutable input, one decision per incoming deck. The setlist can
 /// supply measurements but cannot insert, relocate or replace an occurrence.</summary>
@@ -15,6 +31,13 @@ internal sealed class SelectiveMix
     private readonly HashSet<string> _automatic;
     private readonly HashSet<string> _fixed;
     internal PairDecision[] Choices { get; }
+    // One entry per boundary. The right deck is always the original input.
+    // The effect of an earlier edit on the left deck is captured by its stamp.
+    // Absolute placement is deliberately excluded so suffixes can slide.
+    private sealed record Fade(string? Input, bool Incoming, Clip Left, Clip Right);
+    private readonly Fade?[] _cache;
+    private readonly object _gate = new();
+    internal int Draws { get; private set; }
 
     internal SelectiveMix(Mix before, AutoMixOptions options)
     {
@@ -42,6 +65,7 @@ internal sealed class SelectiveMix
         }
         Choices = [.. Blend.Transitions(before).Select(p => new PairDecision(p,
             p.HasIssue || AutoMix.Rate(p, options).Score < 45, Block(p)))];
+        _cache = new Fade?[Choices.Length];
     }
 
     private Clip Prepare(Clip current)
@@ -58,9 +82,18 @@ internal sealed class SelectiveMix
     }
 
     internal SelectedMix Build(IReadOnlySet<int> selected, IReadOnlySet<int> protect, CancellationToken cancel = default)
+        => Preview(selected, protect, cancel).Detach();
+
+    internal SelectedMix Preview(IReadOnlySet<int> selected, IReadOnlySet<int> protect, CancellationToken cancel = default)
     {
-        var mix = _before.WorkingCopy();
-        var decks = mix.Decks.OrderBy(c => c.Start).ToArray();
+        lock (_gate) return Compute(selected, protect, cancel);
+    }
+
+    private SelectedMix Compute(IReadOnlySet<int> selected, IReadOnlySet<int> protect, CancellationToken cancel)
+    {
+        cancel.ThrowIfCancellationRequested();
+        var mix = _before.WorkingCopy(preview: true);
+        var decks = _before.Decks.OrderBy(c => c.Start).ToArray();
         var frozen = new HashSet<string>(_fixed);
         foreach (int i in protect)
             if (!selected.Contains(i))
@@ -76,15 +109,30 @@ internal sealed class SelectiveMix
         {
             cancel.ThrowIfCancellationRequested();
             Clip old = decks[i], next = decks[i + 1];
-            next.Start += shift;
+            if (shift != 0) decks[i + 1] = next = next.PreviewAt(next.Start + shift, _automatic.Contains(next.Id));
             if (!selected.Contains(i)) continue;
             if (Choices[i].Block is { } reason) { skipped[i] = reason; continue; }
             if (frozen.Contains(old.Id) || frozen.Contains(next.Id))
             { skipped[i] = "Adjacent protection"; continue; }
 
-            Clip a = Prepare(old), b = Prepare(next);
-            if (!Blend.Redraw(a, b, _options.Blend) || b.Start < a.Start)
-            { skipped[i] = "No room for this fade"; continue; }
+            bool incoming = applied.Contains(i - 1);
+            Clip a, b;
+            if (_cache[i] is { } hit && hit.Input == old.BuiltStamp && hit.Incoming == incoming)
+            {
+                a = hit.Left.PreviewAt(old.Start, true);
+                b = hit.Right.PreviewAt(old.Start + (hit.Right.Start - hit.Left.Start), true);
+            }
+            else
+            {
+                Draws++;
+                a = Prepare(old);
+                b = Prepare(next);
+                if (!Blend.Redraw(a, b, _options.Blend) || b.Start < a.Start)
+                { skipped[i] = "No room for this fade"; continue; }
+                MixUpdate.MarkBuilt(a);
+                MixUpdate.MarkBuilt(b);
+                _cache[i] = new(old.BuiltStamp, incoming, a, b);
+            }
             double delta = MixPlan.EndOf(b) - MixPlan.EndOf(next);
             if (i < lastFixed && Math.Abs(delta) > 1e-6)
             { skipped[i] = "Would shift a protected boundary"; continue; }
@@ -92,12 +140,16 @@ internal sealed class SelectiveMix
             (decks[i], decks[i + 1]) = (a, b);
             applied.Add(i);
         }
-        foreach (int i in protect) decks[i + 1].LockTransition = true;
+        foreach (int i in protect)
+        {
+            Clip c = decks[i + 1];
+            decks[i + 1] = c.PreviewAt(c.Start, _automatic.Contains(c.Id));
+            decks[i + 1].LockTransition = true;
+        }
         var index = decks.ToDictionary(c => c.Id);
         for (int i = 0; i < mix.Clips.Count; i++)
             if (index.TryGetValue(mix.Clips[i].Id, out var deck)) mix.Clips[i] = deck;
-        foreach (var clip in decks)
-            if (_automatic.Contains(clip.Id) && !_fixed.Contains(clip.Id)) MixUpdate.MarkBuilt(clip);
+        cancel.ThrowIfCancellationRequested();
         if (applied.Count > 0)
         {
             int count = mix.Clips.Count;

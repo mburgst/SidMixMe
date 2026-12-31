@@ -27,7 +27,8 @@ internal sealed partial class MainWindow
     {
         var dialog = PanelWindow("Choose transitions", 644);
         using var session = new DraftLoop(_document);
-        var plan = new SelectiveMix(proposal.Before, proposal.After.Options!);
+        var plan = await Task.Run(() => new SelectiveMix(proposal.Before, proposal.After.Options!));
+        if (!owner.IsVisible) return false;
         var choices = plan.Choices;
         if (choices.Length == 0) return false;
         HashSet<int> selected = [], protect = [];
@@ -39,8 +40,8 @@ internal sealed partial class MainWindow
         var problems = new Button { Content = "Warnings only" };
         var all = new Button { Content = "All editable" };
         var none = new Button { Content = "None" };
-        var current = new Button { Content = "Hear current" };
-        var after = new Button { Content = "Hear selection" };
+        var current = new Button { Content = "A · Current" };
+        var after = new Button { Content = "B · Selection" };
         var stop = new Button { Content = "Stop" };
         var apply = new Button { Content = "Apply selection", Classes = { "accent" } };
         var before = new TextBlock();
@@ -65,17 +66,41 @@ internal sealed partial class MainWindow
                 pair.Original.Reason ?? (pair.Warning ? "Difficult match" : "No warning on this transition.");
             updating = false;
         }
-        void Rebuild()
+        CancellationTokenSource? active = null;
+        dialog.Closed += (_, _) => active?.Cancel();
+        async void Rebuild()
         {
             session.Stop();
+            active?.Cancel();
+            using var work = active = new CancellationTokenSource();
+            var token = work.Token;
+            var picks = new HashSet<int>(selected);
+            var locks = new HashSet<int>(protect);
+            result = null;
+            after.IsEnabled = apply.IsEnabled = false;
+            Details();
+            total.Text = "Updating transitions…";
             try
             {
-                result = plan.Build(selected, protect);
-                edges = [.. Blend.Transitions(result.Draft)];
-                double duration = AutoMix.Duration(result.Draft.Clips);
-                total.Text = $"{result.Applied.Count} optimized   ·   {protect.Count} new locks   ·   {result.Skipped.Count} skipped   ·   {TimelineView.Clock(duration, true)}{TargetDifference(duration, proposal.After.Options!)}";
+                var computed = await Task.Run(() =>
+                {
+                    var draft = plan.Preview(picks, locks, token);
+                    token.ThrowIfCancellationRequested();
+                    var pairs = Blend.Transitions(draft.Draft).ToArray();
+                    return (draft, pairs, duration: AutoMix.Duration(draft.Draft.Clips));
+                }, token);
+                if (token.IsCancellationRequested) return;
+                (result, edges) = (computed.draft, computed.pairs);
+                double duration = computed.duration;
+                total.Text = $"{result.Applied.Count} optimized   ·   {protect.Count} new {(protect.Count == 1 ? "lock" : "locks")}   ·   {result.Skipped.Count} skipped   ·   {TimelineView.Clock(duration, true)}{TargetDifference(duration, proposal.After.Options!)}";
             }
-            catch (InvalidOperationException e) { result = null; total.Text = e.Message; }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+            catch (Exception e)
+            {
+                if (token.IsCancellationRequested) return;
+                total.Text = e.Message;
+            }
+            finally { if (active == work) active = null; }
             after.IsEnabled = result != null;
             apply.IsEnabled = result != null && (result.Applied.Count > 0 || protect.Count > 0);
             updating = true;
@@ -96,11 +121,14 @@ internal sealed partial class MainWindow
             if (check.IsChecked == true) set.Add(index); else set.Remove(index);
             Rebuild();
         }
-        void Hear(Mix mix, Clip entry)
+        var compare = new PreviewSwitch(session);
+        PreviewSwitch.Region Region(Mix mix, Clip entry)
         {
             var (from, to) = PreviewRange(entry);
-            session.Start(mix, from, to);
+            return new(mix, from, to, entry);
         }
+        void Hear(bool useB) => compare.Play(useB, Region(proposal.Before, choices[index].Original.To),
+            result == null ? null : Region(result.Draft, edges[index].To));
         list.SelectionChanged += (_, _) =>
         {
             if (updating || list.SelectedIndex < 0) return;
@@ -113,10 +141,10 @@ internal sealed partial class MainWindow
         all.Click += (_, _) => Select(false);
         problems.Click += (_, _) => Select(true);
         none.Click += (_, _) => { selected.Clear(); protect.Clear(); Rebuild(); };
-        current.Click += (_, _) => Hear(proposal.Before, choices[index].Original.To);
-        after.Click += (_, _) => { if (result != null) Hear(result.Draft, edges[index].To); };
+        current.Click += (_, _) => Hear(false);
+        after.Click += (_, _) => Hear(true);
         stop.Click += (_, _) => session.Stop();
-        apply.Click += (_, _) => { proposal.Accepted = result; dialog.Close(true); };
+        apply.Click += (_, _) => { proposal.Accepted = result?.Detach(); dialog.Close(true); };
         Select(warningsOnly);
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
@@ -127,7 +155,7 @@ internal sealed partial class MainWindow
                 list,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 15, Children = { replace, keep } },
                 before, proposed, reason,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { current, after, stop } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { current, after, stop, compare.Controls } },
                 status, total, DialogButtons(dialog, "Cancel", apply)
             }
         } };

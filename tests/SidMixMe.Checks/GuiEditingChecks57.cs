@@ -106,10 +106,16 @@ internal static partial class GuiChecks
         Check("B restores the last alternative and the A/B options fit the dialog",
             choices.SelectedItem is TransitionChoice { Name: "Echo Out" } && Inside(level, compare) && Inside(auto, compare)
             && interval.SelectedItem as string == "8 bars" && Inside(interval, compare));
+        var protect = Part<CheckBox>(compare, "ProtectChoice");
+        protect.IsChecked = true;
+        Check("transition assistant names the routing and local conflicts before locking",
+            Inside(protect, compare) && Inside(Part<TextBlock>(compare, "ChoiceMusic"), compare)
+            && Part<TextBlock>(compare, "ChoiceMusic").Text?.Contains("Echo") == true
+            && Inside(Part<TextBlock>(compare, "ChoiceConflicts"), compare));
         Picture("57-assistant", compare);
         Activate(compare, "Apply");
         Check("the chosen fade applies in one step and stops the private loop",
-            document.Mix.Clips[0].FadeOut?.Echo == true && WaitFor(() => !document.Monitor.IsLooping, 5));
+            document.Mix.Clips[0].FadeOut?.Echo == true && document.Mix.Clips[1].LockTransition && WaitFor(() => !document.Monitor.IsLooping, 5));
         document.Undo();
         Check("assistant undo restores the exact original arrangement", document.Snapshot == before);
         TimelineFeatures59(timeline, document);

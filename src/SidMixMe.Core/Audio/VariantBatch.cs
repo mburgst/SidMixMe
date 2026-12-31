@@ -42,17 +42,13 @@ internal sealed partial class AudioExportQueue
     {
         if (destinations.Length == 0) throw new ArgumentException("Select at least one variant.");
         HashSet<string> taken;
-        double[] ratios;
+        double? history;
         lock (_journal)
         {
             taken = ReservedOutputs();
-            ratios = [.. _jobs.Where(j => j.Status.State == ExportState.Complete && j.WorkSeconds > 0)
-                .TakeLast(9).Select(j => j.Status.Active.TotalSeconds / j.WorkSeconds)
-                .Where(r => r is > 0 and < 1000).Order()];
+            history = RecentRate();
         }
-        // All encoders consume the same render pass. Use the recent median
-        // per pass, falling back to real time until a full export has finished.
-        double ratio = ratios.Length == 0 ? 1 : ratios[ratios.Length / 2];
+        double ratio = history ?? 1;
         List<PlannedVariant> planned = [];
         List<string> issues = [];
         foreach (var (variant, requested, profile) in destinations)
@@ -83,46 +79,20 @@ internal sealed partial class AudioExportQueue
         var sources = new Mix { Clips = [.. destinations.SelectMany(d => MixExport.Required(d.Variant.State, null))] };
         foreach (var source in ProjectRepair.Inspect(sources, token))
             issues.Add($"Missing or changed SID: {source.Name}");
-        var volumes = CheckSpace(planned, issues);
-        return new([.. planned], [.. issues], volumes, ratios.Length > 0);
-    }
-
-    private string[] CheckSpace(IReadOnlyList<PlannedVariant> items, List<string> issues)
-    {
-        var volumes = new Dictionary<string, (double Size, double Scratch, double? Free)>();
-        foreach (var group in items.GroupBy(item => Path.GetDirectoryName(item.Path)!))
-        {
-            if (!Directory.Exists(group.Key)) issues.Add($"Folder unavailable: {group.Key}");
-            double? free = AudioExportOptions.AvailableMiB(group.First().Path, out string root);
-            volumes[root] = (volumes.GetValueOrDefault(root).Size + group.Sum(i => i.SizeMiB), 0, free);
-        }
-        // Jobs run serially. Only one checkpoint file is needed at a time.
-        // Insufficient space for optional checkpoints doesn't block an export.
-        if (RecoveryFolder is { } folder)
-        {
-            double? free = AudioExportOptions.AvailableMiB(folder, out string root);
-            volumes[root] = (volumes.GetValueOrDefault(root).Size, items.Max(i => i.RecoveryMiB), free);
-        }
-        List<string> summary = [];
-        foreach (var (root, (size, scratch, free)) in volumes)
-        {
-            if (size > 0 && free < size + 1) issues.Add($"Insufficient space on {root}.");
-            string available = free.HasValue ? $"{free:N1} MiB free" : "free space unknown";
-            string extra = scratch == 0 ? "" : $" + up to {scratch:N1} MiB recovery";
-            if (scratch > 0 && free < size + scratch + 16) extra += " (limited)";
-            summary.Add($"{root}   {size:N1} MiB{extra}   ·   {available}");
-        }
-        return [.. summary];
+        string[] volumes;
+        lock (_journal)
+            volumes = CheckSpace(planned.Select(i => new ExportDemand(i.Path, i.SizeMiB, i.RecoveryMiB, 0)), issues);
+        return new([.. planned], [.. issues], volumes, history.HasValue);
     }
 
     internal IReadOnlyList<AudioExportJob> QueueVariants(VariantBatch batch, bool paused = false)
     {
         if (batch.Issues.Length > 0) throw new IOException(batch.Issues[0]);
-        List<string> issues = [];
-        CheckSpace(batch.Items, issues);
-        if (issues.Count > 0) throw new IOException(issues[0]);
         lock (_journal)
         {
+            List<string> issues = [];
+            CheckSpace(batch.Items.Select(i => new ExportDemand(i.Path, i.SizeMiB, i.RecoveryMiB, 0)), issues);
+            if (issues.Count > 0) throw new IOException(issues[0]);
             var taken = ReservedOutputs();
             foreach (string output in batch.Items.SelectMany(i => i.Outputs))
                 if (!taken.Add(output) || File.Exists(output) || Directory.Exists(output))

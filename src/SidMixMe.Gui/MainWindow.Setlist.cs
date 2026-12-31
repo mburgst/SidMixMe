@@ -66,6 +66,7 @@ internal sealed partial class MainWindow
         };
         TargetButton.Click += (_, _) => ChooseTarget();
         EnergyButton.Click += (_, _) => ChooseEnergy();
+        SampleLibraryButton.Click += (_, _) => { OptionsButton.Flyout?.Hide(); ShowSamples(); };
         TransitionsButton.Click += (_, _) => ShowTransitions();
         LevelBox.IsCheckedChanged += (_, _) =>
         {
@@ -568,7 +569,7 @@ internal sealed partial class MainWindow
         }
         bool existing = _document.Mix.Clips.Count > 0;
         bool update = existing && (warningsOnly || quick || optimize || _document.Mix.QuickMix);
-        bool review = sort || existing || !quick && _document.Options.TargetSeconds > 0 && _document.Mix.Setlist.Any(c => c.HasHighlights);
+        bool review = sort || existing || !quick && _document.Options.TargetSeconds > 0;
         if (!sort && existing && !update)
         {
             var dialog = PanelWindow("Update the timeline", 500);

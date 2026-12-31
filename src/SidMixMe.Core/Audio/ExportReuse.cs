@@ -61,10 +61,34 @@ internal sealed class ExportReuse
         hash.AppendData(BitConverter.GetBytes(gain));
         _empty = Convert.ToHexString(hash.GetCurrentHash());
         _prefixes = new (long, string)[inputs.Length];
-        // At time t, include every contribution that could have entered the limiter.
-        // Keep the summation order in the key even when clips were stored out of order.
+        // Hash each audible contribution in playback order. A voice exchange
+        // changes its host, so include its routing and verified inputs from the
+        // host's first frame. Preserve the order used by DjMix.DuckSamples.
+        var replacements = inputs.Index()
+            .Where(p => p.Item.Clip.Sample is { Layer: false, HostVoice: >= 1 and <= 9 })
+            .ToLookup(p => p.Item.Clip.Sample!.HostId);
         int i = 0;
         foreach (var (ordinal, slot) in inputs.Index().OrderBy(p => p.Item.Clip.Start))
+        {
+            var c = slot.Clip;
+            Append(ordinal, slot);
+            if (c.Sample is null)
+                foreach (var (index, insert) in replacements[c.Id])
+                {
+                    hash.AppendData("duck/1"u8);
+                    hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(new
+                    {
+                        insert.Clip.Sample!.HostVoice, active = c.RoleMap is { Active: true },
+                        from = c.FadeIn?.To, to = c.FadeOut?.From,
+                        manual = c.Tracks.Select(t => t.Volume.Points.Any(p => p.Dj == DjSide.None))
+                    }));
+                    Append(index, insert);
+                }
+            long first = (long)Math.Ceiling(c.Start * Player.SampleRate);
+            _prefixes[i++] = (first, Convert.ToHexString(hash.GetCurrentHash()));
+        }
+
+        void Append(int ordinal, (Clip Clip, string? ArrangedKey) slot)
         {
             var c = slot.Clip;
             // Only keep effective playback inputs. The SID digest identifies the song
@@ -89,8 +113,6 @@ internal sealed class ExportReuse
                 })
             };
             hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(input));
-            long first = (long)Math.Ceiling(c.Start * Player.SampleRate);
-            _prefixes[i++] = (first, Convert.ToHexString(hash.GetCurrentHash()));
         }
 
         static object Eq(Band band) => new { band.Gain, curve = PlaybackShape.Points(band.Curve) };

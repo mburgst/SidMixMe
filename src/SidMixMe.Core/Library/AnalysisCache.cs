@@ -31,7 +31,8 @@ internal sealed class AnalysisCache
         Loaded = Task.Run(Load);
     }
 
-    public async Task<TuneAnalysis> Find(string file, Key id, Func<Task<TuneAnalysis>> analyse, bool requireEnergy = false)
+    public async Task<TuneAnalysis> Find(string file, Key id, Func<Task<TuneAnalysis>> analyse, bool requireEnergy = false,
+        Func<TuneAnalysis, Task<TuneAnalysis>>? upgrade = null)
     {
         await Loaded.ConfigureAwait(false);
         if (_results.TryGetValue(id, out var saved))
@@ -50,6 +51,14 @@ internal sealed class AnalysisCache
             try
             {
                 if (id.Full && ReadDetails(id) is { } hit) ready.SetResult(hit);
+                else if (id.Full && upgrade != null && ReadDetails(id, legacy: true) is { } prior)
+                {
+                    // The old record already contains the measured beat, sections and
+                    // loudness. Only the original SID writes are needed for the bars.
+                    var migrated = await upgrade(prior).ConfigureAwait(false);
+                    Write(file, id, migrated);
+                    ready.SetResult(migrated);
+                }
                 else
                 {
                     var result = (await analyse().ConfigureAwait(false)) with { ContentId = id.Content };
@@ -77,14 +86,21 @@ internal sealed class AnalysisCache
         && t.Key is null or { Length: <= 3 } && t.Tuning is >= -0.5 and <= 0.5
         && t.GridEnergy is null or >= 0 and <= 1 && t.Confidence is >= 0 and <= 1 && t.Peak is >= 0 and <= 2 && t.Loudness is null or >= -70 and <= 20
         && t.Entry >= 0 && t.Entry <= t.Exit && t.Exit <= t.MusicEnd && t.MusicEnd <= id.Length + 0.1
-        && (!id.Full || t.MusicEnd > 0 && t.Sections?.Valid(id.Length) == true);
+        && (!id.Full || t.MusicEnd > 0 && t.Sections?.Valid(id.Length) == true && t.Patterns is not { Valid: false });
 
-    private string DetailPath(Key id) => Path.Combine(Folder,
-        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(id))) + ".detail");
+    private string DetailPath(Key id, bool legacy = false) => Path.Combine(Folder,
+        Convert.ToHexStringLower(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(id))) + (legacy ? ".detail" : ".bars.detail"));
 
-    private TuneAnalysis? ReadDetails(Key id)
+    private static bool IsDetail(string path)
     {
-        string path = DetailPath(id);
+        string stem = Path.GetFileNameWithoutExtension(path);
+        if (stem.EndsWith(".bars", StringComparison.Ordinal)) stem = stem[..^5];
+        return stem.Length == 64 && stem.All(Uri.IsHexDigit);
+    }
+
+    private TuneAnalysis? ReadDetails(Key id, bool legacy = false)
+    {
+        string path = DetailPath(id, legacy);
         try
         {
             var info = new FileInfo(path);
@@ -224,7 +240,7 @@ internal sealed class AnalysisCache
             // Old, unused detail files can be regenerated. User settings and
             // queue recovery are outside this versioned directory.
             foreach (var old in new DirectoryInfo(Folder).EnumerateFiles("*.detail"))
-                if (old.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-90)) old.Delete();
+                if (IsDetail(old.Name) && old.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-90)) old.Delete();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidDataException) { }
         return [.. files.Values];
@@ -255,7 +271,7 @@ internal sealed class AnalysisCache
                 using var writer = LockIndex();
                 File.Delete(Index);
                 foreach (string path in Directory.EnumerateFiles(Folder, "*.detail"))
-                    if (Path.GetFileNameWithoutExtension(path) is { Length: 64 } name && name.All(Uri.IsHexDigit))
+                    if (IsDetail(path))
                         File.Delete(path);
             }
             foreach (var pair in _results)

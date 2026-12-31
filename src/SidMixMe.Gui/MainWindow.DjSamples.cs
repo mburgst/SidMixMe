@@ -66,20 +66,23 @@ internal sealed partial class MainWindow
         var apply = new Button { Content = "Replace sample", Classes = { "accent" } };
         DjMix.SampleChoice[] choices = [];
         Clip? alternative = null;
-        bool playingB = false, changing = false;
-        session.Status = s => status.Text = session.Active ? $"{(playingB ? "B" : "A")} · {s}" : s;
+        bool changing = false;
+        var compare = new PreviewSwitch(session);
+        session.Status = s => status.Text = s;
         int Plays() => repeats.SelectedIndex + 2;
         void Listen(bool useB)
         {
             if (alternative == null && useB) return;
-            var draft = new Mix { Gain = mix.Gain, Clips = [.. mix.Clips] };
-            var heard = (useB ? alternative! : sample).Copy();
-            heard.Mute = false;
-            draft.Clips[index] = heard;
-            playingB = useB;
             double end = Math.Max(MixPlan.EndOf(sample), alternative == null ? 0 : MixPlan.EndOf(alternative));
-            // The same timeline bounds on A and B make changes in loop duration audible in context.
-            session.Compare(draft, sample.Start - 1, end + 1, draft.Clips[index], false);
+            // Use the host grid and identical bounds even when the new sample has a different length.
+            PreviewSwitch.Region Region(Clip version)
+            {
+                var draft = new Mix { Gain = mix.Gain, Clips = [.. mix.Clips] };
+                draft.Clips[index] = version.Copy();
+                draft.Clips[index].Mute = false;
+                return new(draft, sample.Start - 1, end + 1, host);
+            }
+            compare.Play(useB, Region(sample), alternative == null ? null : Region(alternative));
         }
         void Show()
         {
@@ -104,7 +107,7 @@ internal sealed partial class MainWindow
             string rhythm = $"{pulse} · rate {alternative.Speed - 1:+0.0%;-0.0%;0%}";
             string layer = alternative.Sample!.Layer ? "Layer" : $"Duck V{choice.HostVoice}";
             fit.Text = $"{rhythm} · {harmony}\n{layer} · {choice.Period:0.##} s source × {Plays()} · {choice.Duration:0.##} s in mix";
-            if (session.Active && playingB) Listen(true);
+            if (session.Active) Listen(compare.HearingB);
         }
         void Refresh(bool advance)
         {
@@ -148,7 +151,7 @@ internal sealed partial class MainWindow
         {
             Margin = new Thickness(14), Spacing = 8, Children =
             {
-                title, current, filters, list, fit, status,
+                title, current, filters, list, fit, status, compare.Controls,
                 DialogButtons(dialog, "Cancel", again, a, b, stop, apply)
             }
         }};

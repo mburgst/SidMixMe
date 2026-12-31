@@ -37,6 +37,10 @@ internal static partial class GuiChecks
         Check("the queue opens with controls for additional exports and retries",
             Inside(queue.GetVisualDescendants().OfType<ListBox>().Single(b => b.Name == "QueuedExports"), queue)
             && queue.GetVisualDescendants().OfType<Button>().Any(b => b.Content as string == "Add export…" && b.IsEnabled));
+        var order = queue.GetVisualDescendants().OfType<Button>()
+            .Where(b => b.Name is "QueueFirst" or "QueueUp" or "QueueDown").ToArray();
+        Check("priority and order controls fit at 960 x 600 and require a waiting job",
+            order.Length == 3 && order.All(b => Inside(b, queue) && !b.IsEnabled));
         Picture("31-queue", queue);
         Activate(queue, "Close");
 

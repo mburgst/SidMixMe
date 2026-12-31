@@ -13,6 +13,7 @@ internal static partial class GuiChecks
         string before = document.Snapshot;
         Press("TempoAssistantButton");
         var editor = Dialog("Tempo assistant");
+        CheckPreview513(editor);
         var protect = Part<CheckBox>(editor, "ProtectTempo");
         var limit = Part<ComboBox>(editor, "TempoLimit");
         Check("tempo assistant fits with live reading, per-tune limit and protection",
@@ -21,6 +22,13 @@ internal static partial class GuiChecks
         limit.SelectedIndex = 3;
         protect.IsChecked = true;
         Wait(0.1);
+        if (!_setlist)
+        {
+            Activate(editor, "B · Edited");
+            Check("tempo protection preview leaves the timeline untouched",
+                WaitFor(() => document.Monitor.IsLooping, 15) && before == document.Snapshot);
+            Activate(editor, "Stop");
+        }
         Picture("58-tempo-assistant", editor);
         Check("protection disables the limit and waits for Apply", !limit.IsEnabled && document.Snapshot == before);
         Activate(editor, "Apply");

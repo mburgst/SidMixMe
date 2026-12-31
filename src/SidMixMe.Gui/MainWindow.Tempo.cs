@@ -15,7 +15,9 @@ internal sealed partial class MainWindow
         var options = _document.Options.Blend;
         bool listed = mix.Setlist.Contains(clip);
         bool locked = !listed && Blend.Protected(mix).Contains(clip);
-        var dialog = PanelWindow("Tempo assistant", 582);
+        var dialog = PanelWindow("Tempo assistant", 634);
+        using var session = new DraftLoop(_document);
+        var compare = new PreviewSwitch(session);
         static TextBlock Label(string text, string colour = Colours.Text) => new()
         {
             Text = text, Foreground = Brush.Parse(colour), TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center
@@ -45,6 +47,11 @@ internal sealed partial class MainWindow
             IsEnabled = !locked && Blend.HasAutomaticTempo(clip) };
         ToolTip.SetTip(reset, "Keep manual tempo and curves. Realign adjacent fades without new glides.");
         var apply = new Button { Content = "Apply", Classes = { "accent" }, IsEnabled = !locked };
+        var current = new Button { Content = "A · Current" };
+        var proposed = new Button { Content = "B · Edited", IsEnabled = !locked };
+        var stop = new Button { Content = "Stop" };
+        var status = Label("", Colours.Soft);
+        session.Status = s => status.Text = s;
         var sequence = listed ? mix.Setlist : mix.Clips.OrderBy(c => c.Start).ToList();
         int index = sequence.IndexOf(clip);
         var neighbours = sequence.Where((_, i) => Math.Abs(i - index) == 1).ToArray();
@@ -70,9 +77,53 @@ internal sealed partial class MainWindow
                 break;
             }
         }
-        policy.IsCheckedChanged += (_, _) => Advice();
-        limit.SelectionChanged += (_, _) => Advice();
+        void Changed()
+        {
+            if (limit.SelectedIndex < 0) return;
+            Advice();
+            if (session.Active) Hear(compare.HearingB);
+        }
+        policy.IsCheckedChanged += (_, _) => Changed();
+        limit.SelectionChanged += (_, _) => Changed();
         Advice();
+        PreviewSwitch.Region Region(bool edited)
+        {
+            // A setlist has no timeline yet. Render a local handover on either side of the row.
+            Mix draft;
+            Clip target;
+            if (listed)
+            {
+                var entries = sequence.Where((_, i) => Math.Abs(i - index) <= 1).Select(c => c.Copy()).ToList();
+                draft = new Mix { Setlist = entries, Gain = mix.Gain };
+                if (edited) Blend.SetTempoPolicy(draft, entries.Single(c => c.Id == clip.Id),
+                    policy.IsChecked == true, limits[limit.SelectedIndex], options);
+                draft.Clips = AutoMix.Build(entries, _document.Options).Clips;
+                target = draft.Clips.First(c => c.SourceId == clip.Id && c.Sample is null);
+            }
+            else
+            {
+                draft = edited ? mix.WorkingCopy() : mix;
+                target = draft.Clips[mix.Clips.IndexOf(clip)];
+                if (edited) Blend.SetTempoPolicy(draft, target, policy.IsChecked == true, limits[limit.SelectedIndex], options);
+            }
+            var (from, to) = PreviewRange(target);
+            if (!listed && _cursor > clip.Start + 0.05 && MixDocument.PositionIn(clip, _cursor) is double position)
+            {
+                double at = MixDocument.PlaceOf(target, Math.Clamp(position, target.In, target.Out));
+                from = Math.Max(0, at - 4);
+                to = Math.Min(AutoMix.Duration(draft.Clips), at + 12);
+            }
+            else if (target.FadeIn == null && target.FadeOut is { } exit)
+            {
+                from = Math.Max(0, MixDocument.PlaceOf(target, exit.From) - 4);
+                to = MixDocument.PlaceOf(target, exit.To) + 4;
+            }
+            return new(draft, from, to, target);
+        }
+        void Hear(bool useB) => compare.Play(useB, Region(false), locked ? null : Region(true));
+        current.Click += (_, _) => Hear(false);
+        proposed.Click += (_, _) => Hear(true);
+        stop.Click += (_, _) => session.Stop();
         void Update()
         {
             double? position = listed ? null : MixDocument.PositionIn(clip, _cursor);
@@ -83,11 +134,13 @@ internal sealed partial class MainWindow
         Update();
         reset.Click += (_, _) =>
         {
+            session.Stop();
             _document.Edit(() => Blend.ResetAutomatic(mix, clip, options), "Reset automatic tempo");
             dialog.Close();
         };
         apply.Click += (_, _) =>
         {
+            session.Stop();
             bool protect = policy.IsChecked == true;
             var selected = limits[limit.SelectedIndex];
             _document.Edit(() =>
@@ -113,6 +166,7 @@ internal sealed partial class MainWindow
                     info, cause,
                     Row(Label("Automatic limit"), limit), policy, hint,
                     Row(Label("●  Manual curve", "#5CE1FF"), Label("■  Automatic glide", Colours.Warning), Label("Timeline mode 3", Colours.Soft)),
+                    Row(current, proposed, stop, compare.Controls), status,
                     DialogButtons(dialog, "Cancel", reset, apply)
                 }
             }

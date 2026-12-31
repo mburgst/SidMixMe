@@ -12,6 +12,10 @@ internal sealed partial class Settings
     /// <summary>All tunes of a mix at the median of their tempos instead of each at its own.</summary>
     public bool MedianTempo { get; set; }
     public bool DjMix { get; set; }
+    public bool UseLibrarySamples { get; set; }
+    public Mixing.SampleIntensity Intensity { get; set; }
+    public int SampleGap { get; set; }
+    public List<Mixing.LibrarySample> Samples { get; set; } = [];
     public int MaxTempoPercent { get; set; }
     public bool LevelVolumes { get; set; }
     public bool SmartTransitions { get; set; }
@@ -68,9 +72,11 @@ internal sealed partial class Settings
     [System.Text.Json.Serialization.JsonIgnore]
     public Mixing.AutoMixOptions Defaults
     {
-        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions, DjMix: DjMix);
-        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions, DjMix) =
-            (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent, value.LevelVolumes, value.SmartTransitions, value.DjMix);
+        get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions, DjMix: DjMix)
+            { Intensity = Intensity, SampleGap = SampleGap };
+        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions, DjMix, Intensity, SampleGap) =
+            (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent, value.LevelVolumes, value.SmartTransitions, value.DjMix,
+                value.Intensity, value.SampleGap);
     }
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");
@@ -86,6 +92,7 @@ internal sealed partial class Settings
             settings.Defaults = new();
         settings.Folders ??= [];
         settings.Patterns = [.. (settings.Patterns ?? []).Where(p => p is { Valid: true }).Take(128)];
+        settings.Samples = [.. (settings.Samples ?? []).Where(p => p is { Valid: true }).DistinctBy(p => p.Id)];
         settings.Grids ??= new();
         settings.HotCues ??= new();
         foreach (var (key, cues) in settings.HotCues)

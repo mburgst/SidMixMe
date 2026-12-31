@@ -72,12 +72,13 @@ public sealed partial class Mix
         }
     }
 
-    internal Mix WorkingCopy() => new()
+    internal Mix WorkingCopy(bool preview = false) => new()
     {
         Version = Version, Gain = Gain, Options = Options, QuickMix = QuickMix,
         AppliedSetlist = AppliedSetlist is { } applied ? applied with { Choices = new(applied.Choices) } : null,
         ReviewedTransitions = ReviewedTransitions is null ? null : new(ReviewedTransitions),
-        Clips = [.. Clips.Select(c => c.Copy())], Setlist = [.. Setlist.Select(c => c.Copy())],
+        Clips = [.. Clips.Select(c => preview && c.Sample == null ? c : c.Copy())],
+        Setlist = preview ? Setlist : [.. Setlist.Select(c => c.Copy())],
         Markers = [.. Markers], Range = Range
     };
 

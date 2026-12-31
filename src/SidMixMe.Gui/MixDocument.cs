@@ -431,6 +431,12 @@ internal sealed partial class MixDocument : IDisposable
         // The palette owns Avalonia brushes. Initialise it on the window thread.
         int colours = Colours.Tunes.Length;
         AutoMixOptions planning = quick ? options with { TargetSeconds = 0 } : options;
+        if (planning.DjMix && !sort && !warningsOnly && _settings.UseLibrarySamples && _settings.Samples.Count > 0)
+        {
+            var library = await LibrarySamples(cancel);
+            CheckCurrent();
+            planning = planning with { LocalSamples = library };
+        }
         MixProposal proposal = await Task.Run(() => warningsOnly ? MixProposal.ForSelection(before, planning) :
             MixProposal.Prepare(before, planning, colours, update, sort, cancel), cancel).WaitAsync(cancel);
         CheckCurrent();
@@ -442,7 +448,7 @@ internal sealed partial class MixDocument : IDisposable
             Edit(() => Mix.Setlist = [.. order.Select(c => tunes[positions[c]])], "Best order");
             return "Setlist sorted. The timeline is unchanged. Ctrl+Z to undo.";
         }
-        var clips = (proposal.Accepted?.Draft ?? proposal.After).Clips;
+        var clips = (proposal.Accepted?.Draft ?? proposal.Timed ?? proposal.After).Clips;
         Player.Stop();
         Edit(() =>
         {
@@ -465,7 +471,8 @@ internal sealed partial class MixDocument : IDisposable
         string transitions = pairs > 0 ? $"  ·  {blended} of {pairs} transitions blended" : "";
         if (options.DjMix && pairs > 0)
             transitions += DjSummary(clips);
-        return $"Mix ready  ·  {TimelineView.Clock(proposal.Proposed.Duration, false)}{MainWindow.TargetDifference(proposal.Proposed.Duration, options)}{transitions}.{LargeChanges(clips)} Press Space to play or Ctrl+Z to undo.";
+        double duration = AutoMix.Duration(clips);
+        return $"Mix ready  ·  {TimelineView.Clock(duration, false)}{MainWindow.TargetDifference(duration, options)}{transitions}.{LargeChanges(clips)} Press Space to play or Ctrl+Z to undo.";
     }
 
     public void ChangeSong(Clip clip, int song) => Try(() =>
@@ -730,13 +737,27 @@ internal sealed partial class MixDocument : IDisposable
         return $"  ·  DJ Mix loops on {loops} of {clips.Count - samples - 1} transitions  ·  {samples} samples";
     }
 
-    public void BlendAll()
+    private Task<LibrarySample[]> LibrarySamples(CancellationToken cancel)
     {
+        var entries = _settings.Samples.ToArray();
+        return Task.Run(() => LibrarySample.Available(entries, cancel), cancel);
+    }
+
+    public async void BlendAll()
+    {
+        var blend = Options.Blend;
+        if (blend.DjMix && _settings.UseLibrarySamples && _settings.Samples.Count > 0)
+        {
+            long revision = _revision;
+            try { blend = blend with { LocalSamples = await LibrarySamples(_closing.Token) }; }
+            catch (OperationCanceledException) { return; }
+            if (_closing.IsCancellationRequested || revision != _revision || _before != null) return;
+        }
         int done = 0, all = Math.Max(0, Mix.Decks.Count() - 1);
         if (all > 0)
             Edit(() =>
             {
-                done = Blend.All(Mix, Options.Blend);
+                done = Blend.All(Mix, blend);
                 // This applies the blending options, but it does not redo trims or levelling.
                 if (Mix.AppliedSetlist is { Options: { } used } state)
                     Mix.AppliedSetlist = state with { Options = Options with

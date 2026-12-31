@@ -28,6 +28,10 @@ public enum MixTempo
 public sealed record BlendOptions(int Bars = 8, bool SwapBass = true, MixTempo Tempo = MixTempo.Own, int MaxTempoPercent = 0,
     bool SmartTransitions = false, bool DjMix = false)
 {
+    internal SampleIntensity Intensity { get; init; }
+    internal int SampleGap { get; init; }
+    internal LibrarySample[]? LocalSamples { get; init; }
+
     // One edit only. Reset automatic tempo realigns the volume fades without drawing new glides.
     internal bool KeepCurves { get; init; }
 }

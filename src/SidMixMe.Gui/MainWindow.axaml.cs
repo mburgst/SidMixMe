@@ -63,6 +63,8 @@ internal sealed partial class MainWindow : Window
         Timeline.SizeChanged += (_, _) => ShowScroll();
         Timeline.SeekRequested += Seek;
         Timeline.MenuRequested += ShowMenu;
+        Timeline.PreviewHighlight += LoopSelection;
+        Timeline.EditHighlight += ShowHighlights;
         _browser.Grown += () => Dispatcher.UIThread.Post(() => Search(false, _restoreBrowser ? _settings.BrowserPage : _page));
 
         WireTools();
@@ -499,6 +501,7 @@ internal sealed partial class MainWindow : Window
         else if (clip is not null)
         {
             Clip? before = _document.Previous(clip);
+            if (clip.Sample == null) Item("Must Play…", () => ShowHighlights(clip));
             if (clip.SourceId is { } source && _document.Mix.Setlist.Find(c => c.Id == source) is { } linked)
                 Item("Replace tune…", () => FindBridge(linked, replace: true, timeline: true));
             Item(clip.Locked ? "Unlock tune" : "Lock tune", () => _document.Edit(() => clip.Locked = !clip.Locked));
@@ -516,6 +519,7 @@ internal sealed partial class MainWindow : Window
             Item("Cut off what is behind", () => _document.Trim(clip, at, false, snap), "O", group: edit);
             Item("Divide here", () => _document.Split(clip, at, snap), "D", group: edit);
             Item("Loop assistant…", () => LoopAssistant(clip, at), "Shift+L", group: edit);
+            Item("Save voice to library…", () => CaptureSample(clip, at), group: edit);
             Item("Remove and close gap", () => _document.RemoveSelection(clip, true), "Shift+Delete",
                 !Blend.Protected(_document.Mix).Contains(clip), edit);
             Item(clip.Loop is null ? "Loop 4 bars from here" : "Remove the loop", () => _document.ToggleLoop(clip, at, snap), "L", group: edit);
@@ -553,6 +557,7 @@ internal sealed partial class MainWindow : Window
             Item("Find a command…", ShowCommands, "Ctrl+K");
             Item("Mix variants…", ShowVariants, "Ctrl+Shift+V");
             Item("Markers & range…", ShowRanges, "Ctrl+Shift+M");
+            Item("DJ sample library…", ShowSamples);
             Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
             Item("Original tempo for all", () => _document.ResetTempo(null), "Shift+R", AllTemposButton.IsEnabled);
             Item("Make the mix from the setlist", () => _ = MakeMix(), "Ctrl+M", _document.Mix.Setlist.Count > 0);
@@ -954,9 +959,11 @@ internal sealed partial class MainWindow : Window
         {
             Point at = e.GetPosition(Timeline);
             bool over = new Rect(Timeline.Bounds.Size).Contains(at) && (!e.DataTransfer.Contains(DataFormat.File) || _document.Mix.Clips.Count > 0);
-            bool takes = e.DataTransfer.Contains(DataFormat.File) || (over || OverSetlist(e)) && (e.DataTransfer.Contains(TuneFormat) || e.DataTransfer.Contains(SetlistFormat));
+            bool sample = over && e.DataTransfer.Contains(SampleFormat);
+            bool takes = sample ||
+                e.DataTransfer.Contains(DataFormat.File) || (over || OverSetlist(e)) && (e.DataTransfer.Contains(TuneFormat) || e.DataTransfer.Contains(SetlistFormat));
             e.DragEffects = takes ? DragDropEffects.Copy : DragDropEffects.None;
-            Timeline.ShowDrop(takes && over ? at : null);
+            Timeline.ShowDrop(takes && over ? at : null, sample);
         });
         AddHandler(DragDrop.DragLeaveEvent, (_, _) => Timeline.ShowDrop(null));
         AddHandler(DragDrop.DropEvent, async (_, e) =>
@@ -965,6 +972,12 @@ internal sealed partial class MainWindow : Window
             bool over = new Rect(Timeline.Bounds.Size).Contains(at);
             Timeline.ShowDrop(null);
             (double start, int lane) = Timeline.DropPlace(at);
+            if (over && e.DataTransfer.TryGetValue(SampleFormat) is { } sampleId)
+            {
+                if (_settings.Samples.Find(s => s.Id == sampleId) is { } entry)
+                    DropLibrarySample(entry, start);
+                return;
+            }
             if (e.DataTransfer.TryGetValue(TuneFormat) is { } tune)
             {
                 if (_draggedTunes is { Length: > 1 } group && (over || OverSetlist(e)))

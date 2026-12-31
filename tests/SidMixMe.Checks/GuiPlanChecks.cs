@@ -73,6 +73,7 @@ internal static partial class GuiChecks
         string before = document.Snapshot;
         _window.EditDjSample(sample);
         var dialog = Dialog("Edit DJ sample");
+        CheckPreview513(dialog);
         ComboBox Pick(string name) => dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == name);
         var candidates = dialog.GetVisualDescendants().OfType<ListBox>().Single(c => c.Name == "SampleAlternatives");
         Pick("SampleSource").SelectedIndex = 1;
@@ -96,6 +97,7 @@ internal static partial class GuiChecks
         Check("one replacement preserves the sample identity and other slots",
             document.Selected is { } changed && changed.Id == sample.Id && DjMix.SampleInfo(changed) == (1, 1, 4)
             && document.Mix.Clips.Where(c => c.Id != sample.Id).SequenceEqual(otherSlots));
+        SampleLibraryFeatures(document, document.Mix.Clips.Single(c => c.Id == sample.Id));
         document.Undo();
         Check("undo restores the original DJ sample", before == document.Snapshot);
         document.Undo();

@@ -69,6 +69,10 @@ internal sealed partial class MainWindow
         var timings = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         var detail = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         var bar = new ProgressBar { Maximum = 1, Height = 6 };
+        var up = new Button { Content = "Up", Name = "QueueUp" };
+        var down = new Button { Content = "Down", Name = "QueueDown" };
+        var first = new Button { Content = "Run next", Name = "QueueFirst" };
+        var remaining = new TextBlock { VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis };
         var pause = new Button { Content = "Pause" };
         var stop = new Button { Content = "Cancel job" };
         var clear = new Button { Content = "Clear finished" };
@@ -91,6 +95,10 @@ internal sealed partial class MainWindow
                 states[i].Text = $"{job.Status.State}   ·   {string.Join(" + ", job.Options.Extensions(Path.GetExtension(job.Path)).Select(e => e[1..].ToUpperInvariant()))}   ·   {Path.GetFileName(job.Path)}   ·   {job.Queued.ToLocalTime():g}";
             }
             var status = Current()?.Status;
+            var selected = Current();
+            first.IsEnabled = up.IsEnabled = selected != null && AudioQueue.CanMove(selected, -1);
+            down.IsEnabled = selected != null && AudioQueue.CanMove(selected, 1);
+            remaining.Text = AudioQueue.Active ? $"Queue ≈{Time(AudioQueue.RemainingWork())} of work" : "";
             restore.IsVisible = jobs.Any(j => j.Status.State == ExportState.Interrupted);
             saveAs.IsVisible = status?.State is ExportState.Interrupted or ExportState.Failed or ExportState.Cancelled;
             explanation.Text = AudioQueue.Warning ?? (restore.IsVisible
@@ -150,6 +158,22 @@ internal sealed partial class MainWindow
             if (jobs.Count > 0) list.ScrollIntoView(jobs.Count - 1);
             Refresh();
         }
+
+        void Move(int direction)
+        {
+            if (Current() is not { } job) return;
+            try
+            {
+                if (!AudioQueue.MoveWaiting(job, direction)) return;
+                Reload();
+                list.SelectedIndex = jobs.ToList().IndexOf(job);
+                list.ScrollIntoView(list.SelectedIndex);
+            }
+            catch (IOException ex) { audit = job; verdict = ex.Message; Refresh(); }
+        }
+        up.Click += (_, _) => Move(-1);
+        down.Click += (_, _) => Move(1);
+        first.Click += (_, _) => Move(int.MinValue);
 
         pause.Click += async (_, _) =>
         {
@@ -222,10 +246,12 @@ internal sealed partial class MainWindow
         list.SelectionChanged += (_, _) => { if (states.Count == jobs.Count) Refresh(); };
         dialog.Content = new StackPanel
         {
-            Margin = new Thickness(16), Spacing = 10, Children =
+            Margin = new Thickness(16), Spacing = 7, Children =
             {
                 explanation,
-                list, bar, line, timings, new ScrollViewer { MaxHeight = 58, Content = detail },
+                list,
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { first, up, down, remaining } },
+                bar, line, timings, new ScrollViewer { MaxHeight = 58, Content = detail },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pause, stop, restore, clear } },
                 DialogButtons(dialog, "Close", saveAs, another)
             }

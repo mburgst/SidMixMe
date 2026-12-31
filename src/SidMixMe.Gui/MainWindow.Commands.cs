@@ -45,10 +45,14 @@ internal sealed partial class MainWindow
         if (timeline || !setlist)
             yield return new("Make or update mix", "Ctrl+M", "automix setlist", () => _ = MakeMix(), needList);
         yield return new("Review transitions", "Ctrl+T", "bass swap conflict overlap handover", ShowTransitions, playable);
+        yield return new("DJ transition assistant", "", "Übergangsassistent Übergang vergleichen Doppelloop Filter Sweep A/B",
+            AssistTransition, _document.Mix.Decks.Skip(1).Any() ? null : "Add two tunes to the timeline first.");
         yield return new("Record automation", "Ctrl+Shift+R", "live volume tempo bass filter latch write", () => RecordMoves(c, _cursor), canEdit);
         yield return new("Automation patterns", "Ctrl+Shift+A", "curves effects bypass", () => ShowPatternEditor(c!, _cursor), needClip);
         yield return new("Voice roles", "Ctrl+Shift+U", "SID bass drums melody arpeggio solo mute Stimmen Rollen", () => EditVoiceRoles(c!, _cursor), needClip);
         yield return new("Edit DJ sample", "", "voice bars loop replace A/B Sample ändern", () => EditDjSample(c!), c?.Sample == null ? "Choose a DJ sample first." : canEdit);
+        yield return new("DJ sample library", "", "favorites ratings sample library Samples Favoriten", ShowSamples, null);
+        yield return new("Save voice to library", "", "collect DJ sample Stimme speichern", () => CaptureSample(c!, _cursor), needClip);
         yield return new("Loop assistant", "Shift+L", "seam pcm repeat", () => LoopAssistant(c!, _cursor), canEdit);
         yield return new("Set or remove loop", "L", "repeat 4 bars", () => _document.ToggleLoop(c!, _cursor, Timeline.SnapToBeat, Timeline.Voice), canEdit);
         yield return new("Tempo assistant", "", "bpm glide median drift", () => TempoAssistant(c!), needClip);
