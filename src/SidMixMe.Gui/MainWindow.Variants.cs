@@ -128,12 +128,19 @@ internal sealed partial class MainWindow
                 ?? mix.Clips.Find(c => c.SourceId != null && c.SourceId == current.SourceId && c.File == current.File && c.Song == current.Song);
             double end = AutoMix.Duration(mix.Clips);
             double start = _cursor < end - 0.1 ? _cursor : 0;
-            if (anchor != null && MixDocument.PositionIn(current!, _cursor) is double position)
-                start = MixDocument.PlaceOf(anchor, Math.Clamp(position, anchor.In, anchor.Out));
+            if (entire.IsChecked == true) { start = 0; anchor = null; }
+            else if (anchor != null && MixDocument.PositionIn(current!, _cursor) is double position)
+            {
+                double at = MixVariant.Position(current!, position, anchor);
+                start = MixDocument.PlaceOf(anchor, at);
+                // Use the same grid origin for comparison even after a trim.
+                anchor = anchor.Copy();
+                anchor.In = at;
+                anchor.Start = start;
+            }
             if (start >= end - 0.05) start = 0;
             var reference = anchor ?? mix.Clips.FirstOrDefault(c => c.Start <= start && MixPlan.EndOf(c) > start)
                 ?? mix.Clips.MinBy(c => c.Start)!;
-            if (entire.IsChecked == true) start = 0;
             session.Compare(mix, start, entire.IsChecked == true ? end : Math.Min(end, start + 16), reference, false);
         }
         a.Click += (_, _) => Hear(_document.Mix);

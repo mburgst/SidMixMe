@@ -37,6 +37,22 @@ internal static class PersonalLibraryChecks
         var crate = browser.Find("", new LibrarySearch(settings, facts), true);
         check("a crate lists one available copy of a song even when it lives in multiple folders",
             crate.Items.Count == 1 && crate.Items[0].FixedSong == 1);
+        foreach (string preferred in new[] { file, copy })
+        {
+            settings.CrateSource = preferred;
+            var chosen = browser.Find("", new LibrarySearch(settings, facts), true);
+            check("a manual crate keeps the selected alias even if another path sorts first",
+                chosen.Items.Count == 1 && chosen.Items[0].File == preferred && chosen.Items[0].FixedSong == 1);
+        }
+        File.Move(copy, copy + ".offline");
+        try
+        {
+            var fallback = browser.Find("", new LibrarySearch(settings, facts), true);
+            check("a crate falls back to the available copy after a drive goes offline",
+                fallback.Items.Count == 1 && fallback.Items[0].File == file);
+        }
+        finally { File.Move(copy + ".offline", copy); }
+        settings.CrateSource = null;
         var order = new LibrarySearch(settings, facts) { Order = BrowserOrder.Rating, Descending = true };
         var both = order.Sorted([new(file, "first", "") { FixedSong = 1 }, new(file, "second", "") { FixedSong = 2 }]);
         check("global browser ordering uses individual song ratings and measured energy survives a scan restart",

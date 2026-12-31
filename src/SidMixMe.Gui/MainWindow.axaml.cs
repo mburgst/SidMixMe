@@ -608,6 +608,7 @@ internal sealed partial class MainWindow : Window
             _factsGrown = true;
         };
         Closed += (_, _) => _reconnecting?.Cancel();
+        if (_settings.LibraryMessage is { } message) Say(message);
         ReconnectIfNeeded();
         ListenButton.Click += (_, _) => Listen();
         AddButton.Click += (_, _) => AddMarked(straight: false);

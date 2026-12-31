@@ -52,7 +52,8 @@ internal sealed partial class MainWindow
         yield return new("Markers and range", "Ctrl+Shift+M", "selection loop chapter", ShowRanges, playable);
         yield return new("Mix variants", "Ctrl+Shift+V", "versions snapshots compare", ShowVariants, null);
         yield return new("Edit history", "Ctrl+H", "undo redo", ShowHistory, null);
-        yield return new("Export audio or project", "Ctrl+E", "wav flac mp3 package 7z", () => _ = Export(), setlist || timeline ? null : playable);
+        yield return new("Export audio or project", "Ctrl+E", "wav flac mp3 package 7z", () => _ = Export(),
+            _document.Mix.ProjectTunes.Any() ? null : "Add a tune to the setlist or timeline first.");
         yield return new("Export queue", "Ctrl+Shift+E", "resume verify retry", ShowQueue, null);
         yield return new("Audio and cache", "", "headphones playback output device clear", ShowAudio, null);
         yield return new("Recent projects", "Ctrl+Shift+O", "open repair recovery", ShowRecent, null);
@@ -84,7 +85,8 @@ internal sealed partial class MainWindow
             pin.IsEnabled = c != null;
             pin.Content = c != null && favourites.Contains(c.Name) ? "Unstar" : "Star";
             run.IsEnabled = c is { Reason: null };
-            reason.Text = c is null ? "No command found." : c.Reason ?? $"Enter to run · {c.Search}";
+            reason.Text = c is null ? "No command found." : c.Reason ??
+                "↑ ↓ to choose   ·   Enter to run   ·   Esc to close";
         }
         void Find(StudioCommand? keep = null)
         {

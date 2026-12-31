@@ -15,6 +15,7 @@ internal sealed class TransitionWave(Colours.Tune colour, bool incoming, bool hi
     private static readonly Pen Volume = new(new SolidColorBrush(Colours.OfMode(EditMode.Volume)), 1.8);
     private static readonly Pen Bass = new(new SolidColorBrush(Colours.OfMode(EditMode.Bass)), 1.6);
     private static readonly Pen Marker = new(Brushes.White, 2);
+    private static readonly Pen Divider = new(Brushes.Black, 1);
     private static readonly Pen[] Voices = [new(Brushes.Cyan, 1.5), new(Brushes.LimeGreen, 1.5), new(Brushes.HotPink, 1.5)];
     private Clip? _clip;
     private StemSet? _sound;
@@ -22,6 +23,7 @@ internal sealed class TransitionWave(Colours.Tune colour, bool incoming, bool hi
     private Func<double, double>? _drag;
     public event Action<double, bool>? PointChanged;
     internal IReadOnlyList<HandoverSpan> Spans { get; set; } = [];
+    internal int SelectedSpan { get; set; } = -1;
     internal double ScreenX(double seconds) => (seconds - _from) * Bounds.Width / (_to - _from);
     internal event Action<int>? HearSpan;
     private const int Strip = 9;
@@ -105,7 +107,9 @@ internal sealed class TransitionWave(Colours.Tune colour, bool incoming, bool hi
         double left = Math.Max(0, X(clip.In)), right = Math.Min(Bounds.Width, X(clip.Out));
         context.FillRectangle(Brush.Parse(Colours.Panel), new Rect(Bounds.Size));
         if (right <= left) return;
-        var area = new Rect(left, 0, right - left, Bounds.Height);
+        // Keep the entire fader envelope visible above the warning strip.
+        double laneHeight = Spans.Count == 0 ? Bounds.Height : Math.Max(0, Bounds.Height - Strip);
+        var area = new Rect(left, 0, right - left, laneHeight);
         using var limit = context.PushClip(new Rect(Bounds.Size));
         context.FillRectangle(colour.Back, area);
         foreach (var (at, number) in Beats.Lines(clip, At(left), At(right)))
@@ -167,11 +171,14 @@ internal sealed class TransitionWave(Colours.Tune colour, bool incoming, bool hi
         marker = Math.Clamp(marker, 1, Math.Max(1, Bounds.Width - 1));
         context.DrawLine(Marker, new Point(marker, 0), new Point(marker, area.Height));
         context.FillRectangle(Brushes.White, new Rect(marker - 5, 0, 10, 7), 2);
-        foreach (var span in Spans)
+        for (int i = 0; i < Spans.Count; i++)
         {
+            var span = Spans[i];
             double x = ScreenX(span.From), width = (span.To - span.From) * scale;
-            context.FillRectangle(Highlight(span.Risk), new Rect(x, area.Height - Strip, width, Strip));
-            context.DrawLine(new Pen(Brushes.Black, 1), new Point(x, area.Height - Strip), new Point(x, area.Height));
+            context.FillRectangle(Highlight(span.Risk), new Rect(x, area.Height, width, Strip));
+            context.DrawLine(Divider, new Point(x, area.Height), new Point(x, Bounds.Height));
+            if (i == SelectedSpan)
+                context.DrawRectangle(null, Marker, new Rect(x + 1, area.Height + 1, Math.Max(1, width - 2), Strip - 2));
         }
     }
 }

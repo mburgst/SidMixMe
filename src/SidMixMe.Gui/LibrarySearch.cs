@@ -29,11 +29,13 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
         1 => [.. settings.Favourites], 2 => [.. settings.ListeningHistory],
         _ => []
     };
-    // Choose one existing copy of a SID for the crate even when the file is in
-    // several folders. Missing paths remain linked in case a drive comes back.
+    private readonly string? _preferred = settings.CrateSource;
+    // Keep the selected copy when a package, another folder or a backup contains
+    // the same SID. Pick an existing fallback without removing any missing links.
     public string[] Personal => Criteria.View != 3 ? _personal :
         [.. _cards.Files.Where(p => _cards.Records.TryGetValue(p.Value, out var songs) && songs.Any(c => c.Matches(Criteria)))
-            .OrderBy(p => p.Key, StringComparer.Ordinal).Where(p => File.Exists(p.Key)).DistinctBy(p => p.Value).Select(p => p.Key)];
+            .OrderByDescending(p => p.Key == _preferred).ThenBy(p => p.Key, StringComparer.Ordinal)
+            .Where(p => File.Exists(p.Key)).DistinctBy(p => p.Value).Select(p => p.Key)];
     public Dictionary<string, int> Songs { get; } = new(settings.Songs);
     private readonly CardIndex _cards = settings.Catalogue.Snapshot();
     internal readonly Dictionary<string, int[]> Matches = [];

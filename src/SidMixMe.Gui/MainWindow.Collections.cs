@@ -68,9 +68,9 @@ internal sealed partial class MainWindow
             batch.IsEnabled = remove.IsEnabled = open.IsEnabled = crate is not null;
             member.IsEnabled = card is not null && crate is { Rule: null };
             member.IsChecked = member.IsEnabled && chosen.Contains(crate!.Name);
-            status.Text = crate?.Rule is { } rule
+            status.Text = _settings.LibraryMessage ?? (crate?.Rule is { } rule
                 ? $"Live filter · {crate.Query} {rule.Composer} {rule.Minimum}–{rule.Maximum} BPM {rule.Key} {rule.Tag} · {rule.Rating}+ stars{(rule.Unused ? " · unused" : "")}"
-                : "Open a crate to browse its songs. Name a filter in Tune filters to create a smart playlist.";
+                : "Open a crate to browse its songs. Name a filter in Tune filters to create a smart playlist.");
             loading = false;
         }
         void Reload(Crate? current = null)
@@ -89,6 +89,7 @@ internal sealed partial class MainWindow
                     Tags = tags.Text?.Trim() ?? "", Notes = notes.Text?.Trim() ?? "", Crates = [.. chosen] }, identity);
             }
             _settings.Save();
+            if (_settings.LibraryMessage is { } message) Say(message);
         }
         list.SelectionChanged += (_, _) => Select();
         member.IsCheckedChanged += (_, _) =>
@@ -106,7 +107,7 @@ internal sealed partial class MainWindow
             name.Text = "";
             Reload(crate);
             if (card is not null) member.IsChecked = true;
-            status.Text = "Created. Save song to keep your membership and rating changes.";
+            status.Text = _settings.LibraryMessage ?? "Created. Save song to keep your membership and rating changes.";
         };
         remove.Click += (_, _) =>
         {
@@ -127,6 +128,7 @@ internal sealed partial class MainWindow
         {
             if (list.SelectedItem is not Crate crate) return;
             Store();
+            _settings.CrateSource = row?.File;
             _settings.Library = crate.Rule ?? new LibraryCriteria(View: 3, Crate: crate.Name);
             SearchBox.Text = crate.Query;
             dialog.Close();

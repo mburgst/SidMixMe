@@ -66,20 +66,21 @@ internal static partial class GuiChecks
             upper.Spans.Count > 0 && regions.ItemCount == upper.Spans.Count + 1 && Inside(regions, editor));
         if (upper.Spans.Count > 0)
         {
+            int marked = Enumerable.Range(0, upper.Spans.Count).FirstOrDefault(i => upper.Spans[i].Risk == HandoverRisk.Clash);
             if (!_setlist)
             {
-                var span = upper.Spans[0];
+                var span = upper.Spans[marked];
                 double middle = upper.ScreenX((span.From + span.To) * 0.5);
                 var point = upper.TranslatePoint(new Point(middle, upper.Bounds.Height - 3), editor)!.Value;
                 editor.MouseMove(point);
                 editor.MouseDown(point, MouseButton.Left);
                 editor.MouseUp(point, MouseButton.Left);
             }
-            else regions.SelectedIndex = 1;
+            else regions.SelectedIndex = marked + 1;
             Wait(0.1);
             var correction = Part<ComboBox>(editor, "HandoverFix");
             Check("auditioning a marked region offers private corrections at compact size",
-                regions.SelectedIndex > 0 && Inside(correction, editor) && correction.ItemCount == 6 &&
+                regions.SelectedIndex == marked + 1 && upper.SelectedSpan == marked && Inside(correction, editor) && correction.ItemCount == 6 &&
                 (_setlist || document.Monitor.IsLooping));
             Picture("510-conflicts", editor);
             correction.SelectedItem = "Melody swap";

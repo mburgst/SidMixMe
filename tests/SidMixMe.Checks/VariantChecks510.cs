@@ -90,6 +90,12 @@ internal static class VariantChecks510
             return path;
         }
         const string relative = "MUSICIANS/V/Variant/Only.sid";
+        Clip repeated = new() { Length = 20, Out = 28, Loop = new(1, 5, 3) };
+        Clip shorter = new() { Length = 20, Out = 24, Loop = new(1, 5, 2) };
+        Clip plain = new() { Length = 20, Out = 20 };
+        check("variant comparison maps the same note through changed loop counts",
+            MixVariant.Position(repeated, 10, shorter) == 6 && MixVariant.Position(repeated, 15, plain) == 7 &&
+            MixVariant.Position(plain, 7, repeated) == 15 && MixVariant.Position(repeated, 10, repeated) == 10);
         string hvsc = Path.Combine(root, "C64Music");
         string collected = Sid("C64Music/" + relative, MixChecks.Tune(beat: true));
         string personal = Sid("earlier/Same.sid", MixChecks.Tune(beat: true, frames: 28));
@@ -119,6 +125,15 @@ internal static class VariantChecks510
             portable.ProjectTunes.Zip(loaded.ProjectTunes).All(pair =>
                 pair.First.Id == pair.Second.Id && pair.First.File.StartsWith(home + Path.DirectorySeparatorChar, StringComparison.Ordinal) &&
                 File.ReadAllBytes(pair.First.File).AsSpan().SequenceEqual(File.ReadAllBytes(pair.Second.File))));
+
+        Mix conflict = Mix.FromJson(loaded.ToJson());
+        conflict.Variants![0].State.Setlist[0].Md5 = MixFile.Md5Of(current);
+        bool blocked = false;
+        string wrong = Path.Combine(root, "conflict.7z");
+        try { ProjectPackage.Export(wrong, conflict, hvsc); }
+        catch (InvalidDataException) { blocked = true; }
+        check("a variant cannot silently replace a SID with different content at a shared path",
+            blocked && !File.Exists(wrong));
 
         string moved = Path.Combine(root, "moved.sid");
         File.Move(collected, moved);

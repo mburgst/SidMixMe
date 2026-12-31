@@ -34,6 +34,9 @@ internal sealed partial class TransitionWindow
             if (index >= 0)
             {
                 var span = _spans[index];
+                _upper.SelectedSpan = _lower.SelectedSpan = index;
+                _upper.InvalidateVisual();
+                _lower.InvalidateVisual();
                 string description = Description(span.Risk);
                 _summary.Text = $"{description} · {TimelineView.Clock(span.From, true)} – {TimelineView.Clock(span.To, true)}";
                 _summary.Foreground = TransitionWave.Highlight(span.Risk);
@@ -103,6 +106,7 @@ internal sealed partial class TransitionWindow
         var incoming = Active.Clips[_toIndex];
         _spans = [.. OverlapFit.Inspect(outgoing, incoming).Where(s => s.From < _range.To && s.To > _range.From)];
         _upper.Spans = _lower.Spans = _spans;
+        _upper.SelectedSpan = _lower.SelectedSpan = -1;
         _regions.IsVisible = _spans.Count != 0;
         _correction.IsVisible = false;
         _regions.ItemsSource = _spans.Select(s => $"{Description(s.Risk)} · {s.From - incoming.Start:0.#}s")

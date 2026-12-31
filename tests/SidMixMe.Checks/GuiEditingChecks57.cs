@@ -100,10 +100,12 @@ internal static partial class GuiChecks
         CompareKey(PhysicalKey.B);
         var level = Part<CheckBox>(compare, "ChoiceLevel");
         var auto = Part<CheckBox>(compare, "ChoiceAuto");
+        var interval = Part<ComboBox>(compare, "ChoiceInterval");
         level.IsChecked = true;
         auto.IsChecked = true;
         Check("B restores the last alternative and the A/B options fit the dialog",
-            choices.SelectedItem is TransitionChoice { Name: "Echo Out" } && Inside(level, compare) && Inside(auto, compare));
+            choices.SelectedItem is TransitionChoice { Name: "Echo Out" } && Inside(level, compare) && Inside(auto, compare)
+            && interval.SelectedItem as string == "8 bars" && Inside(interval, compare));
         Picture("57-assistant", compare);
         Activate(compare, "Apply");
         Check("the chosen fade applies in one step and stops the private loop",

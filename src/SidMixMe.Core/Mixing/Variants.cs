@@ -4,7 +4,27 @@ namespace SidMixMe.Mixing;
 
 internal sealed record MixVariant(string Name, Mix State)
 {
-    public override string ToString() => $"{Name}   ·   {State.Clips.Count} tunes   ·   {TimeSpan.FromSeconds(Math.Min(86_399_999, AutoMix.Duration(State.Clips))):g}";
+    // Arranged seconds diverge after a loop edit. Preserve the actual SID
+    // position, and the repetition number when it still exists in the target.
+    internal static double Position(Clip source, double arranged, Clip target)
+    {
+        double tune = source.ToTune(arranged);
+        if (target.Loop is { } loop && tune >= loop.From)
+        {
+            double length = loop.To - loop.From;
+            double repeat = tune >= loop.To ? loop.Times - 1 : 0;
+            if (tune < loop.To && source.Loop is { } old && tune >= old.From && tune < old.To)
+                repeat = Math.Clamp(Math.Round((arranged - tune) / (old.To - old.From)), 0, loop.Times - 1);
+            tune += length * repeat;
+        }
+        return Math.Clamp(tune, target.In, target.Out);
+    }
+
+    public override string ToString()
+    {
+        var duration = TimeSpan.FromSeconds(Math.Round(Math.Min(86_399_999, AutoMix.Duration(State.Clips))));
+        return $"{Name}   ·   {State.Clips.Count} tunes   ·   {(int)duration.TotalHours}:{duration.Minutes:00}:{duration.Seconds:00}";
+    }
 }
 
 public sealed partial class Mix

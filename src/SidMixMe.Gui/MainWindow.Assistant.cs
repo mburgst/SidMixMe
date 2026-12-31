@@ -4,6 +4,7 @@ using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.Layout;
 using Avalonia.Media;
+using SidMixMe.Audio;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
@@ -32,6 +33,7 @@ internal sealed partial class MainWindow
         var balance = new CheckBox { Content = "Match level", Name = "ChoiceLevel" };
         var alternate = new CheckBox { Content = "A/B", Name = "ChoiceAuto" };
         var interval = TransitionWindow.Interval("ChoiceInterval");
+        ToolTip.SetTip(alternate, "Automatically alternate between the current fade and the selected alternative on a downbeat.");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         var comparison = choices.FirstOrDefault(c => c.Settings is not null);
         var apply = new Button { Content = "Apply", Classes = { "accent" }, IsDefault = true };
@@ -58,7 +60,7 @@ internal sealed partial class MainWindow
             if (list.SelectedItem is not TransitionChoice choice) return;
             if (choice.Settings is not null) comparison = choice;
             alternate.IsEnabled = comparison is not null && current is not null &&
-                choice.Pair.To.Bpm.HasValue && current.Pair.To.Bpm.HasValue && comparison.Pair.To.Bpm.HasValue;
+                ComparePoint.For(current.Pair.To).BeatFrames > 0 && ComparePoint.For(comparison.Pair.To).BeatFrames > 0;
             int change = choice.Rating.Score - (current?.Rating.Score ?? 0);
             string label = choice == recommended ? "Best score" : choice.Name;
             string difference = choice == current ? "" : $"  ({change:+0;-0;0} vs current)";

@@ -47,7 +47,7 @@ internal sealed partial class MainWindow
         Clip draft = clip.Copy();
         ClipSound[] sounds = [];
         double from = 0, to = 0, first = 0, last = 0, position = 0;
-        bool held = false, dirty = false;
+        bool moving = false, dirty = false;
         PatternLane Lane() => (PatternLane)Math.Clamp(lane.SelectedIndex, 0, (int)PatternLane.Voices);
         int Track() => lane.SelectedIndex < 6 ? -1 : voices[lane.SelectedIndex - 6];
         RecordMode Mode() => (RecordMode)mode.SelectedIndex;
@@ -89,7 +89,7 @@ internal sealed partial class MainWindow
             preparation?.Cancel();
             if (pass != null) monitor.Stop();
             pass = null;
-            held = false;
+            moving = false;
             _document.Stems.HoldPreview(dialog, null);
             Enable(true);
             apply.IsEnabled = error == null && take?.Started == true;
@@ -103,8 +103,8 @@ internal sealed partial class MainWindow
         }
         void Release()
         {
-            if (held) Sample();
-            held = false;
+            if (moving) Sample();
+            moving = false;
             take?.Lift();
         }
         void Publish()
@@ -126,8 +126,18 @@ internal sealed partial class MainWindow
             using var work = preparation = new CancellationTokenSource();
             try
             {
-                mix = new Mix { Clips = [.. _document.Mix.Clips.Where(c => c.Start < to && MixPlan.EndOf(c) > from)
-                    .Select(c => c == clip ? draft : c.Copy())] };
+                bool solo = _document.Mix.Clips.Any(c => c.Solo);
+                if (clip.Mute || solo && !clip.Solo)
+                {
+                    Finish("This tune is silent. Check mute and solo on the timeline.");
+                    return;
+                }
+                mix = new Mix
+                {
+                    Gain = _document.Mix.Gain,
+                    Clips = [.. _document.Mix.Clips.Where(c => !c.Mute && (!solo || c.Solo) &&
+                        c.Start < to && MixPlan.EndOf(c) > from).Select(c => c == clip ? draft : c.Copy())]
+                };
                 var source = mix.Clips.ToArray();
                 if (Lane() == PatternLane.Tempo)
                 {
@@ -161,7 +171,7 @@ internal sealed partial class MainWindow
             double heard = monitor.Position;
             bool done = pass.Wrapped || heard >= Math.Min(to, MixDocument.PlaceOf(draft, last));
             position = done ? last : Math.Clamp(MixDocument.PositionIn(draft, heard) ?? position, position, last);
-            if (held && Mode() == RecordMode.Touch || held && take!.Started) Sample();
+            if (moving) Sample();
             if (done) { Finish(); return; }
             if (dirty) Publish();
             status.Text = $"Recording · {TimelineView.Clock(heard, true)} / {TimelineView.Clock(to, true)}";
@@ -178,18 +188,14 @@ internal sealed partial class MainWindow
         mode.SelectionChanged += (_, _) => Reset();
         lane.SelectionChanged += (_, _) => Reset();
         selection.IsCheckedChanged += (_, _) => Reset();
-        slider.AddHandler(PointerPressedEvent, (_, _) => held = true, RoutingStrategies.Tunnel);
         slider.AddHandler(PointerReleasedEvent, (_, _) => Release(), RoutingStrategies.Tunnel, handledEventsToo: true);
         slider.AddHandler(PointerCaptureLostEvent, (_, _) => Release(), RoutingStrategies.Direct | RoutingStrategies.Bubble, handledEventsToo: true);
-        slider.AddHandler(KeyDownEvent, (_, e) =>
-        {
-            if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown) held = true;
-        }, RoutingStrategies.Tunnel);
         slider.AddHandler(KeyUpEvent, (_, _) => Release(), RoutingStrategies.Bubble, handledEventsToo: true);
         slider.LostFocus += (_, _) => Release();
         slider.ValueChanged += (_, _) =>
         {
             readout.Text = $"{slider.Value:0}%";
+            if (pass != null) moving = true;
             Sample();
         };
         dialog.Content = new ScrollViewer { Content = new StackPanel

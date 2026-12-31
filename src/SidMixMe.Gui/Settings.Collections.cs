@@ -30,6 +30,8 @@ internal sealed partial class Settings
     [JsonIgnore] public List<Crate> Collections { get; private set; } = [];
     [JsonIgnore] public IReadOnlyDictionary<string, SongCard[]> Cards => Catalogue.Snapshot().ByPath();
     internal PersonalLibrary Catalogue { get; private set; } = new();
+    // Local to the current browser session. Portable crates identify songs by content.
+    internal string? CrateSource { get; set; }
     internal string? LibraryMessage { get; private set; }
     private bool _libraryBlocked;
 
@@ -40,6 +42,7 @@ internal sealed partial class Settings
 
     internal void LoadLibrary(string? root = null)
     {
+        if (!Enum.IsDefined(BrowserOrder)) BrowserOrder = BrowserOrder.Relevance;
         try
         {
             Catalogue = PersonalLibrary.Open(root ?? AppFolders.Data, out var names, out bool recovered);
@@ -80,6 +83,7 @@ internal sealed partial class Settings
             Catalogue.Save(root ?? AppFolders.Data, Collections);
             LegacyCards = null;
             LegacyLists = null;
+            LibraryMessage = null;
         }
         catch (Exception e) when (PersonalLibrary.IsError(e))
         {
