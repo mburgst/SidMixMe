@@ -41,37 +41,51 @@ internal sealed class ExportReuse
     private readonly string[] _ids;
     private readonly Dictionary<string, int> _ordinals = new(StringComparer.Ordinal);
 
+    // A verified, private copy survives cache eviction between preparation,
+    // measurement and encoding. A sparse plan must never restart at frame zero.
+    private (long Frame, byte[] Data)? _anchor;
+
     public ExportReuse(StemService stems, MixPlan plan, IReadOnlyDictionary<string, string> verified)
+        : this(stems, plan.Gain, [.. plan.Clips.Select(p => (p.Clip, p.ArrangedKey))], verified) { }
+
+    internal ExportReuse(StemService stems, double gain, (Clip Clip, string? ArrangedKey)[] inputs,
+        IReadOnlyDictionary<string, string> verified)
     {
         _history = Histories.GetValue(stems, static _ => new History());
         _machine = stems.MachineId;
-        _ids = [.. plan.Clips.Select(p => p.Clip.Id)];
+        _ids = [.. inputs.Select(p => p.Clip.Id)];
         for (int j = 0; j < _ids.Length; j++) _ordinals.TryAdd(_ids[j], j);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData(BitConverter.GetBytes(plan.Gain));
+        hash.AppendData("verified-sources/1"u8);
+        hash.AppendData(BitConverter.GetBytes(StemService.FormatVersion));
+        hash.AppendData(BitConverter.GetBytes(gain));
         _empty = Convert.ToHexString(hash.GetCurrentHash());
-        _prefixes = new (long, string)[plan.Clips.Length];
+        _prefixes = new (long, string)[inputs.Length];
         // At time t, include every contribution that could have entered the limiter.
         // Keep the summation order in the key even when clips were stored out of order.
         int i = 0;
-        foreach (var (ordinal, slot) in plan.Clips.Index().OrderBy(p => p.Item.Clip.Start))
+        foreach (var (ordinal, slot) in inputs.Index().OrderBy(p => p.Item.Clip.Start))
         {
             var c = slot.Clip;
             // Only keep effective playback inputs. The SID digest identifies the song
             // across renames. Clip IDs route state by ordinal, including repeated tunes.
+            // MixPlan pads missing voices with default controls. Those empty
+            // trailing entries are immaterial when looking up a point before PCM.
+            int tracks = c.Tracks.FindLastIndex(t => t.Mute || t.Solo || t.Gain != 1 ||
+                t.Volume.Points.Count != 0 || t.Loop is not null) + 1;
             var input = new
             {
                 ordinal, route = _ordinals[c.Id], source = verified[c.File], c.Song, c.Length, c.Start, c.In, c.Out,
-                sound = c.Sound?.Reduced, slot.IsExact, slot.Stretch, slot.Sound.Seconds, slot.Sound.Frames,
-                slot.Sound.HasSamples, c.Speed, tempo = PlaybackShape.Points(c.Tempo), c.Semitones, c.Loop,
-                slot.Level, c.Gain, volume = PlaybackShape.Points(c.Volume),
+                sound = c.Sound?.Reduced, slot.ArrangedKey, stretch = c.KeepPitch && c.ChangesTempo,
+                c.Speed, tempo = PlaybackShape.Points(c.Tempo), c.Semitones, c.Loop,
+                c.LevelFactor, c.Gain, volume = PlaybackShape.Points(c.Volume),
                 bass = Eq(c.Bass), mid = Eq(c.Mid), treble = Eq(c.Treble),
-                c.Filter, filterCurve = PlaybackShape.Points(c.FilterCurve), slot.EchoFrom, slot.EchoDelay,
+                c.Filter, filterCurve = PlaybackShape.Points(c.FilterCurve),
+                echo = c.FadeOut is { Echo: true } echo ? new { echo.From, echo.To, bpm = c.Bpm ?? 120 } : null,
                 enter = Voice(c.FadeIn), leave = Voice(c.FadeOut), roles = c.RoleMap?.Audible,
-                tracks = slot.Tracks.Select(t => new
+                tracks = c.Tracks.Take(tracks).Select(t => new
                 {
-                    t.Audible, t.Settings.Gain, volume = PlaybackShape.Points(t.Settings.Volume),
-                    loop = PlaybackShape.Loop(t.Settings.Loop)
+                    t.Mute, t.Solo, t.Gain, volume = PlaybackShape.Points(t.Volume), loop = PlaybackShape.Loop(t.Loop)
                 })
             };
             hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(input));
@@ -92,8 +106,24 @@ internal sealed class ExportReuse
 
     private string PointKey(long frame) => MasterReportCache.Key(_machine, "mixer/" + Prefix(frame), new(frame, frame));
 
+    internal long Pin(long start)
+    {
+        if (start < ExportWindow.Block || _ordinals.Count != _ids.Length) return 0;
+        var renderer = new MixRenderer(Player.SampleRate);
+        long frame = Resume(start, ref renderer);
+        if (frame == 0 || MixerPointCache.Encode(renderer, PointKey(frame), _ordinals) is not { } data) return 0;
+        _anchor = (frame, data);
+        return frame;
+    }
+
     internal long Resume(long start, ref MixRenderer renderer)
     {
+        if (_anchor is { } anchor)
+        {
+            renderer = MixerPointCache.Decode(anchor.Data, PointKey(anchor.Frame), anchor.Frame, _ids)
+                ?? throw new InvalidDataException("Invalid prepared mixer checkpoint.");
+            return anchor.Frame;
+        }
         if (start < ExportWindow.Block) return 0;
         long best = 0;
         byte[]? candidate = null;

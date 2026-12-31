@@ -12,7 +12,11 @@ namespace SidMixMe.Audio;
 /// <param name="Sound">What can be played now; null until the first rendering starts, and growing while it runs.</param>
 /// <param name="IsExact">Sound has the clip's tempo, loops and pitch already in it, and runs in heard time.</param>
 /// <param name="IsFinal">Nothing better is on its way.</param>
-public sealed record ClipSound(StemSet? Sound, bool IsExact, bool IsFinal, double Progress, string? Error);
+public sealed record ClipSound(StemSet? Sound, bool IsExact, bool IsFinal, double Progress, string? Error)
+{
+    // Exact tempo renders can have different, previously cached end margins.
+    internal string? ArrangedKey { get; init; }
+}
 
 /// <summary>Counts distinct original and transformed renderings, including cache hits.</summary>
 public readonly record struct RenderStatus(int Ready, int Running, int Queued, int Failed, long CacheBytes, long RecordingBytes)
@@ -27,7 +31,7 @@ public readonly record struct RenderStatus(int Ready, int Running, int Queued, i
 /// </summary>
 public sealed class StemService : IDisposable
 {
-    private const int FormatVersion = 5;
+    internal const int FormatVersion = 5;
     private readonly C64Roms _roms;
     private readonly int _sampleRate;
     private readonly string _folder = AppFolders.Cache;
@@ -88,6 +92,7 @@ public sealed class StemService : IDisposable
     }
     public RenderProfile Profile { get => _budget.Profile; set => _budget.Profile = value; }
     public int RenderThreads => _budget.Limit;
+    internal RenderBudget Budget => _budget;
     public void ObservePlayback(bool playing, bool pressure) => _budget.Observe(playing, pressure);
 
     public RenderStatus Status
@@ -279,7 +284,7 @@ public sealed class StemService : IDisposable
         if (place is { } exact && requested is not null && requested != original)
             requested.Places.Add(exact);
         if (requested?.Result is { } done)
-            return new(done, keys.Arranged, true, 1, null);
+            return new(done, keys.Arranged, true, 1, null) { ArrangedKey = keys.Arranged ? keys.Requested : null };
         string? error = requested?.Error ?? original.Error;
         Job active = original.Result is null || requested is null ? original : requested;
         return new(original.Result ?? original.Live, false, error is not null, Volatile.Read(ref active.Progress), error);
@@ -361,7 +366,7 @@ public sealed class StemService : IDisposable
 
     /// <summary>Capture the exact sounds while they are protected against concurrent edits.</summary>
     internal async Task<ClipSound[]> FinalSounds(IReadOnlyList<Clip> clips, Action<double>? progress, CancellationToken cancel,
-        Action<Dictionary<string, string>>? verified = null)
+        Action<Dictionary<string, string>>? verified = null, Func<string?[], bool[]?>? select = null)
     {
         cancel.ThrowIfCancellationRequested();
         // Pin already prepared jobs synchronously. A concurrent edit can now release
@@ -393,8 +398,12 @@ public sealed class StemService : IDisposable
                 if (sources is not null) verified!(sources);
                 return clips.Select(KeysOf).ToArray();
             }, cancel).ConfigureAwait(false);
+            // The caller can now prove a starting state from the verified bytes and
+            // exact render lengths, before requesting a single PCM buffer.
+            bool[]? selected = select?.Invoke([.. keys.Select(k => k.Arranged ? k.Requested : null)]);
             lock (_gate)
-                foreach (Keys key in keys) Pin(key);
+                for (int i = 0; i < keys.Length; i++)
+                    if (selected is null || selected[i]) Pin(keys[i]);
             var sounds = new ClipSound[clips.Count];
             while (true)
             {
@@ -402,7 +411,8 @@ public sealed class StemService : IDisposable
                 lock (_gate)
                 {
                     for (int i = 0; i < clips.Count; i++)
-                        sounds[i] = RequestSound(clips[i], keys[i], Request.Final);
+                        sounds[i] = selected is null || selected[i] ? RequestSound(clips[i], keys[i], Request.Final)
+                            : new ClipSound(null, true, true, 1, null);
                     StartWorkers();
                 }
                 if (sounds.FirstOrDefault(s => s.Error is not null) is { } failed)

@@ -284,7 +284,7 @@ public static partial class Blend
         return done;
     }
 
-    private static string? Draw(Clip old, Clip next, BlendOptions options, bool automatic = false)
+    private static string? DrawCore(Clip old, Clip next, BlendOptions options, bool automatic = false)
     {
         if (options.KeepCurves && next.Transition?.Shape != TransitionShape.HardCut)
             return ByTime(old, next, options, FadeCause.ByChoice);
@@ -463,7 +463,7 @@ public static partial class Blend
     }
 
     /// <summary>Keep the speeds when a match is impossible. Avoid a long overlap of conflicting rhythms.</summary>
-    private static string? ByTime(Clip old, Clip next, BlendOptions options, FadeCause cause)
+    private static string? ByTime(Clip old, Clip next, BlendOptions options, FadeCause cause, bool clearHighlights = false)
     {
         bool original = !options.KeepCurves && next.Transition?.Tempo == TransitionTempo.Original;
         double wasIn = next.In, wasOut = old.Out;
@@ -471,6 +471,7 @@ public static partial class Blend
             ? old.TransitionCue(false, Math.Max(old.In, old.FadeIn?.To ?? 0), old.Out - 0.5 + Near, (old.In + old.Out) / 2) : null);
         double mixIn = next.Transition?.MixIn ?? (next.Transition is null
             ? next.TransitionCue(true, next.In, next.FadeOut?.From ?? next.Out, (next.In + next.Out) / 2) : null) ?? next.In;
+        if (clearHighlights) (mixIn, mixOut) = (next.In, null);
         Glide? exit = null, entry = null;
         double bar = cause == FadeCause.ByChoice && old.Bpm is double bpm ? BeatsPerBar * 60 / bpm : 2;
         if (original)
@@ -489,6 +490,10 @@ public static partial class Blend
         TimeMap oldTime = new(old.Speed, old.Tempo), nextTime = new(next.Speed, next.Tempo);
         double oldEnd = oldTime.ToHeard(old.Out), nextIn = nextTime.ToHeard(mixIn);
         double seconds = Math.Min(options.Bars * bar, Math.Min(oldEnd - oldTime.ToHeard(old.In), nextTime.ToHeard(next.Out) - nextIn) / 2);
+        if (clearHighlights && old.HasHighlights)
+            seconds = Math.Min(seconds, oldEnd - oldTime.ToHeard(old.LastHighlight));
+        if (clearHighlights && next.HasHighlights)
+            seconds = Math.Min(seconds, nextTime.ToHeard(next.FirstHighlight) - nextIn);
         if (cause is not (FadeCause.MissingBeat or FadeCause.ByChoice))
             seconds = Math.Min(3, seconds);
         if (old.FadeIn is { } incoming)

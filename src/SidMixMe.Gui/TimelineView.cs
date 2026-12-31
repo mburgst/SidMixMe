@@ -299,6 +299,7 @@ internal sealed partial class TimelineView : Control
     public override void Render(DrawingContext context)
     {
         _tempos.Clear();
+        _badges.Clear();
         context.FillRectangle(Back, new Rect(Bounds.Size));
         if (_document is null)
             return;
@@ -646,6 +647,7 @@ internal sealed partial class TimelineView : Control
             DrawButton(context, mute, "M", voice!.Mute, MuteOn);
             DrawButton(context, solo, "S", voice.Solo, SoloOn);
             context.DrawText(name, new Point(x, strip.Y + (strip.Height - name.Height) / 2));
+            DrawRoles(context, clip, track, strip, time, x + name.Width + 6);
             return;
         }
 
@@ -752,6 +754,12 @@ internal sealed partial class TimelineView : Control
             return;
         }
         (Clip clip, int track, Rect strip) = hit;
+        if (buttons.IsLeftButtonPressed && e.KeyModifiers == KeyModifiers.None && BadgeAt(hit, at) is { } badge)
+        {
+            _document.Select(clip);
+            RolesRequested?.Invoke(clip, badge.Region.From);
+            return;
+        }
         if (track < 0 && buttons.IsLeftButtonPressed && e.ClickCount == 2 && e.KeyModifiers == KeyModifiers.None &&
             _tempos.TryGetValue(clip, out var label) && label.Area.Contains(at))
         {
@@ -910,6 +918,11 @@ internal sealed partial class TimelineView : Control
                 string hint = TempoHint(hit.Clip, label.Time);
                 if (_rulerHint != hint) Hint?.Invoke(hint);
                 _rulerHint = hint;
+            }
+            else if (HitTest(at) is { } voiceHit && BadgeAt(voiceHit, at) is { } badge)
+            {
+                if (_rulerHint != badge.Hint) Hint?.Invoke(badge.Hint);
+                _rulerHint = badge.Hint;
             }
             else _rulerHint = null;
             Cursor = CursorAt(at);
@@ -1219,6 +1232,8 @@ internal sealed partial class TimelineView : Control
             Rect area = Area(hit.Clip);
             if (Mode == EditMode.Move && (Math.Abs(at.X - area.X) <= Grip || Math.Abs(at.X - area.Right) <= Grip))
                 type = StandardCursorType.SizeWestEast;
+            else if (BadgeAt(hit, at) != null)
+                type = StandardCursorType.Hand;
             else if (Mode == EditMode.Loop && at.Y >= Plot(hit.Track, hit.Strip).Y)
                 type = LoopOf(hit.Clip, hit.Track) is (double from, double to, double end)
                     && new[] { from, to, end }.Any(edge => Math.Abs(at.X - ToX(hit.Clip, edge)) <= Grip) ? StandardCursorType.SizeWestEast : StandardCursorType.Ibeam;

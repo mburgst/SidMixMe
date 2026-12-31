@@ -72,14 +72,14 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
 }
 
 /// <summary>Searches HVSC and the user's own folders together.</summary>
-internal sealed class TuneBrowser(Settings settings) : IDisposable
+internal sealed partial class TuneBrowser(Settings settings) : IDisposable
 {
     private HvscSearch? _hvsc;
     private readonly Lock _gate = new();
     private TuneIndex?[] _folders = [];
     private int _pending;
     private CancellationTokenSource _cancel = new();
-    private readonly record struct Row(FoundTune Tune, string File, int? Song);
+    internal readonly record struct Row(FoundTune Tune, string File, int? Song);
     private sealed record Results(string Query, LibrarySearch Search, List<Row> Rows, string[] Notes);
     private Results? _sorted;
     private int _generation;
@@ -110,6 +110,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         lock (_gate)
         {
             _sorted = null;
+            _live = null;
             ++_generation;
             _hvsc = hvsc;
             _folders = new TuneIndex?[folders.Length];
@@ -158,7 +159,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
 
     /// <summary>May take a moment; call it on a background thread.</summary>
     public (List<TuneItem> Items, string Status) Find(string query, LibrarySearch? filter = null, bool allPages = false,
-        CancellationToken cancel = default, bool paging = false)
+        CancellationToken cancel = default, bool paging = false, bool refresh = false, bool allowLive = true)
     {
         cancel.ThrowIfCancellationRequested();
         const int size = LibrarySearch.PageSize;
@@ -167,14 +168,29 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         TuneIndex[] folders;
         int pending, failed, generation;
         Results? prior;
+        LiveOrder? live;
         lock (_gate)
         {
             prior = _sorted;
+            live = _live;
             generation = _generation;
             hvsc = _hvsc;
             folders = [.. _folders.OfType<TuneIndex>()];
             pending = _pending;
             failed = _folders.Length - pending - folders.Length;
+        }
+        (List<TuneItem>, string) LivePage(LiveOrder order, List<Row> data)
+        {
+            page = filter!.Page;
+            List<string> labels = [.. order.Notes];
+            if (filter.Unknown > 0) labels.Add($"{filter.Unknown} without analysis");
+            return Show(data, filter.Total, false, labels);
+        }
+        if (allowLive && (paging || refresh) && !allPages && filter != null && live?.Matches(query, filter) == true &&
+            live.Page(filter, cancel) is { } updated)
+        {
+            filter.Reused = true;
+            return LivePage(live, updated);
         }
         if (paging && !allPages && filter is not null && prior is not null &&
             prior.Query == query && filter.SameOrder(prior.Search))
@@ -190,10 +206,16 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             hvsc = null;
             pending = failed = 0;
         }
-        bool global = allPages || filter is { Order: not BrowserOrder.Relevance } or { Criteria.HasCards: true };
-        var matches = new TuneIndex.Matches(query, global ? int.MaxValue : (page + 1) * size,
-            filter is { Criteria.HasFilter: true } ? filter.Includes : null, cancel);
         TuneIndex? collection = hvsc?.Index;
+        bool incremental = allowLive && !personal && !allPages && pending == 0 && failed == 0 && (hvsc is null || collection != null)
+            && filter is { Criteria.HasCards: false } && (filter.Criteria.HasMusic ||
+                filter.Order is BrowserOrder.BPM or BrowserOrder.Key or BrowserOrder.Energy);
+        bool global = incremental || allPages || filter is { Order: not BrowserOrder.Relevance } or { Criteria.HasCards: true };
+        bool Include(FoundTune tune, string? root) => incremental
+            ? string.IsNullOrWhiteSpace(filter!.Criteria.Composer) || tune.Author.Contains(filter.Criteria.Composer, StringComparison.OrdinalIgnoreCase)
+            : filter!.Includes(tune, root);
+        var matches = new TuneIndex.Matches(query, global ? int.MaxValue : (page + 1) * size,
+            filter is { Criteria.HasFilter: true } ? Include : null, cancel);
         void Search(bool guess)
         {
             foreach (TuneIndex index in folders)
@@ -224,6 +246,23 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             Search(guess: true);
             if (matches.Total > 0) notes.Add("similar spellings");
         }
+        if (incremental)
+        {
+            var order = new LiveOrder(query, filter!, [.. notes]);
+            foreach (var (tune, root) in matches.Shown)
+            {
+                cancel.ThrowIfCancellationRequested();
+                order.Add(tune, LibrarySearch.FullPath(tune, root));
+            }
+            if (order.Page(filter!, cancel) is { } slice)
+            {
+                lock (_gate)
+                    if (generation == _generation && !cancel.IsCancellationRequested)
+                        (_live, _sorted) = (order, null);
+                return LivePage(order, slice);
+            }
+            return Find(query, filter, allPages, cancel, paging, refresh, allowLive: false);
+        }
         page = Math.Clamp(page, 0, Math.Max(0, matches.Total - 1) / size);
         List<Row> rows = [];
         foreach ((FoundTune tune, string? root) in global ? matches.Shown : matches.Shown.Skip(page * size).Take(size))
@@ -243,13 +282,19 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
                 && filter is { Unknown: 0, Stable: true };
             lock (_gate)
                 if (generation == _generation && !cancel.IsCancellationRequested)
-                    _sorted = keep ? new(query, filter!, rows, [.. notes]) : null;
+                {
+                    _live = null;
+                        _sorted = keep ? new(query, filter!, rows, [.. notes]) : null;
+                }
         }
         if (filter?.Unknown > 0) notes.Add($"{filter.Unknown} without analysis");
         return Show(rows, global ? rows.Count : matches.Total, global, notes);
 
         (List<TuneItem>, string) Show(List<Row> data, int total, bool complete, List<string> labels)
         {
+            if (complete && !allPages && filter?.Anchor is { } anchor &&
+                data.FindIndex(r => r.File == anchor.File && r.Song == anchor.Song) is >= 0 and var rank)
+                page = rank / size;
             page = Math.Clamp(page, 0, Math.Max(0, total - 1) / size);
             var items = new List<TuneItem>(allPages ? data.Count : Math.Min(data.Count, size));
             int start = complete && !allPages ? page * size : 0;

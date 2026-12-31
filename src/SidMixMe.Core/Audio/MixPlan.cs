@@ -11,6 +11,7 @@ internal sealed class ClipPlan
     public required TimeMap Time { get; init; }
     public required StemSet Sound { get; init; }
     public required bool IsExact { get; init; }
+    internal string? ArrangedKey { get; init; }
     public required TrackPlan[] Tracks { get; init; }
     public double HeardIn { get; init; }
     public double End { get; init; }
@@ -161,12 +162,12 @@ public sealed class MixPlan
             if (clip.FadeOut is { Echo: true } fade)
             {
                 echoFrom = clip.Start + time.ToHeard(fade.From) - heardIn;
-                double bpm = (clip.Bpm ?? 120) * time.TempoAt((fade.From + fade.To) / 2);
-                delay = Math.Clamp(60 / bpm, 0.1, 0.8);
+                delay = EchoDelay(clip, time, fade);
             }
             plans.Add(new ClipPlan
             {
                 Clip = clip, Time = time, Sound = sound.Sound, IsExact = sound.IsExact, Tracks = tracks,
+                ArrangedKey = sound.ArrangedKey,
                 Level = clip.LevelFactor, EchoFrom = echoFrom, EchoDelay = delay,
                 Stretch = !sound.IsExact && clip.KeepPitch && clip.ChangesTempo,
                 HeardIn = heardIn, End = end, UsesEqualiser = clip.UsesEqualiser, UsesFilter = clip.UsesFilter
@@ -174,6 +175,17 @@ public sealed class MixPlan
         }
         DjMix.DuckSamples(plans);
         return new MixPlan([.. plans], mix.Gain, length);
+    }
+
+    private static double EchoDelay(Clip clip, TimeMap time, BlendMark fade) =>
+        Math.Clamp(60 / ((clip.Bpm ?? 120) * time.TempoAt((fade.From + fade.To) / 2)), 0.1, 0.8);
+
+    // Mirror AddTap's per-repeat sample rounding, including all three echoes.
+    internal static long LastFrameExclusive(Clip clip)
+    {
+        long end = (long)Math.Ceiling(EndOf(clip, out TimeMap time, out _) * Player.SampleRate);
+        return clip.FadeOut is { Echo: true } fade
+            ? end + 3 * (long)Math.Round(EchoDelay(clip, time, fade) * Player.SampleRate) : end;
     }
 
     public static double EndOf(Clip clip) => EndOf(clip, out _, out _);

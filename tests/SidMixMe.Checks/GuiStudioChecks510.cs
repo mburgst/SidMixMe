@@ -54,6 +54,36 @@ internal static partial class GuiChecks
                 Check("variant comparison and queue fit", Inside(Part<ComboBox>(versions, "VariantEdge"), versions)
                     && Inside(Part<ComboBox>(versions, "VariantFormat"), versions));
                 Picture("510-variants", versions);
+                Activate(versions, "Profile…");
+                Wait(0.15);
+                var profile = versions.OwnedWindows.Single(child => child.Title?.StartsWith("Variant export profile", StringComparison.Ordinal) == true);
+                Part<TextBox>(profile, "VariantArtist").Text = "DJ";
+                Part<CheckBox>(profile, "VariantMp3").IsChecked = true;
+                Part<CheckBox>(profile, "VariantCue").IsChecked = true;
+                Part<CheckBox>(profile, "VariantNormalize").IsChecked = true;
+                Wait(0.1);
+                Check("variant formats, tags, chapters and leveling fit a 960 × 600 window",
+                    Inside(Part<TextBox>(profile, "VariantYear"), profile) &&
+                    Inside(Part<TextBox>(profile, "VariantLufs"), profile) &&
+                    profile.GetVisualDescendants().OfType<Button>().Where(b => b.Content is string).All(b => Inside(b, profile))
+                    && profile.Bounds.Height <= h && profile.Bounds.Width <= w);
+                Picture("512-profile", profile);
+                Activate(profile, "Save profile");
+                Wait(0.12);
+                Check("edited profile applies only to the selected variant",
+                    document.Mix.Variants is [{ Profile: null }, { Profile.Options: { Tags.Artist: "DJ", Cue: true,
+                        Additional: SidMixMe.Files.AudioFormats.Mp3, TargetLufs: -16 } }]);
+                Activate(versions, "Queue export…");
+                Wait(0.15);
+                var batch = versions.OwnedWindows.Single(child => child.Title?.StartsWith("Review variant exports", StringComparison.Ordinal) == true);
+                Check("batch review is compact and cannot enqueue before checking destinations",
+                    Inside(Part<ListBox>(batch, "VariantBatch"), batch) &&
+                    Inside(Part<TextBlock>(batch, "VariantSummary"), batch) &&
+                    batch.GetVisualDescendants().OfType<Button>().Where(b => b.Content is string).All(b => Inside(b, batch)) &&
+                    !batch.GetVisualDescendants().OfType<Button>().First(b => b.Content as string == "Queue all").IsEnabled);
+                Picture("512-batch", batch);
+                Activate(batch, "Cancel");
+                Wait(0.12);
                 if (!_setlist)
                 {
                     Activate(versions, "B · Variant");
@@ -63,7 +93,7 @@ internal static partial class GuiChecks
             }
             Activate(versions, "Close");
             Wait(0.1);
-            if (w == 960) { document.Undo(); document.Undo(); document.Undo(); }
+            if (w == 960) { document.Undo(); document.Undo(); document.Undo(); document.Undo(); }
             Check("closing the comparison preserves the working mix", before == document.Snapshot);
             document.Select(document.Mix.Clips.First(c => c.Id == clip.Id));
             timeline.Focus();

@@ -26,7 +26,8 @@ public sealed record SetlistChoice(int Song, double Length, int? Limit, bool Ski
     public string? Guides { get; init; }
     public int? TempoLimit { get; init; }
     public bool? ProtectTempo { get; init; }
-    internal static string? GuideStamp(Clip c) => c.HotCues is null && c.GridAnchors is null ? null :
+    internal static string? GuideStamp(Clip c) => c.MustPlay != null ?
+        JsonSerializer.Serialize(new { c.HotCues, c.GridAnchors, c.MustPlay }) : c.HotCues is null && c.GridAnchors is null ? null :
         JsonSerializer.Serialize(new { c.HotCues, c.GridAnchors });
     internal static SetlistChoice Of(Clip c) => new(c.Song, c.Length, c.MaxSeconds, c.SkipLeveling,
         c.GridByHand ? c.Bpm : null, c.GridByHand ? c.FirstBeat : 0)

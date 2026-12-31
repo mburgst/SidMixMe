@@ -74,6 +74,8 @@ public static class MixUpdate
                 Clip chosen = keep ? before.Copy() : next.Copy();
                 chosen.Id = before.Id;
                 chosen.SourceId = next.SourceId;
+                if (before.Song == next.Song && before.Length == next.Length)
+                    chosen.MustPlay = next.MustPlay is null ? null : [.. next.MustPlay];
                 if (keep && !locked.Contains(before) && before.Sound == next.Sound)
                 {
                     chosen.SkipLeveling = next.SkipLeveling;

@@ -3,7 +3,6 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Platform.Storage;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
 
@@ -54,6 +53,9 @@ internal sealed partial class MainWindow
         var open = new Button { Content = "Open" };
         var export = new Button { Content = "Queue export…" };
         var format = new ComboBox { Name = "VariantFormat", ItemsSource = new[] { "WAV", "FLAC", "MP3" }, SelectedIndex = 0, Width = 105 };
+        var profile = new Button { Content = "Profile…" };
+        ToolTip.SetTip(profile, "Save formats, tags, chapters and normalization for the selected variant.");
+        ToolTip.SetTip(format, "Default format for variants without a saved profile.");
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 38 };
         var status = new TextBlock { Text = "", TextTrimming = TextTrimming.CharacterEllipsis };
         session.Status = s => status.Text = s;
@@ -71,13 +73,14 @@ internal sealed partial class MainWindow
             session.Stop();
             confirm = null;
             var saved = Selected();
-            open.IsEnabled = remove.IsEnabled = rename.IsEnabled = duplicate.IsEnabled = saved != null;
+            profile.IsEnabled = open.IsEnabled = remove.IsEnabled = rename.IsEnabled = duplicate.IsEnabled = saved != null;
             replace.IsEnabled = saved != null && save.IsEnabled;
             b.IsEnabled = saved?.State.Clips.Count > 0;
             a.IsEnabled = _document.Mix.Clips.Count > 0;
             var chosen = Chosen();
             export.IsEnabled = chosen.Length > 0 && chosen.All(s => s.State.Clips.Count > 0);
             export.Content = chosen.Length > 1 ? $"Queue {chosen.Length} exports…" : "Queue export…";
+            format.IsEnabled = chosen.Any(v => v.Profile is null);
             VariantComparison? diff = saved == null ? null : VariantComparison.Between(_document.Mix, saved.State);
             changes.ItemsSource = diff?.Details ?? [];
             changes.IsVisible = changes.ItemCount > 0;
@@ -89,8 +92,11 @@ internal sealed partial class MainWindow
             hint.Text = saved is null ? chosen.Length == 0 ? "Name and save a variant, then save the project to keep it." :
                 $"{chosen.Length} selected for export. Select just one to compare, rename or open it." :
                 $"Current {Length(_document.Mix)} → variant {Length(saved.State)}   ·   tunes +{diff!.Added} / −{diff.Removed}, {diff.Moved} moved\n" +
-                $"{diff.TempoChanges} tempo changes   ·   {diff.DifferentEdges} different transitions   ·   • changed pair";
-            status.Text = "Compare at the playhead. Hold Ctrl or Shift to select several exports.";
+                $"{diff.TempoChanges} tempo   ·   {diff.DifferentEdges} transitions   ·   {diff.AutomationChanges} automation   ·   {diff.VoiceChanges} voices   ·   {diff.EffectChanges} effects" +
+                (diff.SampleChanges > 0 ? $"   ·   {diff.SampleChanges} DJ samples" : "");
+            status.Text = diff is { Ambiguous: > 0 }
+                ? $"{diff.Ambiguous} duplicates paired by order. Transfer disabled for those pairs."
+                : "• changed pair   ·   Ctrl or Shift for multiple exports   ·   Format applies to unprofiled variants.";
         }
         void Reload(int index)
         {
@@ -133,7 +139,7 @@ internal sealed partial class MainWindow
             int index = all.IndexOf(entry);
             _document.Edit(() =>
             {
-                if (copy) all.Add(new(key, entry.State.WorkingCopy()));
+                if (copy) all.Add(new(key, entry.State.WorkingCopy(), entry.Profile));
                 else all[index] = entry with { Name = key };
             }, copy ? "Duplicate mix variant" : "Rename mix variant");
             name.Text = "";
@@ -214,23 +220,21 @@ internal sealed partial class MainWindow
             dialog.Close();
         }
         open.Click += (_, _) => OpenSelected();
+        profile.Click += async (_, _) =>
+        {
+            if (Selected() is not { } entry || format.SelectedItem is not string type) return;
+            session.Stop();
+            int index = list.SelectedIndex;
+            if (await EditVariantProfile(dialog, entry, "." + type.ToLowerInvariant())) Reload(index);
+        };
         export.Click += async (_, _) =>
         {
             var chosen = Chosen();
             if (chosen.Length == 0 || format.SelectedItem is not string type) return;
             session.Stop();
-            export.IsEnabled = false;
-            try
-            {
-                var folders = await dialog.StorageProvider.OpenFolderPickerAsync(new() { Title = $"Export {chosen.Length} variants as {type}" });
-                if (folders.FirstOrDefault()?.TryGetLocalPath() is not string folder || !dialog.IsVisible) return;
-                foreach (var job in AudioQueue.QueueVariants(chosen, folder, "." + type.ToLowerInvariant())) NotifyExport(job);
-                dialog.Close();
-                ShowQueue();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
-            { status.Text = ex.Message; }
-            finally { export.IsEnabled = true; }
+            if (!await ReviewVariants(dialog, chosen, "." + type.ToLowerInvariant())) return;
+            dialog.Close();
+            ShowQueue();
         };
         Reload(0);
         dialog.Content = new ScrollViewer { Content = new StackPanel
@@ -239,7 +243,7 @@ internal sealed partial class MainWindow
             {
                 new TextBlock { Text = "Save your project to keep variants. Export leaves the working mix open.", TextWrapping = TextWrapping.Wrap },
                 Row(name, save, rename, duplicate), list, hint, changes, Row(edge, take),
-                Row(a, b, stop, entire), status, Row(format, export, replace, remove),
+                Row(a, b, stop, entire), status, Row(format, profile, export, replace, remove),
                 DialogButtons(dialog, "Close", open)
             }
         }};

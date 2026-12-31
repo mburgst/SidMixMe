@@ -1,3 +1,4 @@
+using SidMixMe.Audio;
 using SidMixMe.Files;
 using SidMixMe.Gui;
 using SidMixMe.Library;
@@ -11,6 +12,8 @@ internal static class VariantChecks510
         Snapshots(check);
         Files(check, root);
         Transfers(check, root);
+        Comparison512(check);
+        Batch512(check, root);
         Document(check, root);
     }
 
@@ -79,6 +82,10 @@ internal static class VariantChecks510
         check("loading validates the names, depth and contents of every variant",
             Invalid(new MixVariant("Nested", mix)) && Invalid(items[0], new("early", new Mix())) &&
             Invalid(new MixVariant(" ", new Mix())) && Invalid(items[0], new("Damaged", broken)));
+        check("variant export profiles reject unusable formats, levels and years",
+            Invalid(items[0] with { Profile = new(".foo", new()) }) &&
+            Invalid(items[0] with { Profile = new(".wav", new(TargetLufs: -3)) }) &&
+            Invalid(items[0] with { Profile = new(".flac", new(Tags: new("title", Year: "year"))) }));
     }
 
     private static void Files(Action<string, bool> check, string root)
@@ -150,7 +157,9 @@ internal static class VariantChecks510
 
     private static void Transfers(Action<string, bool> check, string root)
     {
-        Clip a = Tune("early.sid"), b = Tune("late.sid");
+        Clip a = Tune(Path.Combine(root, "early.sid")), b = Tune(Path.Combine(root, "late.sid"));
+        File.WriteAllBytes(a.File, MixChecks.Tune(beat: true));
+        File.WriteAllBytes(b.File, MixChecks.Tune(beat: false));
         a.Length = a.Out = b.Length = b.Out = 48;
         b.Start = 48;
         var current = new Mix { Clips = [a, b], QuickMix = true };
@@ -174,11 +183,149 @@ internal static class VariantChecks510
         File.WriteAllText(existing, "keep");
         using var document = new MixDocument(new Settings());
         using var queue = new SidMixMe.Audio.AudioExportQueue(document.Stems);
-        var jobs = queue.QueueVariants(current.Variants, root, ".wav", paused: true);
+        var batch = queue.PlanVariants([.. current.Variants.Select(v => VariantDestination.InFolder(v, root, ".wav"))]);
+        var jobs = queue.QueueVariants(batch, paused: true);
         check("variant exports get two unique, non-replacing destinations without a working mix swap",
             jobs.Count == 2 && jobs[0].Path != jobs[1].Path && jobs.All(j => Path.GetDirectoryName(j.Path) == root &&
             j.Path != existing) && File.ReadAllText(existing) == "keep" && before == current.ToJson());
         queue.CancelAll().GetAwaiter().GetResult();
+    }
+
+    private static void Comparison512(Action<string, bool> check)
+    {
+        var current = new Mix();
+        for (int i = 0; i < 1000; i++)
+        {
+            Clip c = Tune($"source-{i % 5}.sid");
+            c.Start = i * 2;
+            c.SourceId = $"source-{i}";
+            current.Clips.Add(c);
+        }
+        var variant = current.WorkingCopy();
+        var copy = variant.Clips[0].Copy();
+        copy.Id = Guid.NewGuid().ToString("N");
+        copy.SourceId = null;
+        variant.Clips.Insert(0, copy);
+        variant.Clips[78].Id = Guid.NewGuid().ToString("N");
+        variant.Clips[78].Bpm = 112;
+        variant.Clips[314].Tracks[2].Volume.Add(1, 0.4);
+        variant.Clips[314].Tracks[1].Solo = true;
+        variant.Clips[315].Filter = 0.5;
+        variant.Clips[316].Mid.Curve.Add(1, 0.3);
+        var timer = System.Diagnostics.Stopwatch.StartNew();
+        var delta = VariantComparison.Between(current, variant);
+        timer.Stop();
+        check($"1,000 clips with repeated tunes: exact IDs precede source matches ({timer.Elapsed.TotalMilliseconds:N1} ms)",
+            delta is { Added: 1, Removed: 0, Moved: 0, Ambiguous: 0, TempoChanges: 1,
+                VoiceChanges: 1, AutomationChanges: 2, EffectChanges: 2, DifferentEdges: 1 } &&
+            delta.Details.Any(s => s.Contains("SID 1 V3")) && timer.Elapsed < TimeSpan.FromSeconds(5));
+        variant.Clips.RemoveAt(0);
+        variant.Clips[0].Start = 21;
+        check("one move does not count every shifted neighbour as another move",
+            VariantComparison.Between(current, variant).Moved == 1);
+
+        var repeated = new Mix { Clips = [Tune("copy.sid"), Tune("copy.sid")] };
+        repeated.Clips[1].Start = 2;
+        repeated.Clips[1].Transition = new(4, TransitionShape.Smooth, TransitionTempo.Keep, false);
+        var other = repeated.WorkingCopy();
+        foreach (Clip clip in other.Clips) clip.Id = Guid.NewGuid().ToString("N");
+        check("unidentified duplicates retain counts but cannot receive uncertain transfers",
+            VariantComparison.Between(repeated, other) is { Ambiguous: 2, Added: 0, Removed: 0, Choices.Length: 0 });
+        Clip layer = Tune("insert.sid");
+        layer.Lane = 2;
+        layer.Start = 0.5;
+        layer.Sample = new(repeated.Clips[0].Id, 1, 0.5, 1.5);
+        repeated.Clips.Add(layer);
+        other = Mix.FromJson(repeated.ToJson());
+        check("a JSON round trip with DJ inserts preserves deck transitions without phantom edits",
+            VariantComparison.Between(repeated, other) is { Details.Length: 0, Choices.Length: 1 });
+        other.Clips[2].Sample = layer.Sample with { Layer = true };
+        check("a layer change is reported separately from the deck pair",
+            VariantComparison.Between(repeated, other) is { SampleChanges: 1, Added: 0, Removed: 0, DifferentEdges: 0, Choices.Length: 1 });
+    }
+
+    private static void Batch512(Action<string, bool> check, string root)
+    {
+        using var document = new MixDocument(new Settings());
+        string folder = Directory.CreateDirectory(Path.Combine(root, "profiles")).FullName;
+        string second = Directory.CreateDirectory(Path.Combine(folder, "custom")).FullName;
+        string journal = Path.Combine(folder, "queue.json");
+        var mix = new Mix { Clips = [Tune(Path.Combine(root, "early.sid"))] };
+        var settings = new VariantProfile(".flac", new(new("Set", "Artist", "Album", "2026"), Cue: true,
+            Tracklist: true, Additional: AudioFormats.Mp3, TargetLufs: -16, Report: true));
+        for (int i = 1; i <= 20; i++) mix.StoreVariant($"Set {i}");
+        mix.Variants![0] = mix.Variants[0] with { Profile = settings };
+        mix.StoreVariant("Set 1", replace: true);
+        var versions = Mix.FromJson(mix.ToJson()).Variants!;
+        check("individual export profiles survive replacement and project reload without output directories",
+            versions[0].Profile == settings && versions.Skip(1).All(v => v.Profile is null) &&
+            !mix.ToJson().Contains("custom"));
+        var destinations = versions.Select(v => VariantDestination.InFolder(v, folder, ".wav")).ToArray();
+        destinations[1] = destinations[1] with { Path = Path.Combine(second, "Chosen.wav") };
+        string cue = Path.ChangeExtension(destinations[0].Path, ".cue");
+        File.WriteAllText(cue, "preserve");
+        string crash = Path.Combine(folder, "restart.json");
+        using (var queue = new AudioExportQueue(document.Stems, journal))
+        {
+            var batch = queue.PlanVariants(destinations);
+            check("batch review includes all formats, sidecars, volumes, conflict resolution and estimated time",
+                batch is { Issues.Length: 0, Conflicts: 1, Volumes.Length: > 0, SizeMiB: > 0, Seconds: > 0 } &&
+                batch.Items[0].Outputs.Count() == 5 && batch.Items[0].Renamed && batch.Items[1].Path == destinations[1].Path);
+            string late = Path.ChangeExtension(batch.Items[0].Path, ".mp3");
+            File.WriteAllText(late, "created during review");
+            bool refused = false;
+            try { queue.QueueVariants(batch, paused: true); }
+            catch (IOException) { refused = true; }
+            check("a new secondary-format conflict cancels the entire admission before any writes",
+                refused && queue.Jobs.Count == 0 && queue.JournalWrites == 0 && File.ReadAllText(late) == "created during review");
+            batch = queue.PlanVariants(destinations);
+            var jobs = queue.QueueVariants(batch, paused: true);
+            check("20 frozen variants are admitted with one journal write and no partial replacement",
+                jobs.Count == 20 && queue.JournalWrites == 1 && jobs.All(j => j.Status.State == ExportState.Paused)
+                && File.ReadAllText(cue) == "preserve");
+            // Copy only the durable admission record, before shutdown can persist new states.
+            File.Copy(journal, crash);
+        }
+        using (var queue = new AudioExportQueue(document.Stems, crash))
+        {
+            check("restart recovers the complete 20-variant batch in order with frozen settings",
+                queue.Jobs.Count == 20 && queue.Jobs.All(j => j.Status.State == ExportState.Interrupted) &&
+                queue.Jobs[0].Options == settings.Options && queue.Jobs[1].Path == destinations[1].Path &&
+                queue.Jobs.Select(j => j.Snapshot).SequenceEqual(versions.Select(v => v.State.ToJson())));
+            string reserved = Path.ChangeExtension(queue.Jobs[0].Path, ".mp3");
+            var next = queue.PlanVariants([destinations[1] with { Path = reserved, Profile = new(".mp3", new()) }]);
+            check("interrupted secondary outputs reserve names before retry",
+                next.Conflicts == 1 && next.Items[0].Path != reserved);
+            bool refused = false;
+            try { queue.Enqueue(reserved, mix.WorkingCopy().ToJson(), new(), paused: true); }
+            catch (IOException) { refused = true; }
+            var restored = queue.RestoreInterrupted(paused: true);
+            check("single jobs honour reservations and Restore all performs one atomic journal update",
+                refused && queue.JournalWrites == 1 && restored.Count == 20 && restored.All(j => j.Status.State == ExportState.Paused));
+            foreach (var job in restored) job.Resume();
+            Task.WhenAll(restored.Select(j => j.Completion)).WaitAsync(TimeSpan.FromSeconds(90)).GetAwaiter().GetResult();
+            if (restored.FirstOrDefault(j => j.Status.State != ExportState.Complete) is { } failed)
+                throw new InvalidOperationException(failed.Status.Error ?? "Variant export did not finish.");
+            check("all 20 restored synthetic exports pass output verification",
+                restored.All(j => j.VerifyOutputHashes() is null));
+            check("restored exports preserve tags, formats, sidecars and existing files",
+                restored[0].Outputs?.Count == 5 &&
+                File.ReadAllText(Path.ChangeExtension(restored[0].Path, ".cue")).Contains("PERFORMER \"Artist\"") &&
+                File.ReadAllText(cue) == "preserve");
+            check("restored jobs first rendered after restart contribute complete timing samples",
+                queue.PlanVariants(destinations).Measured);
+        }
+        string blocked = Path.Combine(folder, "blocked.json");
+        using (var queue = new AudioExportQueue(document.Stems, blocked))
+        {
+            var batch = queue.PlanVariants(destinations);
+            Directory.CreateDirectory(blocked);
+            bool refused = false;
+            try { queue.QueueVariants(batch, paused: true); }
+            catch (IOException) { refused = true; }
+            check("failed atomic journal replacement leaves no admitted jobs or temporary files",
+                refused && queue.Jobs.Count == 0 && !queue.Active && !Directory.EnumerateFiles(folder, "*.tmp").Any());
+        }
     }
 
     private static void Document(Action<string, bool> check, string root)

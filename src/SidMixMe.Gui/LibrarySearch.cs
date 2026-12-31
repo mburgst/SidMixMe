@@ -50,11 +50,16 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
         Order is BrowserOrder.BPM or BrowserOrder.Key or BrowserOrder.Energy;
     internal bool Stable => !UsesFacts || _revision == facts.Revision;
 
-    internal bool SameOrder(LibrarySearch other) =>
-        Criteria == other.Criteria && Order == other.Order && Descending == other.Descending &&
-        _cards == other._cards && _preferred == other._preferred && _personal.SequenceEqual(other._personal) &&
-        Songs.Count == other.Songs.Count && Songs.All(s => other.Songs.TryGetValue(s.Key, out int n) && n == s.Value) &&
+    internal TuneFacts Facts => facts;
+    internal long Revision => _revision;
+    internal (string File, int? Song)? Anchor { get; set; }
+    internal int Updated { get; set; }
+    internal bool SameOrder(LibrarySearch other) => SameQuery(other) &&
         (!UsesFacts || _revision == other._revision && Stable);
+    internal bool SameQuery(LibrarySearch other) =>
+        ReferenceEquals(facts, other.Facts) && Criteria == other.Criteria && Order == other.Order && Descending == other.Descending &&
+        (!Criteria.HasCards && Order is not (BrowserOrder.Rating or BrowserOrder.Uses or BrowserOrder.LastUsed) && Criteria.View != 3 || _cards == other._cards) && _preferred == other._preferred && _personal.SequenceEqual(other._personal) &&
+        Songs.Count == other.Songs.Count && Songs.All(s => other.Songs.TryGetValue(s.Key, out int n) && n == s.Value);
 
     public static string FullPath(FoundTune tune, string? root) => Path.GetFullPath(root is null
         ? tune.Path : Path.Combine(root, tune.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
@@ -88,25 +93,43 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
         {
             cancel.ThrowIfCancellationRequested();
             var (file, fixedSong, title) = read(row);
-            int song = fixedSong ?? Songs.GetValueOrDefault(file);
-            SongCard? Card() => _cards.Card(file, song, facts.Content(file));
-            return Order switch
-            {
-                BrowserOrder.Title => title,
-                BrowserOrder.BPM => facts.Get(file, song)?.Bpm,
-                BrowserOrder.Key => facts.Get(file, song)?.Key,
-                BrowserOrder.Energy => facts.Energy(file, song),
-                BrowserOrder.Rating => Card()?.Stars ?? 0,
-                BrowserOrder.Uses => Card()?.Uses ?? 0,
-                BrowserOrder.LastUsed => Card()?.LastUsed,
-                _ => null
-            };
+            return SortKey(file, fixedSong, title);
         }
         if (Order == BrowserOrder.Relevance) return [.. items];
         var known = items.Select(item => (Row: item, SortKey: Value(item))).OrderBy(x => x.SortKey == null);
         var sorted = Descending ? known.ThenByDescending(x => x.SortKey) : known.ThenBy(x => x.SortKey);
         return [.. sorted.Select(x => { cancel.ThrowIfCancellationRequested(); return x.Row; })];
     }
+
+    internal IComparable? SortKey(string file, int? fixedSong, string title)
+    {
+        int song = fixedSong ?? Songs.GetValueOrDefault(file);
+        SongCard? Card() => _cards.Card(file, song, facts.Content(file));
+        return Order switch
+        {
+            BrowserOrder.Title => title,
+            BrowserOrder.BPM => facts.Get(file, song)?.Bpm,
+            BrowserOrder.Key => facts.Get(file, song)?.Key,
+            BrowserOrder.Energy => facts.Energy(file, song),
+            BrowserOrder.Rating => Card()?.Stars ?? 0,
+            BrowserOrder.Uses => Card()?.Uses ?? 0,
+            BrowserOrder.LastUsed => Card()?.LastUsed,
+            _ => null
+        };
+    }
+
+    internal void SetPending(int count, IEnumerable<(string File, int Song)> unknown)
+    {
+        Unknown = count;
+        foreach (var item in unknown)
+        {
+            if (attempted?.Contains(item) != true) Pending.Add(item);
+            if (Pending.Count == BatchSize) break;
+        }
+    }
+
+    internal bool? Accept(string file, int song) => !Criteria.HasMusic ? true :
+        facts.Get(file, song) is { } fact ? MatchesMusic(fact) : null;
 
     private bool Music(string file, int song)
     {
@@ -118,6 +141,11 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
             Unknown++;
             return false;
         }
+        return MatchesMusic(fact);
+    }
+
+    private bool MatchesMusic(TuneFact fact)
+    {
         double? bpm = fact.Bpm is { } value ? Math.Round(value) : null;
         return (!Criteria.Minimum.HasValue || bpm >= Criteria.Minimum)
             && (!Criteria.Maximum.HasValue || bpm <= Criteria.Maximum)

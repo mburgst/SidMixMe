@@ -62,8 +62,11 @@ public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false
     internal double RecoveryMiB(Mix mix, string primary) =>
         EstimatedMiB(mix, ".wav", Separate, Range) * (PackedRecovery(primary) ? 1 : 8d / 6);
 
-    public static double? AvailableMiB(string path)
+    public static double? AvailableMiB(string path) => AvailableMiB(path, out _);
+
+    internal static double? AvailableMiB(string path, out string root)
     {
+        root = Path.GetPathRoot(path) ?? path;
         try
         {
             string full = Path.GetFullPath(path);
@@ -71,6 +74,7 @@ public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false
             var volume = DriveInfo.GetDrives().Where(d => full.StartsWith(
                 Path.TrimEndingDirectorySeparator(d.Name).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar, comparison))
                 .MaxBy(d => d.Name.Length);
+            if (volume is not null) root = volume.Name;
             return volume?.AvailableFreeSpace / 1048576d;
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)

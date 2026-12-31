@@ -62,7 +62,8 @@ public static partial class AutoMix
             Clip clip = setlist[i].Copy();
             clip.SourceId = setlist[i].Id;
             clip.Id = Guid.NewGuid().ToString("N");
-            double end = Math.Clamp(ends[i], Math.Min(10, clip.Length), clip.Length);
+            clip.In = Math.Min(clip.In, clip.FirstHighlight);
+            double end = Math.Max(clip.LastHighlight, Math.Clamp(ends[i], Math.Min(10, clip.Length), clip.Length));
             double limit = clip.MaxSeconds switch { null => most is > 0 ? most.Value : end, 0 => end, int own => own };
             double wanted = Math.Min(end, clip.In + limit);
             (clip.Pinned, clip.MaxSeconds) = (false, null);
@@ -75,15 +76,16 @@ public static partial class AutoMix
                 if (clip.Out < wanted - 0.1 * (wanted - clip.In))
                     clip.Out = PhraseEnd(clip, wanted, 4);
             }
+            clip.Out = Math.Max(clip.Out, clip.LastHighlight);
             (clip.Start, clip.Lane) = (at, i % 2);
             at = MixPlan.EndOf(clip);
             mix.Clips.Add(clip);
         }
         int blended = Blend.All(mix, options, cache, cancel);
         // A last tune that is cut short goes out softly.
-        if (mix.Clips.LastOrDefault() is { } last && last.Out < Math.Min(ends[^1], last.Length) - 1)
+        if (mix.Clips.LastOrDefault() is { } last && last.Out > last.LastHighlight && last.Out < Math.Min(ends[^1], last.Length) - 1)
         {
-            double fade = Math.Min(8, (last.Out - last.In) / 4);
+            double fade = Math.Min(Math.Min(last.Out - last.LastHighlight, 8), (last.Out - last.In) / 4);
             last.Volume.Add(last.Out - fade, last.Volume.At(last.Out));
             last.Volume.Add(last.Out, 0);
         }

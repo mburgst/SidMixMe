@@ -1,0 +1,58 @@
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.VisualTree;
+using SidMixMe.Gui;
+using SidMixMe.Mixing;
+
+internal static partial class GuiChecks
+{
+    private static void Highlights512(MixDocument document)
+    {
+        Size size = _window.ClientSize;
+        _window.Width = 960;
+        _window.Height = 600;
+        Wait(0.15);
+        _window.ShowHighlights(document.Mix.Setlist[0]);
+        var dialog = Dialog("Must Play");
+        TextBox Field(string name) => dialog.GetVisualDescendants().OfType<TextBox>().Single(t => t.Name == name);
+        Field("HighlightFrom").Text = "0:12,5";
+        Field("HighlightTo").Text = "0:19";
+        Activate(dialog, "Add range");
+        Field("HighlightFrom").Text = "25";
+        Field("HighlightTo").Text = "30";
+        Activate(dialog, "Add range");
+        Wait(0.15);
+        Picture("512-highlights", dialog);
+        Activate(dialog, "Apply");
+        Wait(0.1);
+        Check("two source highlights can be added together",
+            document.Mix.Setlist[0].MustPlay is [{ From: 12.5, To: 19 }, { From: 25, To: 30 }]);
+        document.Undo();
+        Check("one undo removes the two highlights", document.Mix.Setlist[0].MustPlay == null);
+        _window.Width = size.Width;
+        _window.Height = size.Height;
+        Wait(0.15);
+    }
+
+    private static void Selective512(MixDocument document)
+    {
+        var task = _window.MakeMix(warningsOnly: true);
+        if (!WaitFor(() => _window.OwnedWindows.Any(w => w.Title?.StartsWith("Choose transitions") == true), 60))
+        {
+            Check("the selective preview opens", false);
+            return;
+        }
+        var dialog = Dialog("Choose transitions");
+        Activate(dialog, "All editable");
+        var fields = dialog.GetVisualDescendants().OfType<CheckBox>().ToList();
+        fields.Single(c => c.Name == "ProtectPair").IsChecked = true;
+        Wait(0.15);
+        Picture("512-pairs", dialog);
+        Check("the transition can be selected individually", fields.Single(c => c.Name == "SelectPair").IsChecked == true);
+        Activate(dialog, "Apply selection");
+        Check("the transition protection is applied with the selection",
+            WaitFor(() => task.IsCompleted && document.Mix.Clips[1].LockTransition, 10));
+        document.Undo();
+        Check("undo also removes the new protection", !document.Mix.Clips[1].LockTransition);
+    }
+}

@@ -345,6 +345,7 @@ public sealed partial class Clip
         copy.Cues = [.. Cues];
         copy.GridAnchors = GridAnchors is null ? null : [.. GridAnchors];
         copy.HotCues = HotCues is null ? null : [.. HotCues];
+        copy.MustPlay = MustPlay is null ? null : [.. MustPlay];
         copy.FadeIn = CloneMark(FadeIn);
         copy.FadeOut = CloneMark(FadeOut);
         return copy;
@@ -397,7 +398,7 @@ public sealed partial class Mix
         {
             if (clip is null || clip.Tracks.Exists(t => t is null))
                 throw new InvalidDataException("The project has an empty tune or voice entry.");
-            if (!HotCue.Valid(clip.HotCues) || !BeatAnchor.Valid(clip.GridAnchors))
+            if (!clip.ValidHighlights() || !HotCue.Valid(clip.HotCues) || !BeatAnchor.Valid(clip.GridAnchors))
                 throw new InvalidDataException("The project has an invalid hot cue or grid anchor.");
             if (clip.PatternTakes?.Any(t => t is null || !t.Valid(clip)) == true)
                 throw new InvalidDataException("A saved automation edit is invalid.");

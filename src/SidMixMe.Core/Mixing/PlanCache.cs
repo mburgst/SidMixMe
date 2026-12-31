@@ -106,7 +106,7 @@ public static partial class Blend
         internal bool Apply(Clip old, Clip next, BlendOptions options)
         {
             // DJ edits depend on individual voice controls and write loops and track envelopes.
-            if (options.DjMix || next.Transition is not null || options.KeepCurves || old.SourceId is null || next.SourceId is null)
+            if (old.HasHighlights || next.HasHighlights || options.DjMix || next.Transition is not null || options.KeepCurves || old.SourceId is null || next.SourceId is null)
                 return Draw(old, next, options) is not null;
             var pair = (old.SourceId, next.SourceId);
             if (!_pairs.TryGetValue(pair, out var variants))

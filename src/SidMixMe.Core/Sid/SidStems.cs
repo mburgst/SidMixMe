@@ -31,6 +31,7 @@ public static class SidStems
         int chips = recording.Chips.Count;
         var profiles = Profile(recording, cancel);
         bool[] hasSamples = [.. profiles.Select(p => p.HasSamples)];
+        var zeroRest = new bool[chips];
         var jobs = new List<(int Track, bool Plain, SidRecording Source, uint Voices)>();
         SidRecording mixed = arrange?.Invoke(recording, null) ?? recording;
         for (int chip = 0; chip < chips; chip++)
@@ -50,7 +51,13 @@ public static class SidStems
                 if (own && !silent)
                     jobs.Add((track, false, arrange!(clean, track), 1u << voice));
             }
-            jobs.Add((chip * PerChip + Rest, true, mixed, All));
+            // If disabling the other two voices changes no control writes,
+            // the isolated voice already is the chip mix. An independent loop
+            // still uses its own render, just as with a nonzero residual.
+            zeroRest[chip] = !hasSamples[chip] && profiles[chip].Sounding is 1 or 2 or 4 &&
+                SameAsMix(mixed, chip, profiles[chip].Sounding, cancel);
+            if (!zeroRest[chip] || live is not null && arrange is null)
+                jobs.Add((chip * PerChip + Rest, true, mixed, zeroRest[chip] ? 0 : All));
         }
 
         var plain = new short[chips * PerChip][];
@@ -60,7 +67,10 @@ public static class SidStems
         {
             for (int i = 0; i < plain.Length; i++)
                 plain[i] = recording.NewBuffer(sampleRate);
-            growing = new LiveStems([.. plain], hasSamples, recording.Seconds, RateOf(recording, sampleRate));
+            growing = new LiveStems([.. plain], hasSamples, recording.Seconds, RateOf(recording, sampleRate))
+            {
+                ZeroRest = zeroRest
+            };
             live(growing);
         }
         RunJobs();
@@ -70,6 +80,12 @@ public static class SidStems
         for (int chip = 0; chip < chips; chip++)
         {
             int track = chip * PerChip;
+            if (zeroRest[chip])
+            {
+                int length = plain[track + System.Numerics.BitOperations.TrailingZeroCount((uint)profiles[chip].Sounding)].Length;
+                for (int i = 0; i < PerChip; i++) plain[track + i] ??= new short[length];
+                continue;
+            }
             short[] rest = plain[track + Rest];
             for (int voice = 0; voice < Rest; voice++)
                 plain[track + voice] ??= new short[rest.Length];
@@ -125,6 +141,23 @@ public static class SidStems
                     ended.WaitOne();
             }
         }
+    }
+
+    // Test the actual arranged stream, including any loop-boundary writes.
+    // ManagedChip masks every inactive control register with 0x0e. If that
+    // would alter even a gate on a silent oscillator, render the full mix.
+    private static bool SameAsMix(SidRecording mixed, int chip, int mask, CancellationToken cancel)
+    {
+        if (mixed.Sound?.DigiBoost == true) return false;
+        int control = 4 + 7 * System.Numerics.BitOperations.TrailingZeroCount((uint)mask);
+        for (int i = 0; i < mixed.Writes.Length; i++)
+        {
+            if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
+            ref readonly var write = ref mixed.Writes[i];
+            if (write.Chip == chip && write.Register != control && write.Register is 4 or 11 or 18 &&
+                (write.Value & 0xf1) != 0) return false;
+        }
+        return true;
     }
 
     private const int SampleWritesPerWindow = 10;
@@ -202,6 +235,8 @@ public sealed class LiveStems(short[][] tracks, bool[] hasSamples, double second
     public double Seconds => seconds;
     public double SamplesPerSecond => samplesPerSecond;
 
+    internal bool[]? ZeroRest { get; init; }
+
     /// <summary>Samples that are final in all tracks.</summary>
     public int Ready => Volatile.Read(ref _ready);
 
@@ -225,6 +260,7 @@ public sealed class LiveStems(short[][] tracks, bool[] hasSamples, double second
                 return;
             for (int first = 0; first < Tracks.Length; first += Clip.TracksPerChip)
             {
+                if (ZeroRest?[first / Clip.TracksPerChip] == true) continue;
                 short[] a = Tracks[first], b = Tracks[first + 1], c = Tracks[first + 2], rest = Tracks[first + 3];
                 for (int i = _ready; i < to; i++)
                     rest[i] = (short)Math.Clamp(rest[i] - a[i] - b[i] - c[i], short.MinValue, short.MaxValue);

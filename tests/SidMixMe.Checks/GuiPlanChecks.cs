@@ -38,8 +38,69 @@ internal static partial class GuiChecks
         Check("apply the correction together with bass solo",
             document.Mix.Clips[0].RoleMap is { Solo: VoiceRole.Bass } updated &&
             updated.Regions[1].Number(VoiceRole.Bass) == 2);
+        var timeline = Named<TimelineView>("Timeline");
+        var clip = document.Mix.Clips[0];
+        timeline.SetMode(EditMode.Move);
+        timeline.ZoomToFit();
+        double source = clip.RoleMap!.Regions[1].From;
+        timeline.Zoom(12 / timeline.Scale, 0);
+        timeline.Reveal(clip);
+        Check("the corrected bass is labelled on oscillator 2",
+            WaitFor(() => timeline.RoleArea(clip, 1, source) != null, 3));
+        if (timeline.RoleArea(clip, 1, source) is { } area)
+        {
+            Picture("512-timeline-roles");
+            Click(timeline, area.Center);
+            dialog = Dialog("Voice roles");
+            Check("the role label opens the matching source section", Pick("RoleSection").SelectedIndex == 1
+                && Pick("RouteBass").SelectedIndex == 3);
+            Activate(dialog, "Cancel");
+        }
+        timeline.ZoomToFit();
         document.Undo();
         Check("one undo restores all voice roles", document.Snapshot == before);
+    }
+
+    private static void DjSampleFeatures(MixDocument document)
+    {
+        string previous = document.Snapshot;
+        var pulses = document.Mix.Setlist.DistinctBy(c => c.File).ToArray();
+        var fixture = DjEditorChecks512.Fixture(pulses[0], pulses[1]);
+        document.Edit(() => document.Mix.Clips = fixture.Clips);
+        var sample = fixture.Clips.First(c => c.Sample != null);
+        var otherSlots = fixture.Clips.Where(c => c.Id != sample.Id).ToArray();
+        document.Select(sample);
+        string before = document.Snapshot;
+        _window.EditDjSample(sample);
+        var dialog = Dialog("Edit DJ sample");
+        ComboBox Pick(string name) => dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == name);
+        var candidates = dialog.GetVisualDescendants().OfType<ListBox>().Single(c => c.Name == "SampleAlternatives");
+        Pick("SampleSource").SelectedIndex = 1;
+        Pick("SampleVoice").SelectedIndex = 1;
+        Pick("SampleBars").SelectedIndex = 0;
+        Pick("SamplePlays").SelectedIndex = 2;
+        Check("filtering alternatives leaves other DJ samples untouched", candidates.ItemCount > 1 && before == document.Snapshot);
+        Activate(dialog, "Regenerate");
+        Check("regenerate finds another downbeat for the same slot", candidates.SelectedIndex == 1);
+        Picture("512-dj-sample", dialog);
+        if (!_setlist)
+        {
+            Activate(dialog, "A · Original");
+            Check("audition the original sample in context", WaitFor(() => document.Monitor.IsLooping, 15));
+            Activate(dialog, "B · Alternative");
+            Wait(0.3);
+            Check("B keeps playing on a private plan", document.Monitor.IsLooping && before == document.Snapshot);
+            Activate(dialog, "Stop");
+        }
+        Activate(dialog, "Replace sample");
+        Check("one replacement preserves the sample identity and other slots",
+            document.Selected is { } changed && changed.Id == sample.Id && DjMix.SampleInfo(changed) == (1, 1, 4)
+            && document.Mix.Clips.Where(c => c.Id != sample.Id).SequenceEqual(otherSlots));
+        document.Undo();
+        Check("undo restores the original DJ sample", before == document.Snapshot);
+        document.Undo();
+        Check("the sample fixture leaves the project intact", previous == document.Snapshot);
+        document.Select(document.Mix.Clips[0]);
     }
 
     private static void PlanFeatures(MixDocument document)
@@ -100,6 +161,7 @@ internal static partial class GuiChecks
             WaitFor(() => document.Mix.Clips.All(c => c.Analysis is not null), 120));
         VoiceRoleFeatures(document);
         GuideFeatures(document);
+        DjSampleFeatures(document);
         Check("the sort command becomes available", WaitFor(() => Named<Button>("SortButton").IsEnabled, 120));
         long revision = document.Revision;
         string order = string.Join(",", document.Mix.Setlist.Select(c => c.Id));

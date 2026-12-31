@@ -125,5 +125,6 @@ internal static class ExportChecks511
         moved.Clips.Single(c => c.Start == 0).Mid.Gain = 1.2;
         await MixExport.ToFile(moved, verifier, At("edited-set.wav"), separate, Count, default);
         check("only the edited tune and its master need measuring again", master > 1 && one > 1 && two == 1);
+        await EngineChecks512.Check(check);
     }
 }

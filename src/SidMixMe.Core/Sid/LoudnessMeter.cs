@@ -1,4 +1,14 @@
+using System.Diagnostics;
+using SidMixMe.Audio;
+
 namespace SidMixMe.Sid;
+
+// Optional wall times for the analysis benchmark. Keep the clock out of
+// the normal audio path and report independent chip jobs as elapsed time.
+internal sealed class AnalysisTiming
+{
+    internal double ChipSetupMs, EmulationMs, OnsetsMs, MeterMs, RhythmMs, SectionsMs;
+}
 
 /// <summary>K-weight the two output channels, then gate 400 ms windows at -70 LUFS
 /// and 10 LU below the preliminary integrated loudness. Peak is measured unfiltered.</summary>
@@ -30,55 +40,100 @@ internal static class LoudnessMeter
 
     /// <summary>One tenth of a second of PCM per SID, regardless of tune length.</summary>
     public static (double? Loudness, double Peak, double First, double Last) Measure(SidRecording recording, CancellationToken cancel,
-        Action<double[]>? levels = null, Action<short[][], int>? samples = null)
+        Action<double[]>? levels = null, Action<short[][], int>? samples = null,
+        AnalysisTiming? timing = null, RenderBudget? budget = null)
     {
         cancel.ThrowIfCancellationRequested();
+        long stamp = timing is null ? 0 : Stopwatch.GetTimestamp();
         int chips = recording.Chips.Count;
-        return Measure([.. Enumerable.Range(0, chips).Select(_ => new short[Step])], recording.Seconds, cancel, levels,
-            [.. Enumerable.Range(0, chips).Select(c => new ManagedChip.Reader(recording, c, 7, Rate))], samples);
+        var blocks = new short[chips][];
+        var readers = new ManagedChip.Reader[chips];
+        for (int chip = 0; chip < chips; chip++)
+        {
+            blocks[chip] = new short[Step];
+            readers[chip] = new ManagedChip.Reader(recording, chip, 7, Rate);
+        }
+        if (timing is not null) timing.ChipSetupMs = Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
+        return Measure(blocks, recording.Seconds, cancel, levels, readers, samples, timing, budget);
     }
 
     private static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration,
-        CancellationToken cancel, Action<double[]>? levels, ManagedChip.Reader[]? readers, Action<short[][], int>? samples)
+        CancellationToken cancel, Action<double[]>? levels, ManagedChip.Reader[]? readers, Action<short[][], int>? samples,
+        AnalysisTiming? timing = null, RenderBudget? budget = null)
     {
         if (chips.Length == 0) return default;
         int count = 0, available = chips.Min(c => c.Length);
         double peak = 0;
         var left = new Weight();
         var right = new Weight();
-        List<double> blocks = [];
+        var blocks = new List<double>(Math.Clamp((int)(duration * 10) + 2, 0, 36000));
+        // Independent SID instances may advance concurrently. Only the owner
+        // does the stereo sum, K-weighting and onset updates, in sample order.
+        var counts = new int[chips.Length];
+        bool Read(int chip)
+        {
+            counts[chip] = readers![chip].Read(chips[chip], cancel);
+            return false;
+        }
+        Func<int, bool> read = Read;
         while (true)
         {
             cancel.ThrowIfCancellationRequested();
             int start = readers is null ? count : 0;
             int length = Math.Min(available - start, Step);
+            long stamp = timing is null ? 0 : Stopwatch.GetTimestamp();
             if (readers is not null)
-                for (int chip = 0; chip < readers.Length; chip++)
-                    length = Math.Min(length, readers[chip].Read(chips[chip], cancel));
+            {
+                if (budget is null && readers.Length == 1) Read(0);
+                else RenderPool.Run(readers.Length, budget ?? RenderPool.Default, cancel, read);
+                length = counts[0];
+                for (int chip = 1; chip < counts.Length; chip++) length = Math.Min(length, counts[chip]);
+            }
+            if (timing is not null)
+            {
+                timing.EmulationMs += Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
+                stamp = Stopwatch.GetTimestamp();
+            }
             if (length == 0) break;
             samples?.Invoke(chips, length);
-            double sum = 0;
-            for (int i = start; i < start + length; i++)
+            if (timing is not null)
             {
-                double l = chips[0][i] / 32768.0, r = l;
-                // Same panning as MixPlan. A single SID plays in both channels.
-                if (chips.Length > 1)
+                timing.OnsetsMs += Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
+                stamp = Stopwatch.GetTimestamp();
+            }
+            double sum = 0;
+            if (chips.Length == 1)
+            {
+                // Both channels have exactly the same filter history. Add the
+                // same energy twice to preserve the order of the stereo sum.
+                foreach (short value in chips[0].AsSpan(start, length))
                 {
-                    double b = chips[1][i] / 32768.0, c = chips.Length > 2 ? chips[2][i] / 65536.0 : 0;
-                    (l, r) = (0.75 * l + 0.35 * b + c, 0.35 * l + 0.75 * b + c);
+                    double sample = value / 32768.0;
+                    peak = Math.Max(peak, Math.Abs(sample));
+                    double power = left.Energy(sample);
+                    sum += power + power;
                 }
+            }
+            else for (int i = start; i < start + length; i++)
+            {
+                double a = chips[0][i] / 32768.0, b = chips[1][i] / 32768.0;
+                double c = chips.Length > 2 ? chips[2][i] / 65536.0 : 0;
+                double l = 0.75 * a + 0.35 * b + c, r = 0.35 * a + 0.75 * b + c;
                 peak = Math.Max(peak, Math.Max(Math.Abs(l), Math.Abs(r)));
                 sum += left.Energy(l) + right.Energy(r);
             }
+            if (timing is not null) timing.MeterMs += Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
             blocks.Add(sum / length);
             count += length;
             if (length < Step) break;
         }
 
         if (count == 0) return default;
+        long gateStart = timing is null ? 0 : Stopwatch.GetTimestamp();
         double[] energy = [.. blocks];
         levels?.Invoke(energy);
         double gated = IntegratedPower(energy, count);
+        if (timing is not null) timing.MeterMs += Stopwatch.GetElapsedTime(gateStart).TotalMilliseconds;
         if (gated <= 0) return (null, peak, 0, 0);
         // Keep quiet tails and the attack while excluding the chip's noise floor.
         double active = Math.Max(Power(-70), gated * 0.0001);

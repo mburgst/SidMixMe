@@ -43,6 +43,7 @@ internal sealed partial class MainWindow
             }
             Item(menu, "Quick Mix · use available measurements", () => _ = MakeMix(quick: true));
             if (_document.Mix.Clips.Count > 0) Item(menu, "Optimize mix · keep edits", () => _ = MakeMix(optimize: true));
+            if (_document.Mix.Decks.Skip(1).Any()) Item(menu, "Optimize warnings only…", () => _ = MakeMix(warningsOnly: true));
             menu.Open(MakeMixButton);
             e.Handled = true;
         };
@@ -402,6 +403,7 @@ internal sealed partial class MainWindow
         Item(menu, "Find bridge before…", () => FindBridge(clip), index > 0);
         Item(menu, "Replace tune…", () => FindBridge(clip, replace: true), _document.Mix.Setlist.Count > 1);
         Item(menu, "Play time and position…", () => EditListed(clip));
+        Item(menu, "Must Play…", () => ShowHighlights(clip));
         Item(menu, "Beat grid…", () => EditGrid(clip));
         Item(menu, "Tempo assistant…", () => TempoAssistant(clip));
         Item(menu, clip.Pinned ? "Unpin position" : "Pin position", () => _document.Edit(() => clip.Pinned = !clip.Pinned));
@@ -429,7 +431,7 @@ internal sealed partial class MainWindow
     private readonly Blend.PlanCache _estimateCache = new();
     private readonly record struct EstimateInput(string Id, int Song, double Length, int? Limit, double? Bpm,
         string? Key, TuneAnalysis? Analysis, double Beat, bool Skip, bool Grid, HotCue[]? Hot, BeatAnchor[]? Anchors,
-        double In, int? TempoLimit, bool ProtectTempo, double Speed, double Gain, TransitionSettings? Transition);
+        double In, int? TempoLimit, bool ProtectTempo, double Speed, double Gain, TransitionSettings? Transition, MixRange[]? Highlights);
     private EstimateInput[] _estimated = [];
     private AutoMixOptions? _estimateOptions;
     private (double Seconds, TransitionRating[] Transitions) _estimate = (0, []);
@@ -473,7 +475,7 @@ internal sealed partial class MainWindow
         List<Clip> setlist = _document.Mix.Setlist;
         var state = setlist.Select(c => new EstimateInput(c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis,
             c.FirstBeat, c.SkipLeveling, c.GridByHand, c.HotCues, c.GridAnchors, c.In, c.TempoLimit, c.ProtectTempo,
-            c.Speed, c.Gain, c.Transition)).ToArray();
+            c.Speed, c.Gain, c.Transition, c.MustPlay)).ToArray();
         if (_estimateOptions != _document.Options || !_estimated.SequenceEqual(state))
         {
             _estimated = state;
@@ -488,10 +490,10 @@ internal sealed partial class MainWindow
         string Reason(int i) => i == 0 ? "Start of the setlist" : Waiting(i) ? "Analysing this transition…" : _estimate.Transitions[i - 1].Reason;
         EntryLink Link(Clip c) => _links.Entries.GetValueOrDefault(c.Id) ?? new(null, false, false, false, null);
         bool built = _document.Mix.Clips.Count != 0;
-        List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", c.Title,
+        List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", (c.HasHighlights ? "★ " : "") + c.Title,
             string.Join("  ", new[] { c.Bpm is double bpm ? $"{(_document.IsProvisional(c) ? "≈" : "")}{bpm:F0} BPM" : _document.IsAnalysing(c) && !_document.HasQuickResult(c) ? "…" : "no beat", c.Key,
                 c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
-            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{Link(c).Explain}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
+            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{(c.HasHighlights ? $"Must Play · {c.MustPlay!.Length} ranges\n" : "")}{Link(c).Explain}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
             RatingColours[Rating(i)], built ? Link(c).Status : "",
             RatingColours[Link(c).Pending ? 3 : Link(c).Warning is not null ? 2 : 4], Link(c).Locked))];
         if (SetlistBox.ItemsSource is not List<SetlistRow> old || !old.SequenceEqual(rows))
@@ -557,7 +559,7 @@ internal sealed partial class MainWindow
         return place;
     }
 
-    private async Task MakeMix(bool sort = false, bool quick = false, bool optimize = false)
+    internal async Task MakeMix(bool sort = false, bool quick = false, bool optimize = false, bool warningsOnly = false)
     {
         if (_export is not null || _document.Mix.Setlist.Count == 0)
         {
@@ -565,9 +567,9 @@ internal sealed partial class MainWindow
             return;
         }
         bool existing = _document.Mix.Clips.Count > 0;
-        bool update = existing && (quick || optimize || _document.Mix.QuickMix);
-        bool review = sort || existing;
-        if (!sort && review && !update)
+        bool update = existing && (warningsOnly || quick || optimize || _document.Mix.QuickMix);
+        bool review = sort || existing || !quick && _document.Options.TargetSeconds > 0 && _document.Mix.Setlist.Any(c => c.HasHighlights);
+        if (!sort && existing && !update)
         {
             var dialog = PanelWindow("Update the timeline", 500);
             bool locks = _document.Mix.Clips.Any(c => c.Locked || c.LockTransition);
@@ -593,9 +595,10 @@ internal sealed partial class MainWindow
         try
         {
             bool applied = !review;
-            async Task<bool> Preview(MixProposal result) => applied = await ReviewPlan(result, update);
+            async Task<bool> Preview(MixProposal result) => applied = warningsOnly
+                ? await ChooseTransitions(this, result, true) : await ReviewPlan(result, update, quick);
             string done = await _document.MakeMix((what, share) => { Say($"{what}…"); WorkBar.Value = share; }, _export.Token,
-                update, review ? Preview : null, sort, quick);
+                update, review ? Preview : null, sort, quick, warningsOnly);
             if (!sort && applied) ShowProject();
             Say(done);
         }

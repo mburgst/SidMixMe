@@ -692,6 +692,7 @@ internal static partial class GuiChecks
         Press("DropButton");
         Check($"one is taken out: {Titles()}", Titles() == $"{a}, {b}");
         Picture("16-setlist");
+        Highlights512(document);
 
         Named<ComboBox>("LengthBox", hidden: true).SelectedIndex = 5;
         Check("Quick Mix fits the compact welcome panel", Inside(Named<Button>("QuickMixButton"), timeline));
@@ -721,6 +722,7 @@ internal static partial class GuiChecks
         Check("one click makes the mix", WaitFor(() => document.Mix.Clips.Count == 2, 400));
         Wait(1);
         Console.WriteLine($"      {Status()}");
+        Selective512(document);
         Clip x = document.Mix.Clips[0], y = document.Mix.Clips[1];
         Check($"of a minute each, blended, each at its own tempo ({x.Speed:F2}, {y.Speed:F2})", x.Out <= 60.01 && y.Out <= 60.01 && x.FadeOut is not null && y.FadeIn is not null && MixDocument.HasOwnTempo(x) && MixDocument.HasOwnTempo(y));
         Picture("17-mix-made");

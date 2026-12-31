@@ -93,7 +93,7 @@ public static partial class AutoMix
                 {
                     Clip tail = input[^1];
                     double maxOut = Math.Min(End(tail), tail.In + caps[^1]);
-                    double minOut = Math.Max(last.In + 8, (last.FadeIn?.To ?? last.In) + 1);
+                    double minOut = Math.Max(Math.Max(last.In + 8, last.LastHighlight), (last.FadeIn?.To ?? last.In) + 1);
                     var time = new TimeMap(last.Speed, last.Tempo);
                     double end = time.ToArranged(time.ToHeard(last.In) + Math.Max(0, wanted - last.Start));
                     if (maxOut >= minOut)
@@ -102,14 +102,14 @@ public static partial class AutoMix
                         double heard = last.Start + time.ToHeard(end) - time.ToHeard(last.In);
                         if (Math.Abs(heard - wanted) < Math.Abs(bestError) && best.Clips.SkipLast(1).All(c => MixPlan.EndOf(c) <= heard))
                         {
-                            double fade = Math.Min(8, (last.Out - last.In) / 4);
+                            double fade = Math.Min(Math.Min(last.Out - last.LastHighlight, 8), (last.Out - last.In) / 4);
                             if (last.Out < End(tail) - 1 && last.Volume.Points.Count >= 2 &&
                                 last.Volume.Points[^1].At == last.Out && last.Volume.Points[^2].At == last.Out - fade)
                                 last.Volume.Points.RemoveRange(last.Volume.Points.Count - 2, 2);
                             last.Out = end;
-                            if (end < End(tail) - 1)
+                            if (end > last.LastHighlight && end < End(tail) - 1)
                             {
-                                double from = Math.Max(last.FadeIn?.To ?? last.In, end - Math.Min(8, (end - last.In) / 4));
+                                double from = Math.Max(Math.Max(last.FadeIn?.To ?? last.In, last.LastHighlight), end - Math.Min(8, (end - last.In) / 4));
                                 last.Volume.Add(from, last.Volume.At(from));
                                 last.Volume.Add(end, 0);
                             }

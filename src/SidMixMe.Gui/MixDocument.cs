@@ -247,13 +247,15 @@ internal sealed partial class MixDocument : IDisposable
         song = song >= 1 && song <= info.Songs ? song : info.StartSong;
         double length = SongLength(_settings, data, song);
         string hash = MixFile.Md5Of(data);
-        return new Clip
+        var clip = new Clip
         {
             File = file, Md5 = hash, Song = song, SourceDefault = info.StartSong, Length = length, Out = length, Author = info.Author,
             HotCues = _settings.HotCues.GetValueOrDefault(SavedGrid.Key(hash, song)),
             Title = info.Title.Length > 0 ? info.Title : Path.GetFileNameWithoutExtension(file),
             Sound = _settings.NewTunes, Tracks = [.. Enumerable.Range(0, info.Chips * Clip.TracksPerChip).Select(_ => new Track())]
         };
+        clip.RoleMap = _settings.RememberedRoles(clip);
+        return clip;
     }
 
     /// <summary>Adds a tune to the mix. Without a place it goes to the end, overlapping a little.</summary>
@@ -395,7 +397,7 @@ internal sealed partial class MixDocument : IDisposable
 
     /// <summary>Makes a finished mix of the setlist in place of the one there is. That is one step to undo.</summary>
     public async Task<string> MakeMix(Action<string, double> progress, CancellationToken cancel, bool update = false,
-        Func<MixProposal, Task<bool>>? preview = null, bool sort = false, bool quick = false)
+        Func<MixProposal, Task<bool>>? preview = null, bool sort = false, bool quick = false, bool warningsOnly = false)
     {
         long start = _revision;
         void CheckCurrent()
@@ -429,7 +431,8 @@ internal sealed partial class MixDocument : IDisposable
         // The palette owns Avalonia brushes. Initialise it on the window thread.
         int colours = Colours.Tunes.Length;
         AutoMixOptions planning = quick ? options with { TargetSeconds = 0 } : options;
-        MixProposal proposal = await Task.Run(() => MixProposal.Prepare(before, planning, colours, update, sort, cancel), cancel).WaitAsync(cancel);
+        MixProposal proposal = await Task.Run(() => warningsOnly ? MixProposal.ForSelection(before, planning) :
+            MixProposal.Prepare(before, planning, colours, update, sort, cancel), cancel).WaitAsync(cancel);
         CheckCurrent();
         if (preview is not null && !await preview(proposal)) return "Preview closed. No changes applied.";
         CheckCurrent();
@@ -439,17 +442,22 @@ internal sealed partial class MixDocument : IDisposable
             Edit(() => Mix.Setlist = [.. order.Select(c => tunes[positions[c]])], "Best order");
             return "Setlist sorted. The timeline is unchanged. Ctrl+Z to undo.";
         }
-        var clips = proposal.After.Clips;
+        var clips = (proposal.Accepted?.Draft ?? proposal.After).Clips;
         Player.Stop();
         Edit(() =>
         {
             var previous = Mix.Clips;
             Mix.Clips = clips;
-            Mix.QuickMix = quick;
             Mix.FollowMarkers(previous);
-            Mix.AppliedSetlist = SetlistState.Capture(Mix);
+            if (proposal.Accepted == null)
+            {
+                Mix.QuickMix = quick;
+                Mix.AppliedSetlist = SetlistState.Capture(Mix);
+            }
         }, quick ? "Quick Mix" : update ? "Update mix" : "Build mix");
         Select(null);
+        if (proposal.Accepted is { } choice)
+            return $"{choice.Applied.Count} transitions updated   ·   {TimelineView.Clock(AutoMix.Duration(clips), false)}. Other setlist changes stay pending. Ctrl+Z to undo.";
         if (quick)
             return "Quick Mix ready. Play or edit now. Optimize mix uses full measurements and your duration target.";
         int blended = Blend.Transitions(Mix).Count(t => t.Kind is TransitionKind.Matched or TransitionKind.Faded);
@@ -467,6 +475,8 @@ internal sealed partial class MixDocument : IDisposable
         {
             (clip.Song, clip.Length, clip.In, clip.Out) = (song, length, 0, length);
             clip.ClearRoles();
+            clip.MustPlay = null;
+            clip.RoleMap = _settings.RememberedRoles(clip);
             (clip.Loop, clip.Bpm, clip.Key, clip.FirstBeat, clip.Tuning) = (null, null, null, 0, 0);
             (clip.Analysis, clip.LevelDb) = (null, 0);
             clip.GridByHand = false;

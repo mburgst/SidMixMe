@@ -10,6 +10,9 @@ using SidMixMe.Sid;
 //    or: SidMixMe.Checks --gui folder [a.sid b.sid]   the window, with pictures in the folder
 //    or: SidMixMe.Checks --time tune.sid   how fast it renders
 //    or: SidMixMe.Checks --benchmark       synthetic analysis and PCM comparison
+//    or: SidMixMe.Checks --analysis-benchmark  individual stages of full analysis
+//    or: SidMixMe.Checks --range-benchmark     55–60 minute cut after restart
+//    or: SidMixMe.Checks --browser-benchmark   large library browser
 //    or: SidMixMe.Checks --index-benchmark     compact analysis index and first filter
 //    or: SidMixMe.Checks --wave-benchmark      cached waveform and verified audio for 10–250 tunes
 //    or: SidMixMe.Checks --startup-benchmark 100000   headless window and HVSC-style metadata
@@ -30,6 +33,14 @@ if (args is ["--index-benchmark"])
     return IndexChecks59.Benchmark();
 if (args is ["--wave-benchmark"])
     return WaveChecks510.Benchmark();
+if (args is ["--browser-benchmark"])
+    return BrowserChecks512.Benchmark();
+if (args is ["--analysis-benchmark"])
+    return EngineChecks512.Analysis();
+if (args is ["--range-benchmark"])
+    return await EngineChecks512.Range();
+if (args is ["--range-tail", var elapsed] && long.TryParse(elapsed, out long fullMs))
+    return await EngineChecks512.Tail(fullMs);
 if (args is ["--benchmark"])
     return await PerformanceChecks.Run();
 if (args is ["--wav", ..])

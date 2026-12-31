@@ -1,3 +1,6 @@
+using System.Buffers;
+using System.Diagnostics;
+using SidMixMe.Audio;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Sid;
@@ -135,7 +138,7 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         if (Bpm is null)
             return this;
         SidRecording light = recording.With(ChipSound.Default with { Engine = SoundEngine.SidLite });
-        var changes = new BeatChanges();
+        using var changes = new BeatChanges();
         var readers = Enumerable.Range(0, light.Chips.Count).Select(c => new ManagedChip.Reader(light, c, 7, LoudnessMeter.Rate)).ToArray();
         short[][] chips = [.. readers.Select(_ => new short[LoudnessMeter.Rate / 10])];
         while (chips.Length != 0)
@@ -150,11 +153,14 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
     }
 
     /// <summary>Analyse the same chip mix heard by the listener, with the requested chip and filter settings.</summary>
-    internal TuneAnalysis Measure(SidRecording recording, CancellationToken cancel)
+    internal TuneAnalysis Measure(SidRecording recording, CancellationToken cancel,
+        AnalysisTiming? timing = null, RenderBudget? budget = null)
     {
-        var changes = new BeatChanges();
+        using var changes = new BeatChanges();
         double[] powers = [];
-        var (loudness, peak, first, last) = LoudnessMeter.Measure(recording, cancel, p => powers = p, changes.Add);
+        var (loudness, peak, first, last) = LoudnessMeter.Measure(recording, cancel, p => powers = p,
+            Bpm.HasValue ? changes.Add : null, timing, budget);
+        long stamp = timing is null ? 0 : Stopwatch.GetTimestamp();
         var grid = RefineBeat(changes, recording.Seconds);
         double end = last > 0 ? Math.Min(last + 0.3, recording.Seconds) : AutoMix.MusicEnd(recording);
         double entry = first, exit = end;
@@ -167,11 +173,18 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
             if (exit - entry < phrase || end - exit > (end - entry) / 10) exit = end;
         }
         var (rhythmStart, rhythmEnd) = grid.FindRhythm(recording, first, end, cancel);
+        if (timing is not null)
+        {
+            timing.RhythmMs = Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
+            stamp = Stopwatch.GetTimestamp();
+        }
+        var sections = AnalyseSections(recording, grid.FirstBeat - FirstBeat, cancel, powers, Tuning);
+        if (timing is not null) timing.SectionsMs = Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
         return grid with
         {
             Loudness = loudness, Peak = peak, MusicEnd = end, Entry = entry >= exit ? first : entry, Exit = exit,
             RhythmStart = rhythmStart, RhythmEnd = rhythmEnd,
-            Sections = AnalyseSections(recording, grid.FirstBeat - FirstBeat, cancel, powers, Tuning)
+            Sections = sections
         };
     }
 
@@ -214,25 +227,38 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
 
     // Keep only the first 90 s of onset energy. Hops span PCM blocks, so carry
     // the previous sample and the unfinished hop across each boundary.
-    private sealed class BeatChanges
+    private sealed class BeatChanges : IDisposable
     {
+        private const int Limit = (int)(GridSeconds * LoudnessMeter.Rate * 1.003 + Hop);
         public int Count { get; private set; }
-        public readonly List<double> Values = [];
+        public int Hops { get; private set; }
+        private double[]? _values;
+        public ReadOnlySpan<double> Values => _values.AsSpan(0, Hops);
+        public void Dispose()
+        {
+            if (_values is not null) ArrayPool<double>.Shared.Return(_values);
+            _values = null;
+        }
         private int _previous;
         private double _sum;
 
         public void Add(short[][] chips, int count)
         {
-            int limit = Math.Min(count, (int)(GridSeconds * LoudnessMeter.Rate * 1.003 + Hop) - Count);
+            int limit = Math.Min(count, Limit - Count);
+            if (limit > 0) _values ??= ArrayPool<double>.Shared.Rent(Limit / Hop);
+            int next = Hop - Count % Hop;
             for (int i = 0; i < limit; i++)
             {
-                int sample = 0;
+                int sample = chips[0][i];
+                for (int chip = 1; chip < chips.Length; chip++) sample += chips[chip][i];
                 foreach (short[] chip in chips) sample += chip[i];
                 double change = (sample - _previous) / 32768.0;
                 _previous = sample;
                 _sum += change * change;
-                if ((Count + i + 1) % Hop != 0) continue;
-                Values.Add(Values.Count == 0 ? 0 : _sum);
+                if (--next != 0) continue;
+                next = Hop;
+                _values![Hops] = Hops == 0 ? 0 : _sum;
+                Hops++;
                 _sum = 0;
             }
             Count += count;
@@ -245,16 +271,21 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
             return this;
         double seconds = duration * Hop / input.Count;
         var changes = input.Values;
-        int hops = Math.Min(changes.Count, (int)(GridSeconds / seconds));
+        int hops = Math.Min(changes.Length, (int)(GridSeconds / seconds));
 
-        // The loudness of the changes, over 10 ms each.
+        // Compare 10 ms windows four hops apart. Only the previous four
+        // values are needed, even for the longest input.
         const int Window = 4;
-        double[] loudness = [.. Enumerable.Range(0, Math.Max(0, hops - Window)).Select(h => Math.Log(1e-5 + changes[h] + changes[h + 1] + changes[h + 2] + changes[h + 3]))];
-
+        Span<double> loudness = stackalloc double[Window];
         double quarter = 15 / bpm, x = 0, y = 0, sum = 0;
-        for (int hop = 2; hop < loudness.Length - 2; hop++)
+        for (int h = 0; h < hops - Window; h++)
         {
-            double rise = Math.Max(0, loudness[hop + 2] - loudness[hop - 2]);
+            int slot = h % Window;
+            double level = Math.Log(1e-5 + changes[h] + changes[h + 1] + changes[h + 2] + changes[h + 3]);
+            if (h < Window) { loudness[slot] = level; continue; }
+            double rise = Math.Max(0, level - loudness[slot]);
+            loudness[slot] = level;
+            int hop = h - Window / 2;
             (double sin, double cos) = Math.SinCos(2 * Math.PI * ((hop + Window / 2) * seconds - FirstBeat) / quarter);
             (x, y, sum) = (x + rise * cos, y + rise * sin, sum + rise);
         }

@@ -13,9 +13,11 @@ internal sealed partial class MainWindow
     {
         var facts = _document.Facts;
         var scanner = facts.Scanner;
+        facts.DeferBackground = _typing.IsEnabled || _finding != 0 || _document.Player.IsPlaying ||
+            _document.Monitor.IsAuditioning || _document.Monitor.IsPlaying;
         if (scanner.Request is { } request)
         {
-            scanner.Busy = _document.Player.IsPlaying || _document.Monitor.IsAuditioning || _document.Monitor.IsPlaying || facts.BrowserBusy
+            scanner.Busy = facts.DeferBackground || facts.BrowserBusy
                 || _export is not null || _document.Stems.Status.Running > 0;
             var status = scanner.Status;
             LibraryScanButton.Content = request.Paused ? "Scan paused…" : scanner.Busy ? "Scan waiting…"
@@ -101,7 +103,7 @@ internal sealed partial class MainWindow
         {
             if (choose.SelectedItem is not string path || duty.SelectedIndex < 0 || !scanner.Completion.IsCompleted) return;
             pause.IsEnabled = stop.IsEnabled = true;
-            scanner.Busy = _document.Player.IsPlaying || _document.Monitor.IsAuditioning || _document.Monitor.IsPlaying || _document.Facts.BrowserBusy
+            scanner.Busy = _typing.IsEnabled || _finding != 0 || _document.Player.IsPlaying || _document.Monitor.IsAuditioning || _document.Monitor.IsPlaying || _document.Facts.BrowserBusy
                 || _export is not null || _document.Stems.Status.Running > 0;
             scanner.Start(new ScanRequest(path, songs.IsChecked == true, limits[duty.SelectedIndex]));
             Remember();

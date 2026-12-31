@@ -49,11 +49,26 @@ public static class MixExport
         return [.. mix.Clips.Where(c => Math.Ceiling(c.Start * Player.SampleRate) < end)];
     }
 
-    private static async Task<(MixPlan Plan, ClipSound[] Sounds, Dictionary<string, string> Sources)> Prepare(
-        Mix mix, StemService stems, MixRange? range, Action<double> progress, CancellationToken cancel, AudioExportJob? job = null)
+    private static async Task<(MixPlan Plan, ClipSound[] Sounds, Dictionary<string, string> Sources, ExportReuse Reuse)> Prepare(
+        Mix mix, StemService stems, MixRange? range, Action<double> progress, CancellationToken cancel,
+        AudioExportJob? job = null, bool excerptOnly = false)
     {
         var required = Required(mix, range);
         Dictionary<string, string> identities = [];
+        ExportReuse? reuse = null;
+        bool[]? Select(string?[] arranged)
+        {
+            // Voice replacement depends on the rendered sample channels. If that
+            // routing is present, build the full ducked plan before probing the cache.
+            if (range is null || required.Any(c => c.Sample is not null)) return null;
+            bool solo = mix.Clips.Any(c => c.Solo);
+            bool Audible(Clip c) => !c.Mute && (!solo || c.Solo);
+            reuse = new ExportReuse(stems, mix.Gain,
+                [.. required.Index().Where(p => Audible(p.Item)).Select(p => (p.Item, arranged[p.Index]))], identities);
+            long start = reuse.Pin(ExportWindow.Of(AutoMix.Duration(mix.Clips), range).Start);
+            if (start == 0) return null;
+            return [.. required.Select(c => Audible(c) && MixPlan.LastFrameExclusive(c) > start)];
+        }
         ClipSound[] sounds = await stems.FinalSounds(required, progress, cancel, current =>
         {
             if (job is not null && required.Any(c => c.Md5 is not null &&
@@ -61,12 +76,12 @@ public static class MixExport
                 throw new IOException("A SID changed after the project check. Repair the project or restore the original SID.");
             job?.VerifySources(current);
             identities = current;
-        }).ConfigureAwait(false);
+        }, excerptOnly && range is not null ? Select : null).ConfigureAwait(false);
         // Keep the full project length and global solo rules even if no SID plays in this range.
         int index = 0;
         var plan = MixPlan.Create(mix, c => index < required.Length && c == required[index]
             ? sounds[index++] : new ClipSound(null, true, true, 1, null));
-        return (plan, sounds, identities);
+        return (plan, sounds, identities, reuse ?? new ExportReuse(stems, plan, identities));
     }
 
     public static Task ToFile(Mix mix, StemService stems, string path, Action<string, double>? progress, CancellationToken cancel) =>
@@ -79,8 +94,7 @@ public static class MixExport
     public static Task<(MasterReport Report, MixPlan Plan)> Check(Mix mix, StemService stems, Action<string, double>? progress, CancellationToken cancel, MixRange? range = null) =>
         Task.Run(async () =>
         {
-            var (plan, _, sources) = await Prepare(mix, stems, range, done => progress?.Invoke("Rendering voices", 0.6 * done), cancel).ConfigureAwait(false);
-            var reuse = new ExportReuse(stems, plan, sources);
+            var (plan, _, _, reuse) = await Prepare(mix, stems, range, done => progress?.Invoke("Rendering voices", 0.6 * done), cancel).ConfigureAwait(false);
             return (reuse.Measure(plan, range, done => progress?.Invoke("Checking levels", 0.6 + 0.4 * done), cancel), plan);
         }, cancel);
 
@@ -107,11 +121,11 @@ public static class MixExport
         if (string.IsNullOrWhiteSpace(tags.Title)) tags = tags with { Title = Path.GetFileNameWithoutExtension(path) };
         var order = mix.Clips.Select((clip, index) => (clip, index)).OrderBy(t => t.clip.Start).ToArray();
         progress?.Invoke("Rendering voices", 0);
-        var (plan, sounds, sources) = await Prepare(mix, stems, options.Range, done =>
+        var (plan, sounds, sources, reuse) = await Prepare(mix, stems, options.Range, done =>
         {
             Checkpoint();
             progress?.Invoke("Rendering voices", 0.4 * done);
-        }, cancel, job).ConfigureAwait(false);
+        }, cancel, job, excerptOnly: !set.NeedTracks).ConfigureAwait(false);
         double total = plan.Length + (set.NeedTracks ? order.Sum(t => MixPlan.EndOf(t.clip) - t.clip.Start) : 0);
         if (total <= 0) throw new InvalidOperationException("The mix is empty.");
         double elapsed = 0;
@@ -128,7 +142,7 @@ public static class MixExport
             MasterReport? report = null;
             // A standalone tune uses a fresh timeline origin and its own meter.
             // Its report remains reusable across mix variants and application restarts.
-            var memo = part == 0 || options.TargetLufs.HasValue ? new ExportReuse(stems, audio, sources) : null;
+            var memo = part == 0 ? reuse : options.TargetLufs.HasValue ? new ExportReuse(stems, audio, sources) : null;
             double analysis = 0;
             float gain = 1;
             void Update(string stage, double share)

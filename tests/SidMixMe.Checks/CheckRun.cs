@@ -40,7 +40,7 @@ internal static class CheckRun
         return 0;
     }
 
-    private static ProcessStartInfo Prebuilt()
+    internal static ProcessStartInfo Prebuilt()
     {
         string host = Environment.ProcessPath ?? throw new InvalidOperationException("Cannot locate the test host.");
         var start = new ProcessStartInfo(host) { UseShellExecute = false };

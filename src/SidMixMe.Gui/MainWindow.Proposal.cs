@@ -72,13 +72,13 @@ internal sealed partial class MainWindow
         await dialog.ShowDialog(this);
     }
 
-    private async Task<bool> ReviewPlan(MixProposal result, bool update)
+    private async Task<bool> ReviewPlan(MixProposal result, bool update, bool quick = false)
     {
         var dialog = PanelWindow("Mix preview", 610);
         using var session = new DraftLoop(_document);
         bool sort = result.Order is not null;
         var title = sort ? "Best order   ·   Only the setlist will change" :
-            update ? "Update mix   ·   Keep edits and locks" : "Rebuild all   ·   Replace the timeline";
+            update ? "Update mix   ·   Keep edits and locks" : result.Before.Clips.Count == 0 ? "Build mix" : "Rebuild all   ·   Replace the timeline";
         var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("1.5*,*,*"), RowSpacing = 4, ColumnSpacing = 10 };
         void Row(string label, string before, string after)
         {
@@ -111,6 +111,9 @@ internal sealed partial class MainWindow
         }
         else Row("Protected tunes", $"{a.Locked}", $"{b.Locked}");
         string difference = TargetDifference(b.Duration, result.After.Options!);
+        if (result.After.Options!.TargetSeconds is > 0 && b.Duration > result.After.Options.TargetSeconds + 1 &&
+            result.After.Clips.Any(c => c.HasHighlights))
+            difference += "   ·   Over target with Must Play. Adjust ranges or other limits.";
         var goal = result.After.Options!.Energy;
         var chart = new EnergyChart { Name = "ProposedEnergy", Height = 38, IsVisible = goal != null };
         if (goal != null) chart.Show(goal, result.After.Clips);
@@ -148,6 +151,12 @@ internal sealed partial class MainWindow
         proposed.Click += (_, _) => Hear(result.After);
         stop.Click += (_, _) => session.Stop();
         use.Click += (_, _) => dialog.Close(true);
+        var choose = new Button { Content = "Choose transitions…", IsVisible = !sort && !quick && update && result.Before.Decks.Skip(1).Any() };
+        choose.Click += async (_, _) =>
+        {
+            session.Stop();
+            if (await ChooseTransitions(dialog, result, false)) dialog.Close(true);
+        };
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
             Margin = new Thickness(16), Spacing = 7, Children =
@@ -159,7 +168,7 @@ internal sealed partial class MainWindow
                 new TextBlock { Text = difference.TrimStart(' ', '·'), IsVisible = difference != "", TextWrapping = TextWrapping.Wrap },
                 list,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { current, proposed, stop } },
-                status, DialogButtons(dialog, "Cancel", use)
+                status, DialogButtons(dialog, "Cancel", choose, use)
             }
         } };
         return await dialog.ShowDialog<bool>(this);

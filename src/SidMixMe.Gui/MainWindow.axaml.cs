@@ -502,6 +502,7 @@ internal sealed partial class MainWindow : Window
             if (clip.SourceId is { } source && _document.Mix.Setlist.Find(c => c.Id == source) is { } linked)
                 Item("Replace tune…", () => FindBridge(linked, replace: true, timeline: true));
             Item(clip.Locked ? "Unlock tune" : "Lock tune", () => _document.Edit(() => clip.Locked = !clip.Locked));
+            if (clip.Sample != null) Item("Edit DJ sample…", () => EditDjSample(clip));
             if (clip.Sample is { HostVoice: > 0 } insert)
                 Item(insert.Layer ? $"Duck original V{insert.HostVoice}" : $"Layer over original V{insert.HostVoice}",
                     () => _document.Edit(() => clip.Sample = insert with { Layer = !insert.Layer }, "Change sample layering"));
@@ -707,7 +708,7 @@ internal sealed partial class MainWindow : Window
     private async void Search(bool refresh, int page, bool more = false, bool paging = false)
     {
         if (_closing) return;
-        if (_finding != 0 && refresh)
+        if ((_finding != 0 || _typing.IsEnabled) && refresh)
         {
             _factsGrown = true;
             return;
@@ -722,10 +723,12 @@ internal sealed partial class MainWindow : Window
         {
             if (!refresh && !more) _attempted.Clear();
             var request = new LibrarySearch(_settings, _document.Facts, page, _attempted.Count == 0 ? null : new(_attempted));
+            if (refresh && TuneList.SelectedItem is TuneItem anchor)
+                request.Anchor = (anchor.File, anchor.FixedSong);
             var criteria = request.Criteria;
             FilterButton.Content = criteria.View switch { 1 => "Stars", 2 => "Recent", 3 => "Crate", _ => criteria.HasFilter ? "Filter •" : "Filter" };
             FilterButton.Classes.Set("accent", criteria.View != 0 || criteria.HasFilter);
-            (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query, request, cancel: token, paging: paging), token);
+            (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query, request, cancel: token, paging: paging, refresh: refresh || more), token);
             if (token.IsCancellationRequested || turn != _search || _closing)
                 return;
             EmptyLibrary.IsVisible = criteria.View == 0 && _settings.HvscFolder is null && _settings.Folders.Count == 0;
@@ -762,12 +765,25 @@ internal sealed partial class MainWindow : Window
                 var marked = TuneList.SelectedItems!.OfType<TuneItem>().Select(i => (i.File, i.Song)).ToHashSet();
                 // Nor the keys from whoever is walking through the list.
                 bool walking = TuneList.IsKeyboardFocusWithin;
+                var scroll = TuneList.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
+                var offset = scroll?.Offset ?? default;
+                int mark = TuneList.SelectedIndex;
                 TuneList.ItemsSource = items;
                 foreach (var (index, item) in items.Index())
                     if (marked.Contains((item.File, item.Song))) TuneList.Selection.Select(index);
-                if (TuneList.SelectedItem is null && marked.Count == 1)
+                if (!refresh && TuneList.SelectedItem is null && marked.Count == 1)
                     TuneList.SelectedItem = items.FirstOrDefault(i => i.File == marked.First().File);
-                if (moved && items.Count > 0) TuneList.ScrollIntoView(0);
+                if (refresh && scroll != null)
+                {
+                    TuneList.UpdateLayout();
+                    if (mark >= 0 && TuneList.SelectedIndex >= 0 && mark != TuneList.SelectedIndex)
+                    {
+                        double row = items.Count > 0 ? scroll.Extent.Height / items.Count : 0;
+                        offset = new Vector(offset.X, Math.Max(0, offset.Y + (TuneList.SelectedIndex - mark) * row));
+                    }
+                    scroll.Offset = offset;
+                }
+                else if (moved && items.Count > 0) TuneList.ScrollIntoView(0);
                 if (walking && items.Count > 0)
                     FocusMarked();
             }
@@ -807,12 +823,15 @@ internal sealed partial class MainWindow : Window
     private IReadOnlyList<(string File, int Song)> _analysed = [];
 
     /// <summary>Tempo and key beside each hit, and whether it goes with the mix as it is.</summary>
-    private void ShowFacts(IEnumerable<TuneItem> items)
+    private void ShowFacts(IEnumerable<TuneItem> items, HashSet<string>? changes = null)
     {
         Clip? beside = _document.Selected ?? _document.Mix.Setlist.LastOrDefault() ?? _document.Mix.Clips.MaxBy(MixPlan.EndOf);
         double? bpm = beside?.Bpm * beside?.Speed * beside?.Tempo.At(beside.Out);
         string? key = beside is null ? null : MusicKey.OfClip(beside);
-        _fitsFor = $"{bpm:F1} {key}";
+        string fit = $"{bpm:F1} {key}";
+        if (changes is { Count: > 0 } && _fitsFor == fit && !_settings.Library.HasCards)
+            items = items.Where(i => changes.Contains(i.File));
+        _fitsFor = fit;
         var used = _document.Mix.Tunes.Select(c => c.File).ToHashSet();
         var favourites = _settings.Favourites.ToHashSet();
         var index = _settings.Catalogue.Snapshot();
@@ -828,8 +847,10 @@ internal sealed partial class MainWindow : Window
     /// <summary>Twice a second, when something is new.</summary>
     private void RefreshFacts()
     {
-        while (_observed.TryDequeue(out var path))
-            if (_document.Facts.Content(path) is { } content) _settings.Catalogue.Observe(path, content);
+        HashSet<string> changed = [];
+        while (_observed.TryDequeue(out var path)) changed.Add(path);
+        foreach (string file in changed)
+            if (_document.Facts.Content(file) is { } content) _settings.Catalogue.Observe(file, content);
         MoreFacts.IsEnabled = !_document.Facts.BrowserBusy && _finding == 0;
         if (TuneList.ItemsSource is not List<TuneItem> items)
             return;
@@ -842,9 +863,9 @@ internal sealed partial class MainWindow : Window
             _document.Facts.WantSongs(shown.Concat(_analysed).Distinct());
         }
         string? before = _fitsFor;
-        bool grown = _factsGrown;
+        bool grown = _factsGrown || changed.Count > 0;
         _factsGrown = false;
-        ShowFacts(items);
+        ShowFacts(items, changed);
         if ((grown && (_settings.Library.HasMusic || _settings.Library.HasCards || _settings.BrowserOrder is BrowserOrder.BPM or BrowserOrder.Key or BrowserOrder.Energy)) ||
             (_settings.FittingFirst && (grown || before != _fitsFor) && !items.Zip(items.Skip(1)).All(p => p.First.Rank <= p.Second.Rank)))
             Search(true, _page);
@@ -1081,6 +1102,7 @@ internal sealed partial class MainWindow : Window
         GridButton.Click += (_, _) => OnClip(EditGrid);
         SoundButton.Click += (_, _) => OnClip(ShowSound);
         RoleButton.Click += (_, _) => EditVoiceRoles(_document.Selected, _cursor);
+        Timeline.RolesRequested += (clip, source) => EditVoiceRoles(clip, _cursor, source);
         DuplicateButton.Click += (_, _) => OnClip(_document.Duplicate);
         RemoveButton.Click += (_, _) => OnClip(_document.Remove);
         SongBox.ValueChanged += (_, _) => OnClip(c =>

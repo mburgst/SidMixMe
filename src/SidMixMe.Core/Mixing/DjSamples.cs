@@ -83,6 +83,7 @@ internal static partial class DjMix
             int bars = room >= 8 * p.Bar ? 8 : room >= 4 * p.Bar ? 4 : 2;
             if (room < bars * p.Bar) continue;
             double to = from + bars * p.Bar;
+            if (clip.CoversHighlight(from, to)) continue;
             double start = offset + time.ToHeard(from), end = offset + time.ToHeard(to);
             if (start < after || end > before || Math.Abs(time.TempoAt(from) - time.TempoAt(to)) > 0.001 ||
                 clip.Tempo.Points.Any(pt => pt.At > from && pt.At < to)) continue;
@@ -95,12 +96,13 @@ internal static partial class DjMix
     private sealed record Insert(Slot Space, SamplePhrase Source, double From, double Period, int Voice,
         VoiceRole Role, int HostVoice, double Score);
 
-    private static Insert? Choose(Slot space, SamplePhrase source, VoiceRole prefer, int limit)
+    private static Insert? Choose(Slot space, SamplePhrase source, VoiceRole prefer, int limit,
+        double length = 1, int voiceFilter = 0)
     {
         var host = space.Host;
         var clip = source.Clip;
         // A two-beat cell works at double time, too. Never force a distant tempo.
-        double heardBar = space.Duration / space.Bars;
+        double heardBar = space.Duration / space.Bars / length;
         double period = source.Bar;
         // In the same 3:4 case as the main transition, count three beats of the
         // slower tune against four fast ones. Keep both SID players at native speed.
@@ -115,6 +117,7 @@ internal static partial class DjMix
         else if (period / heardBar < 0.65) period *= 2;
         double shift = Math.Abs(period / heardBar - 1);
         if (shift > Math.Min(0.15, clip.EffectiveTempoLimit(limit)) + 1e-8) return null;
+        period *= length;
         double from = source.Align(source.Part.From);
         if (from + period > source.Part.To || from + period * space.Bars > clip.Length) return null;
 
@@ -124,6 +127,7 @@ internal static partial class DjMix
         Insert? best = null;
         void Try(VoiceRole role, int voice, int replace, bool tonal)
         {
+            if (voiceFilter > 0 && voice != voiceFilter) return;
             if (voice == 0 || voice == v.Melody || tonal && !fits) return;
             if (replace == h.Melody) replace = 0;
             if (role == VoiceRole.Bass && h.Bass != 0 && replace == 0) return;
@@ -152,7 +156,7 @@ internal static partial class DjMix
         {
             Sample = new(pick.Space.Host.Clip.Id, pick.HostVoice, pick.Space.From, pick.Space.Until) { Layer = layer },
             File = src.File, Md5 = src.Md5, Song = src.Song, Length = src.Length, Author = src.Author,
-            Title = $"{src.Title} / {label}", Sound = src.Sound, Analysis = src.Analysis,
+            Title = $"{src.Title} / {label}", Sound = src.Sound, Analysis = src.Analysis, RoleMap = src.RoleMap,
             ProtectTempo = src.ProtectTempo, TempoLimit = src.TempoLimit,
             LevelDb = src.LevelDb, SkipLeveling = src.SkipLeveling, Tuning = src.Tuning, Key = pick.Source.Key,
             Bpm = 240 / pick.Source.Bar, FirstBeat = pick.Source.Beat, GridByHand = true,

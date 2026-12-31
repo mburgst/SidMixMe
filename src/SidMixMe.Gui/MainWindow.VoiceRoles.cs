@@ -9,15 +9,15 @@ namespace SidMixMe.Gui;
 
 internal sealed partial class MainWindow
 {
-    private async void EditVoiceRoles(Clip? clip, double cursor)
+    private async void EditVoiceRoles(Clip? clip, double cursor, double? useSource = null)
     {
         if (clip == null || _document.IsEditing) { Say("Choose a timeline tune first."); return; }
         using var session = new DraftLoop(_document);
         var dialog = PanelWindow("Voice roles", 562);
-        bool readOnly = Blend.Protected(_document.Mix).Contains(clip);
+        bool readOnly = clip.Locked || Blend.Protected(_document.Mix).Contains(clip);
         long revision = _document.Revision;
         int count = clip.OscillatorCount;
-        double source = clip.ToTune(MixDocument.PositionIn(clip, cursor) ?? clip.In);
+        double source = useSource ?? clip.ToTune(MixDocument.PositionIn(clip, cursor) ?? clip.In);
         VoiceMap? map = clip.RoleMap ?? VoiceMap.Detect(clip);
         string Oscillator(int voice) => voice == 0 ? "None" : count == 3 ? $"Voice {voice}" :
             $"SID {(voice - 1) / 3 + 1} · {(voice - 1) % 3 + 1}";
@@ -29,6 +29,14 @@ internal sealed partial class MainWindow
         var scores = roles.Select(_ => new TextBlock { VerticalAlignment = VerticalAlignment.Center }).ToArray();
         var mute = new ComboBox { Name = "MuteRole", Width = 128, ItemsSource = roles.Select(r => r.ToString()).Prepend("Off").ToArray() };
         var solo = new ComboBox { Name = "SoloRole", Width = 128, ItemsSource = roles.Select(r => r.ToString()).Prepend("Off").ToArray() };
+        var local = _settings.RememberedRoles(clip);
+        bool saved = local != null && clip.RoleMap is { } current && current.Regions.SequenceEqual(local.Regions);
+        var remember = new CheckBox
+        {
+            Name = "RememberRoles", IsEnabled = !readOnly && !string.IsNullOrEmpty(clip.Md5),
+            Content = "Remember corrections for new copies of this subtune", IsChecked = saved
+        };
+        var restore = new Button { Content = "Use saved", IsVisible = local != null, IsEnabled = !readOnly };
         var reset = new Button { Content = "Reset section" };
         var hear = new Button { Content = "Hear section", Name = "HearRoles" };
         var apply = new Button { Content = "Apply", Classes = { "accent" }, IsDefault = true };
@@ -129,6 +137,11 @@ internal sealed partial class MainWindow
             }
             session.Stop();
             _document.Edit(() => clip.UseRoles(map), "Edit voice roles");
+            if (saved || remember.IsChecked == true)
+            {
+                _settings.RememberRoles(clip, remember.IsChecked == true ? map : null);
+                _settings.Save();
+            }
             dialog.Close();
         };
         var wait = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
@@ -163,6 +176,14 @@ internal sealed partial class MainWindow
             changing = false;
             Show();
         }
+        restore.Click += (_, _) =>
+        {
+            if (local == null || readOnly) return;
+            if (map != null && section.SelectedIndex >= 0) source = map.Regions[Index()].From;
+            map = local with { Solo = map?.Solo, Mute = map?.Mute };
+            remember.IsChecked = true;
+            Ready();
+        };
         wait.Tick += (_, _) => Ready();
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
@@ -174,6 +195,7 @@ internal sealed partial class MainWindow
                     { Label("Solo"), solo, Label("Mute"), mute, reset } },
                 new TextBlock { TextWrapping = TextWrapping.Wrap,
                     Text = "Hear the original section. Auto follows the detected oscillator. Changes affect automatic voice fades. Fixed voice selections stay fixed." },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { remember, restore } },
                 status, DialogButtons(dialog, "Cancel", hear, apply)
             }
         }};

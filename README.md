@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.11**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.12**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -110,11 +110,29 @@ options. Compare the proposal before applying it. Locks and manual edits
 are preserved. The right-click menu on the mix button also offers these
 actions.
 
+Select **Choose transitions…** in an update preview to compare the BPM, fade
+length and level of each pair. Listen to the current or selected version,
+choose the changes and optionally protect a pair after applying. For a faster
+pass, right-click the mix button and choose **Optimize warnings only…**.
+This starts from the current timeline. It keeps base speeds and order,
+skips manual edits and leaves pending setlist changes for a full update.
+Times of later unlocked tunes can move to keep their existing overlaps.
+
+Right-click a setlist entry and choose **Must Play…**. Enter a start and
+end in the original SID or load a timeline range inside one pass of the
+tune. Press **Add range** for each highlight, then **Apply**. Overlaps merge.
+Automatic cuts, crossfades and new DJ layers avoid these ranges. A highlight
+can override a time limit. Check the duration in the preview if the mix runs
+long, or resolve an incompatible locked trim before updating.
+
 ### Find a tune
 
 The browser remembers your search, filters, order, page and selected song.
 Typing a new query cancels the last search. Page changes reuse the last
 complete sort while its inputs are unchanged.
+While analysis runs, the browser groups new measurements and updates its
+tempo, key and energy order. It follows the selected song across page
+boundaries. Typing and playback take priority over background analysis.
 
 Press **Ctrl+K** anywhere in the main window to search for a command.
 Try `tempo`, `voice` or `export`. Use the arrows and Enter to run a command.
@@ -374,6 +392,16 @@ target at the playhead. You can set a different automatic limit for this
 tune or protect its original speed. **Reset automatic** keeps your own
 tempo edits. For instance, if a 94 BPM intro is followed by 120 BPM,
 protect the faster tune and use a free fade when the tempos cannot meet.
+
+Click a coloured voice section on the timeline to inspect its role and
+confidence. Use **Remember corrections** to apply your changes to future
+copies of that subtune on this computer. **Use saved** loads them into
+an existing project.
+
+Right-click a sample on the third lane and choose **Edit DJ sample…**.
+Try a different source, voice, number of bars or repetition count.
+Compare the timing and key indications, listen to A and B, then replace
+only that sample. **Regenerate** looks for a fresh alternative.
 
 Choose **DJ Mix** to combine individual SID voices. Start with **16 bars** and
 **Swap bass** under **Options…**, then choose **Make the mix** or **Blend all**.
@@ -662,6 +690,12 @@ press **Queue export…**. Each export uses its own snapshot. Existing files
 get a numbered alternative, and the working mix stays open. Project
 packages include tunes used only in variants.
 
+In **Variants**, select **Profile…** to store formats, tags, loudness,
+track list, chapters and optional reports with the selected version.
+The export folder is chosen for each batch. Review the paths, available
+space and estimated duration before starting. The queue reserves sidecars
+and interrupted jobs too. Restore a batch together after restarting.
+
 Choose **Report (.json)** for a `.report.json` file with integrated
 loudness, true peak after gain and before encoding, frame counts and file
 checksums. Space estimates separate staged output and recovery audio.
@@ -947,12 +981,16 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.9, 0.5.10 and the chosen revision on the same Linux runner.
-The three runs per revision rotate their order. The job compares decoded
+to time 0.5.9, 0.5.10, 0.5.11 and the chosen revision on the same Linux runner.
+The four runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports
 register recording, arrangement, emulation, interpolation and effect
 timings separately from the end-to-end export.
+Use `--analysis-benchmark` for the individual stages, `--range-benchmark`
+for a five-minute tail after restarting the renderer, and
+`--browser-benchmark` for 100,000 synthetic candidates with concurrent
+library updates and device-free audio rendering.
 The separate index benchmark times opening and filtering a generated
 index, excluding application startup, source validation and audio analysis.
 The startup benchmark measures Avalonia initialisation through the first

@@ -50,6 +50,7 @@ internal static class BrowserChecks
                 browser.Find("author:darvin").Items is [{ Title: "Storm" }]);
             check("a typo with no literal hit suggests nearby names",
                 browser.Find("author:darwn").Items is [{ Title: "Storm rider" }]);
+            BrowserChecks512.Run(check, browser, items);
             settings.HvscFolder = Path.Combine(folder, "missing");
             browser.Load();
             check("a missing collection is reported and local matches are still shown",

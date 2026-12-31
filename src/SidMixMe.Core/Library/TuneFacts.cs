@@ -29,7 +29,11 @@ public sealed class TuneFacts : IDisposable
         _cache.Clear();
         _restore = false;
         _songs.Clear();
-        Interlocked.Increment(ref _revision);
+        lock (_changed)
+        {
+            _changed.Clear();
+            Interlocked.Increment(ref _revision);
+        }
         _wake.Set();
     }
     private volatile bool _restore = true;
@@ -44,11 +48,31 @@ public sealed class TuneFacts : IDisposable
     private Request? _selected;
 
     private long _revision;
+    private readonly Queue<string> _changed = new();
+    internal volatile bool DeferBackground;
+
+    // A search that was cancelled stays replayable. Gaps after clearing or
+    // overrunning the bounded history mean the caller must rebuild its order.
+    internal HashSet<string>? ChangesSince(long revision, out long through)
+    {
+        lock (_changed)
+        {
+            through = _revision;
+            long delta = through - revision;
+            if (delta < 0 || delta > _changed.Count) return null;
+            return delta == 0 ? [] : [.. _changed.TakeLast((int)delta)];
+        }
+    }
     internal long Revision => Interlocked.Read(ref _revision);
     public event Action<string>? Found;
     private void Notify(string file)
     {
-        Interlocked.Increment(ref _revision);
+        lock (_changed)
+        {
+            if (_changed.Count == 8192) _changed.Dequeue();
+            _changed.Enqueue(file);
+            Interlocked.Increment(ref _revision);
+        }
         Found?.Invoke(file);
     }
     public Func<string, int, double?>? SavedBpm { get; set; }
@@ -159,7 +183,8 @@ public sealed class TuneFacts : IDisposable
             first is not null || gridSource is not null ? Partial : null));
         async Task<TuneAnalysis> FindGrid()
         {
-            bool ParallelGrid() => _stems.Profile is RenderProfile.Balanced or RenderProfile.Performance;
+            bool ParallelGrid() => _stems.RenderThreads > 1 &&
+                _stems.Profile is RenderProfile.Balanced or RenderProfile.Performance;
             scanned?.Invoke();
             if (provisional is not null && scan > 30) first = new(TaskCreationOptions.RunContinuationsAsynchronously);
             if (length > scan) gridSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -192,7 +217,9 @@ public sealed class TuneFacts : IDisposable
             gridReady?.Invoke(beat);
             SidRecording source = await recording.Value.ConfigureAwait(false);
             await _details.WaitAsync(_stop.Token).ConfigureAwait(false);
-            try { return beat.Measure(source.With(sound), _stop.Token); }
+            // Share the adaptive playback budget with stem renders. The pool
+            // re-evaluates it every 100 ms of emulated audio, even mid-tune.
+            try { return beat.Measure(source.With(sound), _stop.Token, budget: _stems.Budget); }
             finally { _details.Release(); }
         }
 
@@ -236,20 +263,25 @@ public sealed class TuneFacts : IDisposable
             byte[] data = StemService.ReadSid(entry.File);
             string hash = _stems.Identify(entry.File, data);
             if (hash != entry.Content) return;
-            var songs = new Songs(hash, SidFile.Parse(data).StartSong);
-            foreach (var item in entry.Items)
-                if (item.Seconds == Math.Min(_length(data, item.Song), TuneAnalysis.GridSeconds))
-                    songs.Known[item.Song] = (new(item.Grid.Bpm, item.Grid.Key), item.Grid.GridEnergy);
-            if (songs.Known.IsEmpty || !_restore) return;
-            if (_songs.TryAdd(entry.File, songs)) Notify(entry.File);
-            else if (_songs.TryGetValue(entry.File, out var existing) && existing.Content == hash)
-            {
-                bool changed = false;
-                foreach (var pair in songs.Known) changed |= existing.Known.TryAdd(pair.Key, pair.Value);
-                if (changed) Notify(entry.File);
-            }
+            Attach(entry, SidFile.Parse(data).StartSong, song => _length(data, song));
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException) { }
+    }
+
+    internal void Attach(AnalysisCache.FileSongs entry, int start, Func<int, double> length)
+    {
+        var songs = new Songs(entry.Content, start);
+        foreach (var item in entry.Items)
+            if (item.Seconds == Math.Min(length(item.Song), TuneAnalysis.GridSeconds))
+                songs.Known[item.Song] = (new(item.Grid.Bpm, item.Grid.Key), item.Grid.GridEnergy);
+        if (songs.Known.IsEmpty || !_restore) return;
+        if (_songs.TryAdd(entry.File, songs)) Notify(entry.File);
+        else if (_songs.TryGetValue(entry.File, out var existing) && existing.Content == entry.Content)
+        {
+            bool changed = false;
+            foreach (var pair in songs.Known) changed |= existing.Known.TryAdd(pair.Key, pair.Value);
+            if (changed) Notify(entry.File);
+        }
     }
 
     private void Run()
@@ -275,6 +307,7 @@ public sealed class TuneFacts : IDisposable
                 if (_stop.IsCancellationRequested || wanted != _wanted) break;
                 if (Interlocked.Exchange(ref _selected, null) is { } song)
                     Scan(song.File, song.Song);
+                if (DeferBackground) _wake.WaitOne(120);
                 // A long queue of unknown search hits must not hide previously
                 // measured tunes from the filter until every new scan finishes.
                 for (int n = 0; n < 64 && !_stop.IsCancellationRequested && wanted == _wanted && NextKnown(); n++) { }
@@ -285,6 +318,8 @@ public sealed class TuneFacts : IDisposable
             {
                 if (Interlocked.Exchange(ref _selected, null) is { } song)
                     Scan(song.File, song.Song);
+                else if (DeferBackground)
+                    _wake.WaitOne(150);
                 else if (!NextKnown())
                     _wake.WaitOne();
             }

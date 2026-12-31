@@ -5,6 +5,7 @@ internal static class VoiceChecks511
 {
     internal static void Run(Action<string, bool> check, TuneSections parts)
     {
+        DjEditorChecks512.Run(check);
         Clip c = new()
         {
             Length = 36, Out = 36, Tracks = [new(), new(), new(), new()],
@@ -41,6 +42,25 @@ internal static class VoiceChecks511
             VoiceFade.Gain(c, 0, 6) > 0.7 && VoiceFade.Gain(c, 1, 6) == 0 &&
             VoiceFade.Gain(c, 1, 15) == 1 && VoiceFade.Gain(c, 0, 15) < 0.6);
         var corrected = map.Correct(1, VoiceRole.Bass, 3);
+        var saved = new SidMixMe.Gui.Settings();
+        var copy = c.Copy();
+        copy.Md5 = "00112233445566778899aabbccddeeff";
+        copy.Song = 1;
+        saved.RememberRoles(copy, corrected with { Solo = VoiceRole.Bass });
+        saved = System.Text.Json.JsonSerializer.Deserialize<SidMixMe.Gui.Settings>(
+            System.Text.Json.JsonSerializer.Serialize(saved))!;
+        copy.File = "elsewhere.sid";
+        check("local role corrections follow content, never solo or mute",
+            saved.RememberedRoles(copy) is { Active: false } defaults && defaults.Regions[1].Number(VoiceRole.Bass) == 3);
+        copy.Song = 2;
+        check("different subtunes have independent role corrections", saved.RememberedRoles(copy) == null);
+        copy.Song = 1;
+        copy.Length = 12;
+        check("a changed length cannot restore invalid saved regions", saved.RememberedRoles(copy) == null);
+        copy.Length = c.Length;
+        saved.RememberRoles(copy, null);
+        check("forgetting a saved correction leaves project roles alone", saved.RememberedRoles(copy) == null &&
+            corrected.Regions[1].Number(VoiceRole.Bass) == 3);
         c.UseRoles(corrected);
         check("a correction only reroutes the automatic fade and leaves the original estimate intact",
             map.Regions[1].Number(VoiceRole.Bass) == 2 && c.FadeIn.Voice?.Voice == 3 &&

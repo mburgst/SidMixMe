@@ -4,7 +4,7 @@ set -euo pipefail
 tmp=$(mktemp -d "${RUNNER_TEMP:?}/sidmixme-compare.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 declare -A dll
-for rev in v0.5.9 v0.5.10 HEAD; do
+for rev in v0.5.9 v0.5.10 v0.5.11 HEAD; do
     src="$tmp/$rev"
     mkdir "$src"
     git archive "$rev" | tar -xf - -C "$src"
@@ -16,7 +16,8 @@ for rev in v0.5.9 v0.5.10 HEAD; do
 done
 
 # Each build takes each place in the running order once.
-for order in 'v0.5.9 v0.5.10 HEAD' 'v0.5.10 HEAD v0.5.9' 'HEAD v0.5.9 v0.5.10'; do
+for order in 'v0.5.9 v0.5.10 v0.5.11 HEAD' 'v0.5.10 HEAD v0.5.9 v0.5.11' \
+             'v0.5.11 v0.5.9 HEAD v0.5.10' 'HEAD v0.5.11 v0.5.10 v0.5.9'; do
     for rev in $order; do
         dotnet "${dll[$rev]}" --benchmark | tee "$tmp/last"
         printf '%s\t%s\n' "$rev" "$(tail -1 "$tmp/last")" >> "$tmp/measurements"
@@ -29,7 +30,7 @@ with open(sys.argv[1]) as f:
     for line in f:
         rev, data = line.strip().split('\t')
         results.setdefault(rev, []).append(json.loads(data))
-reference = results['v0.5.9'][0]
+reference = results['v0.5.11'][0]
 for rev, runs in results.items():
     metrics = {k: statistics.median(r[k] for r in runs) for k in reference
                if k.endswith(('Ms', 'Cpu', 'Bytes'))}
@@ -39,8 +40,15 @@ for rev, runs in results.items():
             if run[field] != reference[field]:
                 raise SystemExit(f'{rev}: mismatch in {field}')
 print('Identical samples and measurements', reference['samples'], reference['pcmSha256'])
+for field in ('analysisMs', 'analysisCpu', 'emulationMs', 'exportMs'):
+    old, new = (statistics.median(r[field] for r in results[rev]) for rev in ('v0.5.11', 'HEAD'))
+    if old:
+        print(f'{field} change vs 0.5.11 {100 * (new / old - 1):+.2f}%')
 PY
 
+dotnet "${dll[HEAD]}" --analysis-benchmark
+dotnet "${dll[HEAD]}" --range-benchmark
+dotnet "${dll[HEAD]}" --browser-benchmark
 dotnet "${dll[HEAD]}" --index-benchmark
 for size in 10000 50000 100000; do
     dotnet "${dll[HEAD]}" --startup-benchmark "$size"

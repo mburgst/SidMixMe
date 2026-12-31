@@ -40,30 +40,33 @@ internal sealed partial class MainWindow
         Say($"Loop   {TimelineView.Clock(range.From, true)} – {TimelineView.Clock(range.To, true)}   ·   Space to stop");
     }
 
+    private static string RangeTime(double seconds)
+    {
+        long ms = (long)Math.Round(seconds * 1000);
+        return $"{ms / 60000}:{ms / 1000 % 60:00}.{ms % 1000:000}";
+    }
+    private static bool ReadTime(TextBox field, out double seconds)
+    {
+        seconds = 0;
+        string[] parts = (field.Text ?? "").Trim().Replace(',', '.').Split(':');
+        if (parts.Length is < 1 or > 2 || !double.TryParse(parts[^1], NumberStyles.AllowDecimalPoint,
+            CultureInfo.InvariantCulture, out double tail) || !double.IsFinite(tail)) return false;
+        if (parts.Length == 2)
+        {
+            if (tail >= 60 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int mins)) return false;
+            seconds = mins * 60d;
+        }
+        seconds += tail;
+        return seconds is >= 0 and <= int.MaxValue;
+    }
+
     private async void EditMarkers(double at)
     {
         double length = _document.Player.Plan.Length;
         if (length <= 0) { Say("Add tunes to the timeline before setting markers."); return; }
         var dialog = PanelWindow("Markers & range", 610);
-        static string Time(double seconds)
-        {
-            long ms = (long)Math.Round(seconds * 1000);
-            return $"{ms / 60000}:{ms / 1000 % 60:00}.{ms % 1000:000}";
-        }
-        static bool Read(TextBox field, out double seconds)
-        {
-            seconds = 0;
-            string[] parts = (field.Text ?? "").Trim().Replace(',', '.').Split(':');
-            if (parts.Length is < 1 or > 2 || !double.TryParse(parts[^1], NumberStyles.AllowDecimalPoint,
-                CultureInfo.InvariantCulture, out double tail) || !double.IsFinite(tail)) return false;
-            if (parts.Length == 2)
-            {
-                if (tail >= 60 || !int.TryParse(parts[0], NumberStyles.None, CultureInfo.InvariantCulture, out int mins)) return false;
-                seconds = mins * 60d;
-            }
-            seconds += tail;
-            return seconds is >= 0 and <= int.MaxValue;
-        }
+        static string Time(double seconds) => RangeTime(seconds);
+        static bool Read(TextBox field, out double seconds) => ReadTime(field, out seconds);
         static TextBlock Label(string text) => new() { Text = text, VerticalAlignment = VerticalAlignment.Center };
         static StackPanel Row(params Control[] items)
         {

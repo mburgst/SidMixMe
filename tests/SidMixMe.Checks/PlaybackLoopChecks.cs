@@ -88,7 +88,7 @@ internal static class PlaybackLoopChecks
 
     // Two chips of opposite polarity. A ramp detects a skipped or repeated frame.
     // Its flat ends expose a click if the loop jumps without first reaching zero.
-    private static MixPlan Ramp()
+    internal static MixPlan Ramp()
     {
         short[][] tracks = [.. Enumerable.Range(0, 8).Select(_ => new short[Player.SampleRate])];
         for (int i = 0; i < tracks[0].Length; i++)

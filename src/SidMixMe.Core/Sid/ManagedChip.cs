@@ -79,7 +79,10 @@ internal sealed class ManagedChip
     internal sealed class Reader(SidRecording rec, int chip, uint voices, int sampleRate)
     {
         private readonly ManagedChip _sid = new(rec.Chips[chip], voices, rec.CpuHz, sampleRate, rec.Sound);
-        private readonly short[] _scratch = new short[StepCycles];
+        // As for SidRecording.NewBuffer, reserve the fractional sample clock
+        // and a generous margin. Never split the chip's original clock step.
+        private readonly short[] _scratch = new short[Math.Min(StepCycles,
+            (int)Math.Ceiling(StepCycles * (double)sampleRate / rec.CpuHz * 1.003) + 64)];
         private long _now;
         private int _index, _offset, _remaining;
 
@@ -114,20 +117,24 @@ internal sealed class ManagedChip
                     if ((++_index & 4095) == 0) cancel.ThrowIfCancellationRequested();
                 }
                 if (_now >= target) break;
-                cancel.ThrowIfCancellationRequested();
-                bool warming = _now < rec.StartCycle;
-                long through = warming ? Math.Min(target, rec.StartCycle) : target;
-                int step = (int)Math.Min(through - _now, StepCycles);
-                if (warming)
-                    _sid.Clock(step, _scratch);
-                else if (output.Length - written >= step)
-                    written += _sid.Clock(step, output[written..]);
-                else
+                do
                 {
-                    _remaining = _sid.Clock(step, _scratch);
-                    _offset = 0;
+                    cancel.ThrowIfCancellationRequested();
+                    bool warming = _now < rec.StartCycle;
+                    long through = warming ? Math.Min(target, rec.StartCycle) : target;
+                    int step = (int)Math.Min(through - _now, StepCycles);
+                    if (warming)
+                        _sid.Clock(step, _scratch);
+                    else if (output.Length - written >= Math.Min(step, _scratch.Length))
+                        written += _sid.Clock(step, output[written..]);
+                    else
+                    {
+                        _remaining = _sid.Clock(step, _scratch);
+                        _offset = 0;
+                    }
+                    _now += step;
                 }
-                _now += step;
+                while (_now < target && written < output.Length && _remaining == 0);
             }
             return written;
         }

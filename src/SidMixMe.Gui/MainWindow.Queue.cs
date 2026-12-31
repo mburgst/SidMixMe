@@ -169,8 +169,8 @@ internal sealed partial class MainWindow
                 case ExportState.Interrupted:
                 case ExportState.Failed:
                 case ExportState.Cancelled:
-                    NotifyExport(AudioQueue.Retry(job));
-                    Reload();
+                    try { NotifyExport(AudioQueue.Retry(job)); Reload(); }
+                    catch (IOException ex) { audit = job; verdict = ex.Message; Refresh(); }
                     return;
                 default: job.Pause(); break;
             }
@@ -178,9 +178,12 @@ internal sealed partial class MainWindow
         };
         restore.Click += (_, _) =>
         {
-            foreach (var job in jobs.Where(j => j.Status.State == ExportState.Interrupted).ToArray())
-                NotifyExport(AudioQueue.Retry(job));
-            Reload();
+            try
+            {
+                foreach (var job in AudioQueue.RestoreInterrupted()) NotifyExport(job);
+                Reload();
+            }
+            catch (IOException ex) { audit = Current(); verdict = ex.Message; Refresh(); }
         };
         stop.Click += (_, _) =>
         {

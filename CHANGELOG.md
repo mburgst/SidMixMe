@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.12
+
+- Choose individual automatic transitions, audition changes, protect a pair or start with warnings only.
+- Mark several Must Play ranges per setlist tune. Original time stays stable through speed changes.
+- Follow colour-coded voice roles and confidence on the timeline and save corrections per subtune.
+- Compare alternatives for a single DJ sample, change the voice and loop, then replace it in place.
+- Save export formats, tags, cue sheets and levels with each variant. Review paths, disk space and estimated time before starting.
+- Measure SID analysis stages, share equivalent mono and single-voice work and yield to playback.
+- Restore mixer state before preparing a range export and render just the required sources when possible.
+- Update filtered and sorted library results in batches and keep the selected song in view during analysis.
+- Persist and restore a whole export batch together. Reserve filenames across queued and interrupted work.
+- Compare variants by occurrence, relative order, automation, effects, voice settings and DJ samples.
+
 ## 0.5.11
 
 - Follow original, current and target BPM on the timeline. Double-click the tempo to restore the original speed.

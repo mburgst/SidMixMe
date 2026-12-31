@@ -25,6 +25,13 @@ internal sealed record PlanSummary(double Duration, int Good, int Difficult, int
 
 internal sealed record MixProposal(Mix Before, Mix After, PlanSummary Current, PlanSummary Proposed, List<Clip>? Order)
 {
+    internal SelectedMix? Accepted { get; set; }
+    internal static MixProposal ForSelection(Mix before, AutoMixOptions options)
+    {
+        var summary = PlanSummary.Of(before, options);
+        return new(before, before, summary, summary, null);
+    }
+
     internal static MixProposal Prepare(Mix before, AutoMixOptions options, int palette,
         bool update, bool sort, CancellationToken cancel)
     {
@@ -55,7 +62,19 @@ internal sealed record MixProposal(Mix Before, Mix After, PlanSummary Current, P
         }
         var (clips, _) = AutoMix.Plan(source, options, update ? before : null, palette, cancel);
         var proposed = new Mix { Clips = clips, Gain = before.Gain, Options = options };
+        if (!sort) CheckHighlights(source, clips);
         cancel.ThrowIfCancellationRequested();
         return new(compare, proposed, PlanSummary.Of(compare, options), PlanSummary.Of(proposed, options), order);
+    }
+    internal static void CheckHighlights(IReadOnlyList<Clip> source, IReadOnlyList<Clip> clips)
+    {
+        if (!source.Any(c => c.HasHighlights)) return;
+        var bySource = clips.Where(c => c.Sample == null).ToLookup(c => c.SourceId);
+        foreach (Clip entry in source.Where(c => c.HasHighlights))
+            foreach (MixRange part in entry.MustPlay!)
+                if (!bySource[entry.Id].Any(c => c.Song == entry.Song &&
+                    (c.FadeIn?.To ?? c.In) <= c.Expand(part.From, false) + 1e-6 &&
+                    (c.FadeOut?.From ?? c.Out) >= c.Expand(part.To, true) - 1e-6))
+                    throw new InvalidOperationException($"Must Play in {entry.Title} conflicts with an edit or lock. Adjust the range, unlock the transition or rebuild.");
     }
 }
