@@ -615,7 +615,7 @@ internal static partial class GuiChecks
             Check($"example \"{Path.GetFileNameWithoutExtension(example)}\" opens as a new mix", document.Open(example) && document.Mix.Clips.Count > 1 && document.FilePath is null && !document.IsModified);
             Wait(0.3);
         }
-        Check($"{MixDocument.Examples.Length} examples ({Named<TextBlock>("StatusText").Text})", MixDocument.Examples.Length == 5);
+        Check($"{MixDocument.Examples.Length} examples ({Named<TextBlock>("StatusText").Text})", MixDocument.Examples.Length == 6);
         Picture("9b-example");
         document.Open(saved);
         ByKey(timeline, document);
@@ -634,9 +634,9 @@ internal static partial class GuiChecks
         Check("the first window leaves room for desktop and frame",
             _window.ClientSize is { Width: >= 960 and <= 1000, Height: >= 600 and <= 672 }
             && Inside(Named<StackPanel>("Welcome"), timeline));
-        Check("the first step offers local files, folders and the five examples",
+        Check("the first step offers local files, folders and example mixes",
             Named<StackPanel>("Welcome").IsVisible && Named<Button>("PickButton").IsEnabled && Named<Button>("StartFoldersButton").IsEnabled
-            && Named<Button>("ExamplesButton").IsVisible && MixDocument.Examples.Length == 5);
+            && Named<Button>("ExamplesButton").IsVisible && MixDocument.Examples.Length == 6);
         Picture("16-start");
         ListBox setlist = Named<ListBox>("SetlistBox");
         string Status() => Named<TextBlock>("StatusText").Text ?? "";

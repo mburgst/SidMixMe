@@ -1,0 +1,1794 @@
+{
+  "Version": 2,
+  "Gain": 1,
+  "Clips": [
+    {
+      "Id": "9fff6a91411657a1a23daa1a85b7842a",
+      "File": "hvsc:/MUSICIANS/T/Toggle/64K_Memory_Lane.sid",
+      "Md5": "a38d6671c2cd57260516b6b676db57ee",
+      "Title": "64K Memory Lane",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 179.274,
+      "LevelDb": -0.05,
+      "Start": 0,
+      "Lane": 0,
+      "In": 0,
+      "Out": 179.2434325640787,
+      "Colour": 0,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0,
+            "Value": 0
+          },
+          {
+            "At": 0.04,
+            "Value": 1.15
+          },
+          {
+            "At": 33,
+            "Value": 1.15
+          },
+          {
+            "At": 37,
+            "Value": 1
+          },
+          {
+            "At": 176.05138548,
+            "Value": 1
+          },
+          {
+            "At": 177.13668149,
+            "Value": 0.95
+          },
+          {
+            "At": 177.93469326,
+            "Value": 0.68
+          },
+          {
+            "At": 178.73270503,
+            "Value": 0.24
+          },
+          {
+            "At": 179.24343256,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 177.7950412,
+              "Value": 1
+            },
+            {
+              "At": 178.07434532,
+              "Value": 0.15
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 150.3737218,
+      "FirstBeat": 0.08979,
+      "GridByHand": true,
+      "Key": "Am",
+      "Tuning": -0.001,
+      "Cues": [
+        176.05138548053162
+      ],
+      "FadeOut": {
+        "From": 176.05138548053162,
+        "To": 179.2434325640787,
+        "WasOut": 179.274
+      }
+    },
+    {
+      "Id": "ffe1bae17b8a5760a2237eb5abdf42b4",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Gray_Matter.sid",
+      "Md5": "93f8df603fc5fb7e08cd00fd6a9b918d",
+      "Title": "Gray Matter",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 236.212,
+      "LevelDb": -2.1,
+      "Start": 176.00157548,
+      "Lane": 1,
+      "In": 0,
+      "Out": 236.212,
+      "Colour": 3,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.04981,
+            "Value": 0
+          },
+          {
+            "At": 1.00742413,
+            "Value": 0.18
+          },
+          {
+            "At": 1.96503825,
+            "Value": 0.58
+          },
+          {
+            "At": 2.76305002,
+            "Value": 0.91
+          },
+          {
+            "At": 3.24185708,
+            "Value": 1
+          },
+          {
+            "At": 229.87720002,
+            "Value": 1
+          },
+          {
+            "At": 233.10794801,
+            "Value": 0.87
+          },
+          {
+            "At": 234.94504,
+            "Value": 0.73
+          },
+          {
+            "At": 235.831912,
+            "Value": 0.53
+          },
+          {
+            "At": 236.212,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 1.79346572,
+              "Value": 0.15
+            },
+            {
+              "At": 2.07276984,
+              "Value": 1
+            },
+            {
+              "At": 235.62891194,
+              "Value": 1
+            },
+            {
+              "At": 235.90821606,
+              "Value": 0.16
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 229.87720002,
+              "Value": 1
+            },
+            {
+              "At": 234.612,
+              "Value": 0.88
+            },
+            {
+              "At": 236.212,
+              "Value": 0.36
+            }
+          ]
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 150.3737218,
+      "FirstBeat": 0.04981,
+      "GridByHand": true,
+      "Key": "A#",
+      "Tuning": 0.006,
+      "Cues": [
+        3.2418570835470666,
+        229.87720001538827
+      ],
+      "FadeIn": {
+        "From": 0.04981,
+        "To": 3.2418570835470666
+      },
+      "FadeOut": {
+        "From": 229.87720001538827,
+        "To": 236.212,
+        "WasOut": 236.212
+      }
+    },
+    {
+      "Id": "edb4f160774151ab82b031d918a01b70",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Dano_En_La_Pintura.sid",
+      "Md5": "eedaa9e4710cf5f62b983442acd5008c",
+      "Title": "Dano En La Pintura",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 204.133,
+      "LevelDb": -0.5,
+      "Start": 405.8191255,
+      "Lane": 0,
+      "In": 0,
+      "Out": 204.133,
+      "Colour": 6,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.05965,
+            "Value": 0
+          },
+          {
+            "At": 1.00987,
+            "Value": 0.83
+          },
+          {
+            "At": 2.34017799,
+            "Value": 1.11
+          },
+          {
+            "At": 6.39444998,
+            "Value": 1.22
+          },
+          {
+            "At": 12.82783833,
+            "Value": 1.22
+          },
+          {
+            "At": 18.41392073,
+            "Value": 1
+          },
+          {
+            "At": 201.15861626,
+            "Value": 1
+          },
+          {
+            "At": 202.64580813,
+            "Value": 0.91
+          },
+          {
+            "At": 203.44889174,
+            "Value": 0.69
+          },
+          {
+            "At": 204.133,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 5.81136193,
+              "Value": 0.5
+            },
+            {
+              "At": 6.09066605,
+              "Value": 1
+            },
+            {
+              "At": 203.16052049,
+              "Value": 1
+            },
+            {
+              "At": 203.43982461,
+              "Value": 0.15
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": [
+          {
+            "At": 201.15861626,
+            "Value": 0
+          },
+          {
+            "At": 203.24068488,
+            "Value": 0.06
+          },
+          {
+            "At": 204.133,
+            "Value": 0.41
+          }
+        ]
+      },
+      "Bpm": 150.3737218,
+      "FirstBeat": 0.05965,
+      "GridByHand": true,
+      "Key": "D",
+      "Tuning": 0.021,
+      "Cues": [
+        6.394449984611721,
+        201.15861626346472
+      ],
+      "FadeIn": {
+        "From": 0.05965,
+        "To": 6.394449984611721
+      },
+      "FadeOut": {
+        "From": 201.15861626346472,
+        "To": 204.133,
+        "WasOut": 204.133
+      }
+    },
+    {
+      "Id": "49f83d4e6e6b5fccb44afc1192339cf5",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Shine_Your_Light.sid",
+      "Md5": "6e17be347d290b19928a1d536e3da5f5",
+      "Title": "Shine Your Light",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 214.506,
+      "LevelDb": -0.15,
+      "Start": 606.92703176,
+      "Lane": 1,
+      "In": 0,
+      "Out": 214.506,
+      "Colour": 2,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.05071,
+            "Value": 0
+          },
+          {
+            "At": 1.06200047,
+            "Value": 0.77
+          },
+          {
+            "At": 2.10303478,
+            "Value": 1.13
+          },
+          {
+            "At": 3.02509374,
+            "Value": 1.23
+          },
+          {
+            "At": 8.98844183,
+            "Value": 1.23
+          },
+          {
+            "At": 11.5420795,
+            "Value": 1
+          },
+          {
+            "At": 208.17217985,
+            "Value": 1
+          },
+          {
+            "At": 211.40242813,
+            "Value": 0.84
+          },
+          {
+            "At": 213.04922136,
+            "Value": 0.5
+          },
+          {
+            "At": 214.506,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": [
+              {
+                "At": 208.17217985,
+                "Value": 1
+              },
+              {
+                "At": 210.4523551,
+                "Value": 0.97
+              },
+              {
+                "At": 213.30257417,
+                "Value": 0.12
+              },
+              {
+                "At": 214.506,
+                "Value": 0
+              }
+            ]
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 2.05261423,
+              "Value": 0.15
+            },
+            {
+              "At": 2.33191835,
+              "Value": 1
+            },
+            {
+              "At": 212.00238145,
+              "Value": 1
+            },
+            {
+              "At": 212.44926804,
+              "Value": 0.15
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 93.9835761,
+      "FirstBeat": 0.05071,
+      "GridByHand": true,
+      "Key": "B",
+      "Tuning": 0.01,
+      "Cues": [
+        3.0250937365352875,
+        208.17217984726824
+      ],
+      "FadeIn": {
+        "From": 0.05071,
+        "To": 3.0250937365352875
+      },
+      "FadeOut": {
+        "From": 208.17217984726824,
+        "To": 214.506,
+        "WasOut": 214.506
+      }
+    },
+    {
+      "Id": "1e9722ee9f4959868e8649d0d6faaf4a",
+      "File": "hvsc:/MUSICIANS/T/Toggle/To_Absent_Friends.sid",
+      "Md5": "df93565702e3c8960e3be564264104a6",
+      "Title": "To Absent Friends",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 214.227,
+      "LevelDb": -0.95,
+      "Start": 815.04780161,
+      "Lane": 0,
+      "In": 0,
+      "Out": 214.227,
+      "Colour": 5,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.05141,
+            "Value": 0
+          },
+          {
+            "At": 1.82487964,
+            "Value": 0.32
+          },
+          {
+            "At": 4.3584077,
+            "Value": 1.03
+          },
+          {
+            "At": 6.38523015,
+            "Value": 1.24
+          },
+          {
+            "At": 14.5,
+            "Value": 1.24
+          },
+          {
+            "At": 19,
+            "Value": 1
+          },
+          {
+            "At": 197.8,
+            "Value": 1
+          },
+          {
+            "At": 201.5,
+            "Value": 1.22
+          },
+          {
+            "At": 204.34242335,
+            "Value": 1.22
+          },
+          {
+            "At": 209.68009474,
+            "Value": 1.05
+          },
+          {
+            "At": 211.95354737,
+            "Value": 0.54
+          },
+          {
+            "At": 214.227,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 3.8816116,
+              "Value": 0.15
+            },
+            {
+              "At": 4.32849819,
+              "Value": 1
+            },
+            {
+              "At": 207.38089035,
+              "Value": 1
+            },
+            {
+              "At": 207.82777694,
+              "Value": 0.3
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 93.9835761,
+      "FirstBeat": 0.05141,
+      "GridByHand": true,
+      "Key": "G",
+      "Tuning": 0.015,
+      "Cues": [
+        6.3852301527317605,
+        204.34242334701176
+      ],
+      "FadeIn": {
+        "From": 0.05141,
+        "To": 6.3852301527317605
+      },
+      "FadeOut": {
+        "From": 204.34242334701176,
+        "To": 214.227,
+        "WasOut": 214.227
+      }
+    },
+    {
+      "Id": "fae4d2b7b1f6544984d54ce2f186362e",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Tao_Tao.sid",
+      "Md5": "9ccbbbce84ee5ab5326d2db47d86cd15",
+      "Title": "Tao Tao",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 94.805,
+      "LevelDb": 1.55,
+      "Start": 1019.33939495,
+      "Lane": 1,
+      "In": 0,
+      "Out": 94.805,
+      "Colour": 1,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.05083,
+            "Value": 0
+          },
+          {
+            "At": 1.13813343,
+            "Value": 1
+          },
+          {
+            "At": 1.92889956,
+            "Value": 1.08
+          },
+          {
+            "At": 3.70812336,
+            "Value": 1
+          },
+          {
+            "At": 9.93540665,
+            "Value": 1
+          },
+          {
+            "At": 90.54536482,
+            "Value": 1
+          },
+          {
+            "At": 91.90844808,
+            "Value": 0.91
+          },
+          {
+            "At": 93.31412769,
+            "Value": 0.45
+          },
+          {
+            "At": 94.16605472,
+            "Value": 0.2
+          },
+          {
+            "At": 94.805,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": [
+              {
+                "At": 90.54536482,
+                "Value": 1
+              },
+              {
+                "At": 91.98178601,
+                "Value": 0.25
+              },
+              {
+                "At": 94.805,
+                "Value": 0
+              }
+            ]
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 3.089297,
+              "Value": 0.75
+            },
+            {
+              "At": 3.53618359,
+              "Value": 1
+            },
+            {
+              "At": 91.99644372,
+              "Value": 1
+            },
+            {
+              "At": 92.33160866,
+              "Value": 0.15
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.3114348,
+      "FirstBeat": 0.05083,
+      "GridByHand": true,
+      "Key": "C",
+      "Tuning": 0.019,
+      "Cues": [
+        9.935406652988243,
+        90.54536481855912
+      ],
+      "FadeIn": {
+        "From": 0.05083,
+        "To": 9.935406652988243
+      },
+      "FadeOut": {
+        "From": 90.54536481855912,
+        "To": 94.805,
+        "WasOut": 94.805
+      }
+    },
+    {
+      "Id": "ce03cc6bf6395a02800a654ac9d211c8",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Mayday_in_Monsterland.sid",
+      "Md5": "d9f2f7d3aafeeffdd095a8e6e44e5f35",
+      "Title": "Mayday! in Monsterland",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 169.518,
+      "LevelDb": 3.35,
+      "Start": 1109.83378977,
+      "Lane": 0,
+      "In": 0,
+      "Out": 169.518,
+      "Colour": 7,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.05097,
+            "Value": 0
+          },
+          {
+            "At": 1.2862642,
+            "Value": 0.64
+          },
+          {
+            "At": 2.39376935,
+            "Value": 0.93
+          },
+          {
+            "At": 3.54387085,
+            "Value": 1
+          },
+          {
+            "At": 4.31060518,
+            "Value": 1
+          },
+          {
+            "At": 158,
+            "Value": 1
+          },
+          {
+            "At": 161,
+            "Value": 1.17
+          },
+          {
+            "At": 163.80298539,
+            "Value": 1.17
+          },
+          {
+            "At": 166.26044167,
+            "Value": 1.11
+          },
+          {
+            "At": 167.23199415,
+            "Value": 0.87
+          },
+          {
+            "At": 168.26069678,
+            "Value": 0.32
+          },
+          {
+            "At": 169.518,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 1.5020489,
+              "Value": 0.15
+            },
+            {
+              "At": 1.83721384,
+              "Value": 1
+            },
+            {
+              "At": 167.35016241,
+              "Value": 1
+            },
+            {
+              "At": 167.68532736,
+              "Value": 0.18
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.3114348,
+      "FirstBeat": 0.05097,
+      "GridByHand": true,
+      "Key": "G",
+      "Tuning": 0.002,
+      "Cues": [
+        4.310605181440885,
+        163.80298538596412
+      ],
+      "FadeIn": {
+        "From": 0.05097,
+        "To": 4.310605181440885
+      },
+      "FadeOut": {
+        "From": 163.80298538596412,
+        "To": 169.518,
+        "WasOut": 169.518
+      }
+    },
+    {
+      "Id": "5c7ee15c4aab5a33bf7d1008508d649e",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Dont_Hassel_De_Hoof.sid",
+      "Md5": "d6e49a5a42907809fa7d63e2868c6348",
+      "Title": "Don\u0027t Hassel De Hoof",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 229.788,
+      "LevelDb": -1.6,
+      "Start": 1273.58251516,
+      "Lane": 1,
+      "In": 0,
+      "Out": 229.788,
+      "Colour": 4,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.05426,
+            "Value": 0
+          },
+          {
+            "At": 1.48301365,
+            "Value": 0.92
+          },
+          {
+            "At": 3.36896848,
+            "Value": 1.15
+          },
+          {
+            "At": 3.94046994,
+            "Value": 0.98
+          },
+          {
+            "At": 5.76927461,
+            "Value": 1
+          },
+          {
+            "At": 227.96642177,
+            "Value": 1
+          },
+          {
+            "At": 228.25787428,
+            "Value": 0.76
+          },
+          {
+            "At": 228.69505306,
+            "Value": 0.3
+          },
+          {
+            "At": 229.13223184,
+            "Value": 0.1
+          },
+          {
+            "At": 229.788,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": [
+              {
+                "At": 227.4876147,
+                "Value": 1
+              },
+              {
+                "At": 227.96642177,
+                "Value": 0
+              }
+            ]
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 3.60143703,
+              "Value": 0.55
+            },
+            {
+              "At": 3.93660197,
+              "Value": 1
+            },
+            {
+              "At": 227.96642177,
+              "Value": 1
+            },
+            {
+              "At": 228.29794628,
+              "Value": 0.15
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": [
+          {
+            "At": 226.05119352,
+            "Value": 0
+          },
+          {
+            "At": 227.4876147,
+            "Value": 0.11
+          },
+          {
+            "At": 227.96642177,
+            "Value": 0.34
+          },
+          {
+            "At": 229.788,
+            "Value": 0.77
+          }
+        ]
+      },
+      "Bpm": 125.3114348,
+      "FirstBeat": 0.05426,
+      "GridByHand": true,
+      "Key": "C#",
+      "Tuning": 0.004,
+      "Cues": [
+        5.76927461403588,
+        227.96642176526
+      ],
+      "FadeIn": {
+        "From": 0.05426,
+        "To": 5.76927461403588
+      },
+      "FadeOut": {
+        "From": 227.96642176526,
+        "To": 229.788,
+        "WasOut": 229.788
+      }
+    },
+    {
+      "Id": "e76539478f2c5e56a122ef550d2ac52b",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Sensory_Overload.sid",
+      "Md5": "4bda0910964839531cbb7545465bf172",
+      "Title": "Sensory Overload",
+      "Author": "Tobias G\u00F6hlke (Toggle) \u0026 c0zmo",
+      "Song": 1,
+      "Length": 147.733,
+      "LevelDb": -0.75,
+      "Start": 1501.49629385,
+      "Lane": 0,
+      "In": 0,
+      "Out": 147.733,
+      "Colour": 0,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.05703,
+            "Value": 0
+          },
+          {
+            "At": 0.20503323,
+            "Value": 0.79
+          },
+          {
+            "At": 0.6095754,
+            "Value": 1
+          },
+          {
+            "At": 2.03040642,
+            "Value": 1
+          },
+          {
+            "At": 145.68420304,
+            "Value": 1
+          },
+          {
+            "At": 146.29884213,
+            "Value": 0.87
+          },
+          {
+            "At": 146.81104137,
+            "Value": 0.6
+          },
+          {
+            "At": 147.44616843,
+            "Value": 0.2
+          },
+          {
+            "At": 147.733,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": [
+          {
+            "At": 0,
+            "Value": 1.0833333333333333
+          },
+          {
+            "At": 2.1318606,
+            "Value": 1.0833333333333333
+          },
+          {
+            "At": 18.73050544,
+            "Value": 1
+          },
+          {
+            "At": 127.0107276,
+            "Value": 1
+          },
+          {
+            "At": 143.60937244,
+            "Value": 1.0833333333333333
+          },
+          {
+            "At": 147.733,
+            "Value": 1.0833333333333333
+          }
+        ]
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 0.05703,
+              "Value": 0.15
+            },
+            {
+              "At": 0.41618156,
+              "Value": 1
+            },
+            {
+              "At": 146.46558993,
+              "Value": 1
+            },
+            {
+              "At": 146.82868529,
+              "Value": 0.15
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 145.68420304,
+              "Value": 1
+            },
+            {
+              "At": 147.733,
+              "Value": 0.55
+            }
+          ]
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 115.6720937,
+      "FirstBeat": 0.05703,
+      "GridByHand": true,
+      "Key": "Dm",
+      "Tuning": 0,
+      "Cues": [
+        2.0304064209683355,
+        145.68420303969847
+      ],
+      "FadeIn": {
+        "From": 0.05703,
+        "To": 2.0304064209683355
+      },
+      "FadeOut": {
+        "From": 145.68420303969847,
+        "To": 147.733,
+        "WasOut": 147.733
+      }
+    },
+    {
+      "Id": "8156b105ba66595d80affe3cb8991a88",
+      "File": "hvsc:/MUSICIANS/T/Toggle/Extra_Life.sid",
+      "Md5": "ecdb05ee62646e1987c2153426863544",
+      "Title": "Extra Life",
+      "Author": "Tobias G\u00F6hlke (Toggle)",
+      "Song": 1,
+      "Length": 270.068,
+      "LevelDb": 2.55,
+      "Start": 1645.50382702,
+      "Lane": 1,
+      "In": 0,
+      "Out": 266.35,
+      "Colour": 3,
+      "Mute": false,
+      "Solo": false,
+      "Gain": 1,
+      "Volume": {
+        "Points": [
+          {
+            "At": 0.0422,
+            "Value": 0
+          },
+          {
+            "At": 0.49608733,
+            "Value": 0.54
+          },
+          {
+            "At": 1.17691832,
+            "Value": 0.92
+          },
+          {
+            "At": 1.93339719,
+            "Value": 1
+          },
+          {
+            "At": 262.8,
+            "Value": 1
+          },
+          {
+            "At": 265.42,
+            "Value": 0.8
+          },
+          {
+            "At": 266.35,
+            "Value": 0
+          }
+        ]
+      },
+      "Speed": 1,
+      "SpeedByHand": false,
+      "Tempo": {
+        "Points": []
+      },
+      "KeepPitch": true,
+      "Semitones": 0,
+      "Tracks": [
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        },
+        {
+          "Mute": false,
+          "Solo": false,
+          "Gain": 1,
+          "Volume": {
+            "Points": []
+          }
+        }
+      ],
+      "Bass": {
+        "Gain": 1,
+        "Curve": {
+          "Points": [
+            {
+              "At": 0.76348021,
+              "Value": 0.15
+            },
+            {
+              "At": 1.09864515,
+              "Value": 1
+            }
+          ]
+        }
+      },
+      "Mid": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Treble": {
+        "Gain": 1,
+        "Curve": {
+          "Points": []
+        }
+      },
+      "Filter": 0,
+      "FilterCurve": {
+        "Points": []
+      },
+      "Bpm": 125.3114348,
+      "FirstBeat": 0.0422,
+      "GridByHand": true,
+      "Key": "Dm",
+      "Tuning": -0.002,
+      "Cues": [
+        1.9333971941245156
+      ],
+      "FadeIn": {
+        "From": 0.0422,
+        "To": 1.9333971941245156
+      }
+    }
+  ],
+  "Markers": [
+    {
+      "At": 0,
+      "Name": "01  64K Memory Lane",
+      "Colour": 0,
+      "Anchor": {
+        "ClipId": "9fff6a91411657a1a23daa1a85b7842a",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 176.00157548,
+      "Name": "02  Gray Matter",
+      "Colour": 3,
+      "Anchor": {
+        "ClipId": "ffe1bae17b8a5760a2237eb5abdf42b4",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 405.8191255,
+      "Name": "03  Dano En La Pintura",
+      "Colour": 6,
+      "Anchor": {
+        "ClipId": "edb4f160774151ab82b031d918a01b70",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 606.92703176,
+      "Name": "04  Shine Your Light",
+      "Colour": 2,
+      "Anchor": {
+        "ClipId": "49f83d4e6e6b5fccb44afc1192339cf5",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 815.04780161,
+      "Name": "05  To Absent Friends",
+      "Colour": 5,
+      "Anchor": {
+        "ClipId": "1e9722ee9f4959868e8649d0d6faaf4a",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 1019.33939495,
+      "Name": "06  Tao Tao",
+      "Colour": 1,
+      "Anchor": {
+        "ClipId": "fae4d2b7b1f6544984d54ce2f186362e",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 1109.83378977,
+      "Name": "07  Mayday! in Monsterland",
+      "Colour": 7,
+      "Anchor": {
+        "ClipId": "ce03cc6bf6395a02800a654ac9d211c8",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 1273.58251516,
+      "Name": "08  Don\u0027t Hassel De Hoof",
+      "Colour": 4,
+      "Anchor": {
+        "ClipId": "5c7ee15c4aab5a33bf7d1008508d649e",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 1501.49629385,
+      "Name": "09  Sensory Overload  (with c0zmo)",
+      "Colour": 0,
+      "Anchor": {
+        "ClipId": "e76539478f2c5e56a122ef550d2ac52b",
+        "Source": 0,
+        "Repeat": 0
+      }
+    },
+    {
+      "At": 1645.50382702,
+      "Name": "10  Extra Life",
+      "Colour": 3,
+      "Anchor": {
+        "ClipId": "8156b105ba66595d80affe3cb8991a88",
+        "Source": 0,
+        "Repeat": 0
+      }
+    }
+  ],
+  "Setlist": []
+}

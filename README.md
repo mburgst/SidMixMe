@@ -85,7 +85,10 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. **Transitions** (Ctrl+T) lists every pair and explains any warnings. Choose **Loop** to hear a transition repeatedly, or **Edit** to try changes. Space stops the timeline preview.
 6. Save a `.sidmix` to continue later or choose **Export…** for audio or a portable project.
 
-**Example mixes…** offers five arrangements to try with your HVSC. They contain no music.
+**Example mixes…** offers six arrangements to try with your HVSC. They contain no music.
+**Toggle — Padua SID Mix** uses ten of [Toggle's highest-rated C64 music releases](https://csdb.dk/scener/?id=13501&sort=votes),
+including *Sensory Overload* with c0zmo. Open it with HVSC #86 or later and use the
+timeline markers to jump to each tune. The playing order follows the music.
 
 ### Find a tune
 

@@ -147,7 +147,7 @@
             <Button x:Name="StartMixButton" Classes="accent" Content="Make the mix" IsVisible="False" />
             <Button x:Name="PickButton" Classes="accent" Content="Add SID files…" />
             <Button x:Name="StartFoldersButton" Content="Choose folders…" />
-            <Button x:Name="ExamplesButton" Content="Example mixes…" ToolTip.Tip="Five mixes to try with your HVSC" />
+            <Button x:Name="ExamplesButton" Content="Example mixes…" ToolTip.Tip="Try a ready-made mix with your HVSC" />
           </StackPanel>
         </StackPanel>
         <ScrollBar x:Name="VerticalBar" Grid.Column="1" Orientation="Vertical" AllowAutoHide="False" />
