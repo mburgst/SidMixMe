@@ -21,6 +21,7 @@ internal static class StemChecks
                 Tracks = [new Track(), new Track(), new Track(), new Track()]
             });
         Clip[] clips = [.. mix.Clips];
+        Clip offscreen = await WaveChecks510.Run(check, folder, clips[0], timeout.Token);
         mix.Clips.Add(clips[0].Copy());
         mix.Clips[^1].Start = 50;
         stems.Prioritize(20.1, 0, 15);
@@ -45,6 +46,7 @@ internal static class StemChecks
             export = stems.FinalSounds(mix.Clips, null, timeout.Token);
             stems.Keep([]);
             check("timeline edits cannot cancel jobs used by export", stems.Status.Total == 5);
+            await WaveChecks510.Scroll(check, stems, offscreen, timeout.Token);
         }
         finally
         {

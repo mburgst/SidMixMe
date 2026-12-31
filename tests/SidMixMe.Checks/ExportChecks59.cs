@@ -9,6 +9,7 @@ internal static class ExportChecks59
     internal static async Task Run(Action<string, bool> check, string folder, Mix mix, StemService stems, int[] full)
     {
         string At(string name) => Path.Combine(folder, name);
+        await ExportChecks510.Run(check, folder, mix, stems);
         CancelDuringVerification(check, At("cancel-check.wav"));
         var range = new MixRange(0.2318, 4.0);
         string snapshot = mix.ToJson();

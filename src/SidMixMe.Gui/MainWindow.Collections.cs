@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
 using SidMixMe.Audio;
+using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
 namespace SidMixMe.Gui;
@@ -18,11 +19,15 @@ internal sealed partial class MainWindow
     private async void Collections(TuneItem? row, int song = 0)
     {
         SongCard? card = null;
+        string? identity = null;
         if (row is not null)
         {
             try
             {
-                var sid = SidFile.Parse(StemService.ReadSid(row.File));
+                byte[] data = StemService.ReadSid(row.File);
+                var sid = SidFile.Parse(data);
+                identity = MixFile.Md5Of(data);
+                _settings.Catalogue.Observe(row.File, identity);
                 if (song <= 0) song = row.Song > 0 ? row.Song : sid.StartSong;
                 card = _settings.Card(row.File, song) ?? new(song, sid.StartSong);
             }
@@ -41,13 +46,15 @@ internal sealed partial class MainWindow
         var create = new Button { Content = "Create" };
         var remove = new Button { Content = "Delete" };
         var open = new Button { Content = "Open" };
+        var batch = new Button { Content = "Browse & mix…" };
+        var portable = new Button { Content = "Library…", Name = "PortableLibrary" };
         var member = new CheckBox { Content = "Include this song in the selected crate", Name = "CrateMember" };
         var stars = new ComboBox { Name = "CardRating", Width = 150,
             ItemsSource = new[] { "No rating", "★", "★★", "★★★", "★★★★", "★★★★★" }, SelectedIndex = card?.Stars ?? 0 };
         var tags = new TextBox { Name = "CardTags", PlaceholderText = "Tags, separated by commas", Width = 360,
-            MaxLength = 256, Text = card?.Tags };
+            MaxLength = 4096, Text = card?.Tags };
         var notes = new TextBox { Name = "CardNotes", PlaceholderText = "Personal notes", Text = card?.Notes,
-            AcceptsReturn = true, Height = 68, MaxLength = 2048, TextWrapping = TextWrapping.Wrap };
+            AcceptsReturn = true, Height = 68, MaxLength = 16384, TextWrapping = TextWrapping.Wrap };
         var save = new Button { Content = "Save song", IsEnabled = card is not null };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 32 };
         var chosen = new HashSet<string>(card?.Crates ?? [], StringComparer.OrdinalIgnoreCase);
@@ -58,7 +65,7 @@ internal sealed partial class MainWindow
             loading = true;
             deleting = null;
             var crate = list.SelectedItem as Crate;
-            remove.IsEnabled = open.IsEnabled = crate is not null;
+            batch.IsEnabled = remove.IsEnabled = open.IsEnabled = crate is not null;
             member.IsEnabled = card is not null && crate is { Rule: null };
             member.IsChecked = member.IsEnabled && chosen.Contains(crate!.Name);
             status.Text = crate?.Rule is { } rule
@@ -79,7 +86,7 @@ internal sealed partial class MainWindow
             {
                 var latest = _settings.Card(row.File, song) ?? card;
                 _settings.UpdateCard(row.File, latest with { Stars = Math.Max(0, stars.SelectedIndex),
-                    Tags = tags.Text?.Trim() ?? "", Notes = notes.Text?.Trim() ?? "", Crates = [.. chosen] });
+                    Tags = tags.Text?.Trim() ?? "", Notes = notes.Text?.Trim() ?? "", Crates = [.. chosen] }, identity);
             }
             _settings.Save();
         }
@@ -116,7 +123,7 @@ internal sealed partial class MainWindow
             Reload();
             Search();
         };
-        open.Click += (_, _) =>
+        void Open(bool mix)
         {
             if (list.SelectedItem is not Crate crate) return;
             Store();
@@ -124,7 +131,11 @@ internal sealed partial class MainWindow
             SearchBox.Text = crate.Query;
             dialog.Close();
             Search();
-        };
+            if (mix) BrowseBatch(true);
+        }
+        open.Click += (_, _) => Open(false);
+        batch.Click += (_, _) => Open(true);
+        portable.Click += (_, _) => { dialog.Close(); ShowPersonalLibrary(); };
         save.Click += (_, _) => { Store(); dialog.Close(); Search(); };
         Reload();
         string last = card?.LastUsed?.ToLocalTime().ToString("g") ?? "never";
@@ -143,7 +154,7 @@ internal sealed partial class MainWindow
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
             Margin = new Thickness(15), Spacing = 9,
-            Children = { Row(list, open, remove), Row(name, create), status, details, DialogButtons(dialog, "Close", save) }
+            Children = { Row(list, open, remove), Row(name, create), status, details, DialogButtons(dialog, "Close", portable, batch, save) }
         } };
         await dialog.ShowDialog(this);
     }

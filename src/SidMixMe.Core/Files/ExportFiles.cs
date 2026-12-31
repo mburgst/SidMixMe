@@ -43,7 +43,8 @@ public sealed record AudioTags(string Title, string Artist = "", string Album = 
 public enum AudioFormats { None = 0, Wav = 1, Flac = 2, Mp3 = 4 }
 
 public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false, bool Tracklist = false, bool Separate = false,
-    AudioFormats Additional = AudioFormats.None, double? TargetLufs = null, MixRange? Range = null, bool MarkerChapters = false)
+    AudioFormats Additional = AudioFormats.None, double? TargetLufs = null, MixRange? Range = null, bool MarkerChapters = false,
+    bool Report = false)
 {
     public IEnumerable<string> Extensions(string primary)
     {
@@ -54,6 +55,12 @@ public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false
     }
 
     public double TotalMiB(Mix mix, string primary) => Extensions(primary).Sum(ext => EstimatedMiB(mix, ext, Separate, Range));
+
+    internal bool PackedRecovery(string primary) =>
+        Extensions(primary).All(ext => ext.Equals(".wav", StringComparison.OrdinalIgnoreCase));
+
+    internal double RecoveryMiB(Mix mix, string primary) =>
+        EstimatedMiB(mix, ".wav", Separate, Range) * (PackedRecovery(primary) ? 1 : 8d / 6);
 
     public static double? AvailableMiB(string path)
     {
@@ -95,11 +102,32 @@ public sealed record AudioExportOptions(AudioTags? Tags = null, bool Cue = false
     }
 }
 
+internal sealed record ExportReport(MasterReport Master, double? Target, ExportWindow Window)
+{
+    // Include relative names only. Report levels refer to the master before
+    // encoding, the SHA-256 values to the exact bytes that are published.
+    internal byte[] Encode(IReadOnlyDictionary<string, ExportFiles.Stamp> files)
+    {
+        double gain = Target.HasValue ? Master.GainDb(Target.Value) : 0;
+        double? peak = double.IsFinite(Master.TruePeakDb) ? Master.TruePeakDb + gain : null;
+        return System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Version = 1, Measurement = "Stereo master before encoding, including gain. Null levels indicate no measurable signal.",
+            SampleRate = Player.SampleRate, Frames = Window.End - Window.Start, StartFrame = Window.Start,
+            IntegratedLufs = Master.Lufs + gain, TruePeakDbtp = peak, GainDb = gain, LimiterReductionDb = Master.ReductionDb,
+            Files = files.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => new
+            {
+                Name = p.Key, Bytes = p.Value.Length, Sha256 = p.Value.Digest
+            })
+        }, new System.Text.Json.JsonSerializerOptions { WriteIndented = true });
+    }
+}
+
 /// <summary>Stage everything on the target volume. Only the main audio file may replace an existing file.</summary>
 internal sealed class ExportFiles : IDisposable
 {
     private readonly string _folder, _destination, _extension;
-    private readonly string? _cue, _list, _tracks;
+    private readonly string? _cue, _list, _tracks, _report;
     public string Main { get; }
     private readonly List<string> _additional = [];
     private readonly Dictionary<string, Stamp> _kept = [];
@@ -191,6 +219,7 @@ internal sealed class ExportFiles : IDisposable
         }
         if (options.Cue) _cue = Extra(stem + ".cue");
         if (options.Tracklist) _list = Extra(stem + ".txt");
+        if (options.Report) _report = Extra(stem + ".report.json");
         if (options.Separate) _tracks = Extra(stem + " tracks");
         foreach (string extension in options.Extensions(_extension).Skip(1))
             _additional.Add(Extra(stem + extension));
@@ -274,7 +303,8 @@ internal sealed class ExportFiles : IDisposable
         return text.ToString();
     }
 
-    internal void Finish(Clip[] order, AudioTags tags, CancellationToken token, Action? wait = null)
+    internal void Finish(Clip[] order, AudioTags tags, CancellationToken token, Action? wait = null,
+        ExportReport? report = null)
     {
         void Checkpoint()
         {
@@ -302,13 +332,44 @@ internal sealed class ExportFiles : IDisposable
                 publish.Add((Path.ChangeExtension(Main, Path.GetExtension(target)), target));
         // All encoders are closed. Journal the stamps before the first move.
         // After a crash only exact matches in the final locations count as done.
-        if (_ready is not null)
+        if (_ready is not null || _report is not null)
         {
             var outputs = new Dictionary<string, Stamp>(_kept);
             foreach (var (source, target) in publish.Append((Main, _destination)))
                 if (!outputs.ContainsKey(target))
                     outputs[target] = Stamp.OfOutput(source, poll: Checkpoint) ?? throw new IOException("An export file is missing.");
-            _ready(outputs);
+            if (_report is not null)
+            {
+                if (report is null) throw new InvalidOperationException("Missing master measurements.");
+                var files = new Dictionary<string, Stamp>();
+                foreach (var (target, stamp) in outputs)
+                    if (target != _tracks && target != _report) files.Add(Path.GetFileName(target), stamp);
+                if (_tracks is not null)
+                {
+                    string folder = NeedTracks ? tracks : _tracks;
+                    foreach (string file in Directory.EnumerateFiles(folder))
+                    {
+                        Checkpoint();
+                        string name = Path.GetFileName(_tracks) + "/" + Path.GetFileName(file);
+                        files.Add(name, Stamp.Read(file, hash: true, Checkpoint) ?? throw new IOException("Missing tune file."));
+                    }
+                }
+                byte[] json = report.Encode(files);
+                if (_kept.TryGetValue(_report, out var previous))
+                {
+                    if (previous.Digest != Convert.ToHexString(SHA256.HashData(json)))
+                        throw new IOException("The previous report describes different audio. Choose a new filename.");
+                }
+                else
+                {
+                    Checkpoint();
+                    string temp = Path.Combine(_folder, "report.json");
+                    File.WriteAllBytes(temp, json);
+                    outputs[_report] = Stamp.Read(temp, hash: true, Checkpoint) ?? throw new IOException("Missing report.");
+                    publish.Add((temp, _report));
+                }
+            }
+            _ready?.Invoke(outputs);
         }
         // Keep even the side files private while checking potentially large
         // existing outputs. A pause here must not expose a half-published set.

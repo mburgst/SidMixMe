@@ -173,7 +173,10 @@ internal sealed partial class MainWindow
             menu.Items.Add(new Separator());
             menu.Items.Add(clear);
         }
-        var repair = new MenuItem { Header = "Repair project…", IsEnabled = _document.Mix.Tunes.Any() };
+        var versions = new MenuItem { Header = "Mix variants…" };
+        versions.Click += (_, _) => ShowVariants();
+        menu.Items.Add(versions);
+        var repair = new MenuItem { Header = "Repair project…", IsEnabled = _document.Mix.ProjectTunes.Any() };
         repair.Click += async (_, _) => await RepairProject();
         menu.Items.Add(repair);
         var backups = new MenuItem { Header = "Recover an autosave…" };

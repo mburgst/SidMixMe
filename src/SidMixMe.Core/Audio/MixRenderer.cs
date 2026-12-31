@@ -282,17 +282,30 @@ public sealed class MixRenderer(int sampleRate)
             int count = Math.Min(target.Length - done, (int)Math.Max(1, Math.Ceiling((piece.To - at) / step)));
             Span<float> part = target.Slice(done, count);
             Fill(samples, piece, at, step, rate, part);
-            double seam = piece.From + SeamSeconds;
+            double duration = piece.CrossfadeMs is int ms
+                ? Math.Min(ms / 1000d, (piece.To - piece.From) / 2) : SeamSeconds;
+            double seam = piece.From + duration;
             if (index > 0 && at < seam)
             {
                 Span<float> old = _other.AsSpan(0, Math.Min(count, _other.Length));
                 for (int start = 0; start < count; start += old.Length)
                 {
                     int length = Math.Min(old.Length, count - start);
-                    Fill(samples, track.Pieces[index - 1], at + start * step, step, rate, old[..length]);
+                    if (clip.IsExact)
+                    {
+                        // The data after the cut already belongs to the new pass.
+                        // Reflect the outgoing tail into the crossfade without delaying a beat.
+                        for (int i = 0; i < length; i++)
+                        {
+                            double before = 2 * piece.From - at - (start + i + 1) * step;
+                            int frame = Math.Clamp((int)(before * rate), 0, samples.Length - 1);
+                            old[i] = samples[frame] / 32768f;
+                        }
+                    }
+                    else Fill(samples, track.Pieces[index - 1], at + start * step, step, rate, old[..length]);
                     for (int i = 0; i < length; i++)
                     {
-                        float share = (float)Math.Clamp((at + (start + i) * step - piece.From) / SeamSeconds, 0, 1);
+                        float share = (float)Math.Clamp((at + (start + i) * step - piece.From) / duration, 0, 1);
                         part[start + i] = part[start + i] * share + old[i] * (1 - share);
                     }
                 }

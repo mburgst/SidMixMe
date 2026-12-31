@@ -21,11 +21,36 @@ internal sealed class TransitionWave(Colours.Tune colour, bool incoming, bool hi
     private double _from, _to;
     private Func<double, double>? _drag;
     public event Action<double, bool>? PointChanged;
+    internal IReadOnlyList<HandoverSpan> Spans { get; set; } = [];
+    internal double ScreenX(double seconds) => (seconds - _from) * Bounds.Width / (_to - _from);
+    internal event Action<int>? HearSpan;
+    private const int Strip = 9;
+
+    internal static IBrush Highlight(HandoverRisk risk) => risk switch
+    {
+        HandoverRisk.Clear => Brushes.MediumSeaGreen,
+        HandoverRisk.Timing => Brushes.Gold,
+        HandoverRisk.Bass => Brushes.DarkOrange,
+        HandoverRisk.Melody => Brushes.Orchid,
+        HandoverRisk.Clash => Brushes.Tomato,
+        _ => Brushes.SlateGray
+    };
 
     protected override void OnPointerPressed(PointerPressedEventArgs e)
     {
         base.OnPointerPressed(e);
         if (_clip is not { } clip || Bounds.Width <= 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
+        if (Spans.Count > 0 && e.GetPosition(this).Y >= Bounds.Height - Strip)
+        {
+            double at = _from + (_to - _from) * e.GetPosition(this).X / Bounds.Width;
+            for (int i = 0; i < Spans.Count; i++)
+                if (at >= Spans[i].From && at < Spans[i].To)
+                {
+                    HearSpan?.Invoke(i);
+                    e.Handled = true;
+                    return;
+                }
+        }
         // Moving the in point changes the timeline's origin. Freeze the inverse
         // mapping for this drag so the second move does not apply the offset twice.
         var time = new TimeMap(clip.Speed, clip.Tempo);
@@ -142,5 +167,11 @@ internal sealed class TransitionWave(Colours.Tune colour, bool incoming, bool hi
         marker = Math.Clamp(marker, 1, Math.Max(1, Bounds.Width - 1));
         context.DrawLine(Marker, new Point(marker, 0), new Point(marker, area.Height));
         context.FillRectangle(Brushes.White, new Rect(marker - 5, 0, 10, 7), 2);
+        foreach (var span in Spans)
+        {
+            double x = ScreenX(span.From), width = (span.To - span.From) * scale;
+            context.FillRectangle(Highlight(span.Risk), new Rect(x, area.Height - Strip, width, Strip));
+            context.DrawLine(new Pen(Brushes.Black, 1), new Point(x, area.Height - Strip), new Point(x, area.Height));
+        }
     }
 }

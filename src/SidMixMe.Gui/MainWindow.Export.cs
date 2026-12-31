@@ -50,11 +50,14 @@ internal sealed partial class MainWindow
         cue.IsCheckedChanged += (_, _) => OfferMarkers();
         times.IsCheckedChanged += (_, _) => OfferMarkers();
         var tracks = new CheckBox { Content = "Also write each edited tune as a separate file", Name = "WriteTracks" };
+        var report = new CheckBox { Content = "Report (.json)", Name = "WriteReport" };
+        ToolTip.SetTip(report, "Master LUFS and true peak before encoding, file sizes and SHA-256 checksums.");
         var normalise = new CheckBox { Content = "Normalise to", Name = "Normalise" };
         var target = new TextBox { Text = "-16", Name = "TargetLufs", Width = 60, MaxLength = 3, IsEnabled = false };
         normalise.IsCheckedChanged += (_, _) => target.IsEnabled = normalise.IsChecked == true;
         var check = new Button { Content = "Check mix…", Name = "CheckMix" };
         var estimate = new TextBlock { FontWeight = FontWeight.SemiBold };
+        var storage = new TextBlock { Name = "ExportStorage", TextWrapping = TextWrapping.Wrap, FontSize = 12 };
         var error = new TextBlock { IsVisible = false, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Bad) };
         void Warn(string message)
         {
@@ -63,7 +66,7 @@ internal sealed partial class MainWindow
         var choices = new Dictionary<AudioFormats, CheckBox>();
         AudioFormats Selected() => choices.Where(p => p.Value.IsEnabled && p.Value.IsChecked == true)
             .Aggregate(AudioFormats.None, (flags, entry) => flags | entry.Key);
-        double? available = null;
+        double? available = null, recoveryFree = null;
         double size = 0;
         void Estimate()
         {
@@ -71,7 +74,13 @@ internal sealed partial class MainWindow
             size = settings.TotalMiB(_document.Mix, primary);
             string space = available is double free ? $"   ·   {free:N0} MiB free" : "";
             double duration = Selection() is { } selected ? selected.To - selected.From : _document.Player.Plan.Length;
-            estimate.Text = $"{TimelineView.Clock(duration, true)}   ·   about {size:N1} MiB{space}";
+            estimate.Text = $"{TimelineView.Clock(duration, true)}   ·   staged output ≈{size:N1} MiB{space}";
+            string parts = string.Join("  ·  ", settings.Extensions(primary).Select(ext =>
+                $"{ext[1..].ToUpperInvariant()} ≈{AudioExportOptions.EstimatedMiB(_document.Mix, ext, settings.Separate, settings.Range):N1} MiB"));
+            string budget = recoveryFree.HasValue ? $" ({recoveryFree:N0} MiB free)" : "";
+            storage.Text = parts + (AudioQueue.CanRestore
+                ? $"\nTemporary recovery PCM in app data up to {settings.RecoveryMiB(_document.Mix, primary):N1} MiB{budget}"
+                : "\nRecovery storage unavailable. Export can continue without checkpoints.");
             error.IsVisible = false;
         }
         var formats = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 22 };
@@ -93,14 +102,15 @@ internal sealed partial class MainWindow
         Estimate();
         dialog.Opened += async (_, _) =>
         {
-            available = await Task.Run(() => AudioExportOptions.AvailableMiB(path));
+            (available, recoveryFree) = await Task.Run(() => (AudioExportOptions.AvailableMiB(path),
+                AudioExportOptions.AvailableMiB(AppFolders.Data)));
             if (dialog.IsVisible) Estimate();
         };
         form.Children.Add(formats);
         form.Children.Add(range);
         form.Children.Add(tags);
         form.Children.Add(new StackPanel { Orientation = Orientation.Horizontal, Spacing = 18, Children = { cue, times, chapters } });
-        form.Children.Add(tracks);
+        form.Children.Add(new WrapPanel { Children = { tracks, report } });
         form.Children.Add(new StackPanel
         {
             Orientation = Orientation.Horizontal, Spacing = 10, Children =
@@ -145,7 +155,7 @@ internal sealed partial class MainWindow
             }
             var metadata = new AudioTags(title.Text?.Trim() ?? "", artist.Text?.Trim() ?? "", album.Text?.Trim() ?? "", date);
             var options = new AudioExportOptions(metadata, cue.IsChecked == true, times.IsChecked == true, tracks.IsChecked == true, Selected(), level,
-                Selection(), chapters.IsVisible && chapters.IsEnabled && chapters.IsChecked == true);
+                Selection(), chapters.IsVisible && chapters.IsEnabled && chapters.IsChecked == true, report.IsChecked == true);
             if (full && !await ReviewExport(path, options, dialog)) return;
             if (dialog.IsVisible) dialog.Close(options);
         }
@@ -155,7 +165,7 @@ internal sealed partial class MainWindow
         {
             Margin = new Thickness(16), Spacing = 10, Children =
             {
-                estimate, new ScrollViewer { Content = form, MaxHeight = Math.Min(385, ClientSize.Height - 200) },
+                estimate, storage, new ScrollViewer { Content = form, MaxHeight = Math.Min(385, ClientSize.Height - 225) },
                 error, DialogButtons(dialog, "Cancel", start)
             }
         };

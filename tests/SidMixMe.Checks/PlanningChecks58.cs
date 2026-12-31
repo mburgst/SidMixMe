@@ -72,11 +72,21 @@ internal static class PlanningChecks58
             clip.Analysis = scan with { Sections = new([section]) };
         }
         var crowded = AutoMix.Rate(pair, smooth);
+        var spans = OverlapFit.Inspect(pair.From, pair.To);
+        check("the conflict strip separates simultaneous lead and bass clashes from quiet edges",
+            spans.Any(s => s.Risk == HandoverRisk.Clash) && spans[0].Risk == HandoverRisk.Clear &&
+            spans[0].From == pair.To.Start && spans.Zip(spans.Skip(1)).All(s => s.First.To == s.Second.From));
+        pair.To.Tracks[0].Mute = true;
+        check("muting only the incoming bass leaves a lead warning",
+            OverlapFit.Inspect(pair.From, pair.To).Any(s => s.Risk == HandoverRisk.Melody));
+        pair.To.Tracks[0].Mute = false;
         var choices = TransitionChoice.Compare(overlap, pair, smooth);
         check("the assistant explains competing leads and bass lines and offers a better voice swap",
             crowded.Reason.Contains("competing leads") && crowded.Reason.Contains("overlapping bass")
             && crowded.Score < fit.Score && choices.Any(c => c.Name == "Melody Swap" && c.Rating.Score > crowded.Score));
         pair.To.Tracks[1].Mute = true;
+        check("a muted incoming lead leaves only the bass warning",
+            OverlapFit.Inspect(pair.From, pair.To).Any(s => s.Risk == HandoverRisk.Bass));
         check("muting the incoming lead removes its conflict", AutoMix.Rate(pair, smooth).Score > crowded.Score);
         var details = pair.From.Analysis!;
         var bad = details.Sections!.Items[0] with { Bpm = 99, FirstBeat = 0.2, Key = "F#", Energy = 0 };

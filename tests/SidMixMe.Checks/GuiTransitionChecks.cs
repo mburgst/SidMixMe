@@ -57,6 +57,35 @@ internal static partial class GuiChecks
         Activate(editor, "Suggest");
         Activate(editor, "Reset points");
         var upper = Part<TransitionWave>(editor, "OutgoingWave");
+        var interval = Part<ComboBox>(editor, "CompareInterval");
+        interval.SelectedIndex = 0;
+        Check("two through thirty-two bar A/B intervals fit beside the preview controls",
+            interval.ItemCount == 5 && Inside(interval, editor) && Inside(Part<CheckBox>(editor, "AutoCompare"), editor));
+        var regions = Part<ComboBox>(editor, "HandoverRegions");
+        Check("transition estimates include a keyboard-accessible span list",
+            upper.Spans.Count > 0 && regions.ItemCount == upper.Spans.Count + 1 && Inside(regions, editor));
+        if (upper.Spans.Count > 0)
+        {
+            if (!_setlist)
+            {
+                var span = upper.Spans[0];
+                double middle = upper.ScreenX((span.From + span.To) * 0.5);
+                var point = upper.TranslatePoint(new Point(middle, upper.Bounds.Height - 3), editor)!.Value;
+                editor.MouseMove(point);
+                editor.MouseDown(point, MouseButton.Left);
+                editor.MouseUp(point, MouseButton.Left);
+            }
+            else regions.SelectedIndex = 1;
+            Wait(0.1);
+            var correction = Part<ComboBox>(editor, "HandoverFix");
+            Check("auditioning a marked region offers private corrections at compact size",
+                regions.SelectedIndex > 0 && Inside(correction, editor) && correction.ItemCount == 6 &&
+                (_setlist || document.Monitor.IsLooping));
+            Picture("510-conflicts", editor);
+            correction.SelectedItem = "Melody swap";
+            Check("a proposed correction edits B without changing the mix", voices.SelectedIndex == (int)VoiceTransition.MelodySwap &&
+                document.Snapshot == before && document.Revision == revision);
+        }
         decimal? prior = oldPoint.Value;
         var grab = upper.TranslatePoint(new Point(upper.Bounds.Width * 0.21, 10), editor)!.Value;
         editor.MouseMove(grab);

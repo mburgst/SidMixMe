@@ -7,21 +7,41 @@ namespace SidMixMe.Gui;
 /// <summary>Audition a private arrangement. Only prepare clips intersecting the requested loop.</summary>
 internal sealed class DraftLoop : IDisposable
 {
+    internal sealed record Partner(Mix Mix, double From, double To, Clip Incoming, int Bars);
+
+    private sealed class Layer(Mix source, double from, double to, Clip? incoming, BeatClick? click)
+    {
+        // Only this identity travels through the output queue. Holding the
+        // entire layer there would retain a large draft for every fader move.
+        public readonly object Id = new();
+        public readonly Mix Source = source;
+        public readonly Mix Audible = Filter(source, from, to);
+
+        private static Mix Filter(Mix mix, double start, double end)
+        {
+            bool solo = mix.Clips.Any(c => c.Solo);
+            return new() { Gain = mix.Gain,
+                Clips = [.. mix.Clips.Where(c => c.Start < end && MixPlan.EndOf(c) > start && !c.Mute && (!solo || c.Solo))] };
+        }
+        public readonly PlaybackLoop Range = new((long)(from * Player.SampleRate), (long)(to * Player.SampleRate));
+        public readonly ComparePoint? Cue = incoming is null ? null : ComparePoint.For(incoming, to);
+        public readonly BeatClick? Click = click;
+        public StemSet?[] Last = [];
+        public CancellationTokenSource? Meter;
+        public Player.PreviewSlice? Slice;
+    }
+
     private readonly MixDocument _document;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromMilliseconds(250) };
-    private Mix _mix = new();
-    private double _from, _to;
-    private BeatClick? _click;
-    private ComparePoint? _cue;
+    private Layer? _first, _other;
+    private int _bars;
     private bool _match;
-    private CancellationTokenSource? _meter;
-    private long _since;
-    internal bool EightBars => _pass is { } pass && _cue is { BeatFrames: > 0 } cue &&
-        Interlocked.Read(ref pass.Written) - _since >= 32 * cue.BeatFrames && _last.Length > 0;
     private Player.PreviewPass? _pass;
+    internal Mix? HeardMix => _pass?.Audible is not { } heard ? null :
+        _first is { } primary && primary.Id == heard ? primary.Source :
+        _other is { } partner && partner.Id == heard ? partner.Source : null;
     public bool Wrapped => _pass?.Wrapped == true;
     internal bool Ready => _pass is not null;
-    private StemSet?[] _last = [];
     public bool Active => _timer.IsEnabled;
     public Action<string>? Status { get; set; }
 
@@ -32,55 +52,55 @@ internal sealed class DraftLoop : IDisposable
     }
 
     public void Start(Mix mix, double from, double to, BeatClick? click = null)
-        => Begin(mix, from, to, click, null, false);
+        => Begin(mix, from, to, click, null, false, null);
 
-    public void Compare(Mix mix, double from, double to, Clip incoming, bool match)
-        => Begin(mix, from, to, null, ComparePoint.For(incoming), match);
+    public void Compare(Mix mix, double from, double to, Clip incoming, bool match, Partner? other = null)
+        => Begin(mix, from, to, null, incoming, match, other);
 
-    private void Begin(Mix mix, double from, double to, BeatClick? click, ComparePoint? cue, bool match)
+    private void Begin(Mix mix, double from, double to, BeatClick? click, Clip? incoming, bool match, Partner? other)
     {
-        _meter?.Cancel();
-        _cue = cue;
+        _first?.Meter?.Cancel();
+        _other?.Meter?.Cancel();
         _match = match;
-        _since = _pass is null ? 0 : Interlocked.Read(ref _pass.Written);
-        _from = Math.Max(0, from);
-        _to = Math.Min(AutoMix.Duration(mix.Clips), to);
-        if (_to - _from < 0.05) { Stop(); Status?.Invoke("This selection is too short to loop."); return; }
-        _mix = new Mix { Gain = mix.Gain, Clips = [.. mix.Clips.Where(c => c.Start < _to && MixPlan.EndOf(c) > _from)] };
-        if (mix.Clips.Any(c => c.Solo)) _mix.Clips.RemoveAll(c => !c.Solo);
-        _mix.Clips.RemoveAll(c => c.Mute);
-        if (_mix.Clips.Count == 0) { Stop(); Status?.Invoke("No audible tune here."); return; }
-        _click = click;
-        _last = [];
-        _document.Stems.HoldPreview(this, _mix.Clips);
+        _bars = other?.Bars ?? 0;
+        from = Math.Max(0, from);
+        to = Math.Min(AutoMix.Duration(mix.Clips), to);
+        if (to - from < 0.05) { Stop(); Status?.Invoke("This selection is too short to loop."); return; }
+        _first = new(mix, from, to, incoming, click);
+        if (_first.Audible.Clips.Count == 0) { Stop(); Status?.Invoke("No audible tune here."); return; }
+        _other = null;
+        if (other != null && _first.Cue is { BeatFrames: > 0 })
+        {
+            double lo = Math.Max(0, other.From), hi = Math.Min(AutoMix.Duration(other.Mix.Clips), other.To);
+            if (hi - lo >= 0.05) _other = new(other.Mix, lo, hi, other.Incoming, null);
+            if (_other?.Cue is not { BeatFrames: > 0 } || _other.Audible.Clips.Count == 0) _other = null;
+        }
+        _document.Stems.HoldPreview(this, _other == null ? _first.Audible.Clips :
+            [.. _first.Audible.Clips, .. _other.Audible.Clips]);
         _document.Stems.Audition(null);
-        _document.Stems.Prioritize(_from, _from, _to);
+        _document.Stems.Prioritize(from, from, to);
         _timer.Start();
         Refresh();
     }
 
     private void Refresh()
     {
+        if (_first is null) return;
         if (_pass?.Error is { } problem)
         {
             Stop();
             Status?.Invoke(problem);
             return;
         }
-        ClipSound[] sounds = [.. _mix.Clips.Select(_document.Stems.Get)];
-        if (sounds.FirstOrDefault(c => c.Error is not null) is { } failed)
+        bool changed = Prepare(_first);
+        if (_first is null) return;
+        if (_other is { } partner) changed |= Prepare(partner);
+        if (_first is null) return;
+        if (_first.Slice == null)
         {
-            Stop();
-            Status?.Invoke(failed.Error!);
-            return;
-        }
-        if (sounds.Any(c => c.Sound is null))
-        {
-            _last = [];
-            if (_cue.HasValue && _pass is not null)
+            if (_first.Cue.HasValue && _pass is not null)
             {
                 Status?.Invoke("Preparing comparison · continuing previous loop…");
-                _since = Interlocked.Read(ref _pass.Written);
                 return;
             }
             if (_pass is not null || _document.Monitor.IsPlaying || _document.Monitor.IsAuditioning)
@@ -89,22 +109,45 @@ internal sealed class DraftLoop : IDisposable
             Status?.Invoke("Preparing preview…");
             return;
         }
-        if (_last.Length == sounds.Length && sounds.Select((s, i) => s.Sound == _last[i]).All(v => v)) return;
-        _last = [.. sounds.Select(s => s.Sound)];
-        int index = 0;
-        var plan = MixPlan.Create(_mix, _ => sounds[index++]);
-        _meter?.Cancel();
-        _pass = _document.Monitor.Preview(_pass, _from, _to, plan, _click, _cue);
-        Status?.Invoke($"Loop  {TimelineView.Clock(_from, true)} – {TimelineView.Clock(_to, true)}");
-        if (_match && sounds.All(s => s.IsFinal)) _ = MatchLevel(plan, _meter = new());
+        if (!changed) return;
+        Publish();
+        var range = _first.Range;
+        Status?.Invoke(_other != null && _other.Slice == null ? "Preparing second loop…" :
+            $"Loop  {TimelineView.Clock(range.Start / (double)Player.SampleRate, true)} – {TimelineView.Clock(range.End / (double)Player.SampleRate, true)}");
     }
 
-    private async Task MatchLevel(MixPlan plan, CancellationTokenSource work)
+    private bool Prepare(Layer layer)
     {
-        // Meter only the local handover, never the entire preceding mix. The
-        // preview uses a private gain, and a pending meter cannot affect a new edit.
-        long start = (long)(_from * Player.SampleRate), end = (long)(_to * Player.SampleRate);
-        if (_cue is { } cue) start = Math.Max(start, cue.Entry - 2 * Player.SampleRate);
+        ClipSound[] sounds = [.. layer.Audible.Clips.Select(_document.Stems.Get)];
+        if (sounds.FirstOrDefault(c => c.Error is not null) is { } failed)
+        {
+            Stop();
+            Status?.Invoke(failed.Error!);
+            return false;
+        }
+        if (sounds.Any(c => c.Sound is null) ||
+            layer.Last.Length == sounds.Length && sounds.Select((s, i) => s.Sound == layer.Last[i]).All(v => v)) return false;
+        layer.Last = [.. sounds.Select(s => s.Sound)];
+        int index = 0;
+        var plan = MixPlan.Create(layer.Audible, _ => sounds[index++]);
+        layer.Slice = new(layer.Range, plan, layer.Click, layer.Cue, layer.Id);
+        layer.Meter?.Cancel();
+        if (_match && sounds.All(s => s.IsFinal)) _ = MatchLevel(layer, plan, layer.Meter = new());
+        return true;
+    }
+
+    private void Publish()
+    {
+        if (_first?.Slice is { } first)
+            _pass = _document.Monitor.Preview(_pass, new(first, _other?.Slice, _bars));
+    }
+
+    private async Task MatchLevel(Layer layer, MixPlan plan, CancellationTokenSource work)
+    {
+        // Meter both private plans independently. Updating their gains retains
+        // the scheduled bar and cannot alter the master or a later comparison.
+        long start = layer.Range.Start, end = layer.Range.End;
+        if (layer.Cue is { } cue) start = Math.Max(start, cue.Entry - 2 * Player.SampleRate);
         end = Math.Min(end, start + 12 * Player.SampleRate);
         try
         {
@@ -122,25 +165,26 @@ internal sealed class DraftLoop : IDisposable
                 }
                 return Math.Clamp(meter.Finish().GainDb(-18), -12, 6);
             }, work.Token);
-            if (work.IsCancellationRequested || !Active || _pass is null) return;
-            var balanced = plan.PreviewGain(Math.Pow(10, db / 20));
-            _document.Monitor.Preview(_pass, _from, _to, balanced, _click, _cue);
+            if (work.IsCancellationRequested || !Active || layer.Slice is null) return;
+            layer.Slice = layer.Slice with { Plan = plan.PreviewGain(Math.Pow(10, db / 20)) };
+            Publish();
             Status?.Invoke($"Preview level {db:+0.0;-0.0;0} dB");
         }
         catch (OperationCanceledException) { }
         catch (Exception e) { if (!work.IsCancellationRequested) Status?.Invoke(e.Message); }
-        finally { if (_meter == work) _meter = null; work.Dispose(); }
+        finally { if (layer.Meter == work) layer.Meter = null; work.Dispose(); }
     }
 
     public void Stop()
     {
         if (!_timer.IsEnabled) return;
-        _meter?.Cancel();
+        _first?.Meter?.Cancel();
+        _other?.Meter?.Cancel();
+        _first = _other = null;
         _timer.Stop();
         _document.Monitor.Stop();
         _pass = null;
         _document.Stems.HoldPreview(this, null);
-        _last = [];
         Status?.Invoke("");
     }
 

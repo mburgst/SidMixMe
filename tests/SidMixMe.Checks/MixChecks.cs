@@ -26,6 +26,7 @@ internal static class MixChecks
             EditingChecks57.Run(Check);
             PatternChecks.Run(Check);
             EditingChecks59.Run(Check);
+            StudioChecks510.Run(Check);
             BridgeRepairChecks.Run(Check);
             Pieces();
             Effects();
@@ -47,6 +48,7 @@ internal static class MixChecks
             File.WriteAllBytes(slower, Tune(beat: true, frames: 28));
             await Blends(stems, beat, slower);
             await Export(stems, tone, Path.Combine(folder, "mix.wav"));
+            VariantChecks510.Run(Check, folder);
         }
         Console.WriteLine(_failures == 0 ? "All checks passed." : $"{_failures} failed.");
         return _failures == 0 ? 0 : 1;

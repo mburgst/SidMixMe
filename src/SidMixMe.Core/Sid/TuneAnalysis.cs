@@ -20,6 +20,9 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
     public double Exit { get; init; }
     /// <summary>Consistency of note onsets with the beat grid, zero to one.</summary>
     public double Confidence { get; init; }
+    // Register-only estimate for browser sorting, using the same weights as
+    // the section map. A library scan need not render or measure the PCM.
+    public double? GridEnergy { get; init; }
     public string? ContentId { get; init; }
     public VoiceRoles? Roles { get; init; }
     public TuneSections? Sections { get; init; }
@@ -93,8 +96,12 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
             pitches[(((int)Math.Round(semitone - tuning) % 12) + 12) % 12] += weight;
 
         (double? bpm, double beat, double confidence) = Grid(onsets);
+        double duration = Math.Max(0.01, recording.Seconds);
+        double capacity = duration * Math.Max(1, voices);
         return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3))
         {
+            GridEnergy = Math.Clamp(0.55 * Math.Min(1, strikes.Sum() / (4 * capacity))
+                + 0.35 * Math.Min(1, played.Sum() / capacity) + 0.1 * Math.Min(1, noise.Sum() / (4 * duration)), 0, 1),
             Confidence = confidence, Roles = DetectRoles(noise, strikes, played, pitch)
         };
     }

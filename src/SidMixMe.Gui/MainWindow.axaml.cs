@@ -37,7 +37,8 @@ internal sealed partial class MainWindow : Window
     private double _cursor, _peak;
     private string? _rowsFor;
     private CancellationTokenSource? _export;
-    private (PointerPressedEventArgs Press, Point At, object? Item, string[] Selected)? _dragStart;
+    private (PointerPressedEventArgs Press, Point At, object? Item, string[] Selected, TuneItem[] Tunes)? _dragStart;
+    private TuneItem[]? _draggedTunes;
 
     public MainWindow() : this(null) { }
 
@@ -148,6 +149,12 @@ internal sealed partial class MainWindow : Window
         FitButton.Click += (_, _) => Timeline.ZoomToFit();
         NewButton.Click += async (_, _) => await New();
         HelpButton.Click += (_, _) => _ = new HelpWindow(ClientSize).ShowDialog(this);
+        HelpButton.PointerPressed += (_, e) =>
+        {
+            if (!e.GetCurrentPoint(HelpButton).Properties.IsRightButtonPressed) return;
+            e.Handled = true;
+            ShowCommands();
+        };
         OpenButton.Click += async (_, _) => await Open();
         SaveButton.Click += async (_, _) => await Save(false);
         ExportButton.Click += async (_, _) =>
@@ -288,6 +295,9 @@ internal sealed partial class MainWindow : Window
         bool browsing = SearchBox.IsKeyboardFocusWithin || TuneList.IsKeyboardFocusWithin;
         Action? always = e.Key switch
         {
+            Key.K when control && !shift && !alt => ShowCommands,
+            Key.V when control && shift && !alt => ShowVariants,
+            Key.R when control && shift && !alt => () => RecordMoves(_document.Selected, _cursor),
             Key.S when control && !alt => () => _ = Save(shift),
             Key.O when control && shift && !alt => ShowRecent,
             Key.O when control && !alt => () => _ = Open(),
@@ -298,6 +308,8 @@ internal sealed partial class MainWindow : Window
             Key.E when control && !alt => () => _ = Export(),
             Key.N when control && !alt => () => _ = New(),
             Key.F when control && shift && !alt => () => Collections(TuneList.SelectedItem as TuneItem),
+            Key.B when control && shift && !alt => BrowseBatch,
+            Key.A when control && !shift && !alt && TuneList.IsKeyboardFocusWithin => TuneList.Selection.SelectAll,
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
             Key.F1 => () => _ = new HelpWindow(ClientSize).ShowDialog(this),
             Key.Enter when control && browsing => () => AddMarked(straight: shift),
@@ -490,6 +502,8 @@ internal sealed partial class MainWindow : Window
             Item("Cue here, or remove it", () => _document.ToggleCue(clip, at, snap), "C", group: edit);
             Item("A bar begins here", () => _document.SetBar(clip, at, snap), "B", clip.Bpm is not null, edit);
             Item("Automation patterns…", ShowPatterns(clip, at), "Ctrl+Shift+A");
+            Item("Record automation…", () => RecordMoves(clip, at), "Ctrl+Shift+R",
+                !Blend.Protected(_document.Mix).Contains(clip), edit);
             var blend = Group("Transition");
             Item("Blend in from the tune before", () => _document.BlendIn(clip), "X", before is not null, blend);
             Item("Hear the way in", () => Hear(clip), "P", group: blend);
@@ -515,6 +529,8 @@ internal sealed partial class MainWindow : Window
         else
         {
             Item("Whole mix", Timeline.ZoomToFit, "F");
+            Item("Find a command…", ShowCommands, "Ctrl+K");
+            Item("Mix variants…", ShowVariants, "Ctrl+Shift+V");
             Item("Markers & range…", ShowRanges, "Ctrl+Shift+M");
             Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
             Item("Original tempo for all", () => _document.ResetTempo(null), "Shift+R", AllTemposButton.IsEnabled);
@@ -566,7 +582,11 @@ internal sealed partial class MainWindow : Window
             if (e.GetCurrentPoint(TuneList).Properties.IsRightButtonPressed && e.Source is Control { DataContext: TuneItem tune })
                 PickSong(tune);
         };
-        TuneList.SelectionChanged += (_, _) => AddButton.IsEnabled = TuneList.SelectedItem is TuneItem;
+        TuneList.SelectionChanged += (_, _) =>
+        {
+            AddButton.IsEnabled = TuneList.SelectedItem is TuneItem;
+            AddButton.Content = TuneList.Selection.Count > 1 ? $"Add {TuneList.Selection.Count}" : "To setlist";
+        };
         AddButton.IsEnabled = false;
         TuneList.AddHandler(KeyDownEvent, (_, e) =>
         {
@@ -582,7 +602,13 @@ internal sealed partial class MainWindow : Window
         }, RoutingStrategies.Tunnel);
         FittingBox.IsChecked = _settings.FittingFirst;
         FittingBox.IsCheckedChanged += (_, _) => { _settings.FittingFirst = FittingBox.IsChecked == true; Search(); };
-        _document.Facts.Found += _ => _factsGrown = true;
+        _document.Facts.Found += file =>
+        {
+            _observed.Enqueue(file);
+            _factsGrown = true;
+        };
+        Closed += (_, _) => _reconnecting?.Cancel();
+        ReconnectIfNeeded();
         ListenButton.Click += (_, _) => Listen();
         AddButton.Click += (_, _) => AddMarked(straight: false);
         HvscButton.Click += async (_, _) =>
@@ -614,6 +640,7 @@ internal sealed partial class MainWindow : Window
         ShowFolders();
         _browser.Load();
         _document.Relocate();
+        ReconnectIfNeeded(full: true);
         Search();
     }
 
@@ -694,12 +721,14 @@ internal sealed partial class MainWindow : Window
                 ShowFacts(old);
             else
             {
-                var marked = TuneList.SelectedItem as TuneItem;
+                var marked = TuneList.SelectedItems!.OfType<TuneItem>().Select(i => (i.File, i.Song)).ToHashSet();
                 // Nor the keys from whoever is walking through the list.
                 bool walking = TuneList.IsKeyboardFocusWithin;
                 TuneList.ItemsSource = items;
-                TuneList.SelectedItem = items.FirstOrDefault(i => i.File == marked?.File && i.Song == marked?.Song)
-                    ?? items.FirstOrDefault(i => i.File == marked?.File);
+                foreach (var (index, item) in items.Index())
+                    if (marked.Contains((item.File, item.Song))) TuneList.Selection.Select(index);
+                if (TuneList.SelectedItem is null && marked.Count == 1)
+                    TuneList.SelectedItem = items.FirstOrDefault(i => i.File == marked.First().File);
                 if (moved && items.Count > 0) TuneList.ScrollIntoView(0);
                 if (walking && items.Count > 0)
                     FocusMarked();
@@ -728,16 +757,21 @@ internal sealed partial class MainWindow : Window
         _fitsFor = $"{bpm:F1} {key}";
         var used = _document.Mix.Tunes.Select(c => c.File).ToHashSet();
         var favourites = _settings.Favourites.ToHashSet();
+        var index = _settings.Catalogue.Snapshot();
         foreach (TuneItem item in items)
         {
             item.ShowFlags(favourites.Contains(item.File), used.Contains(item.File), item.FixedSong ?? _settings.Songs.GetValueOrDefault(item.File));
             item.Show(_document.Facts.Get(item.File, item.Song), bpm, key);
+            item.ShowDetails(index.Card(item.File, item.Song, _document.Facts.Content(item.File)),
+                _document.Facts.Energy(item.File, item.Song));
         }
     }
 
     /// <summary>Twice a second, when something is new.</summary>
     private void RefreshFacts()
     {
+        while (_observed.TryDequeue(out var path))
+            if (_document.Facts.Content(path) is { } content) _settings.Catalogue.Observe(path, content);
         MoreFacts.IsEnabled = !_document.Facts.BrowserBusy && _finding == 0;
         if (TuneList.ItemsSource is not List<TuneItem> items)
             return;
@@ -753,7 +787,7 @@ internal sealed partial class MainWindow : Window
         bool grown = _factsGrown;
         _factsGrown = false;
         ShowFacts(items);
-        if ((grown && _settings.Library.HasMusic) ||
+        if ((grown && (_settings.Library.HasMusic || _settings.Library.HasCards || _settings.BrowserOrder is BrowserOrder.BPM or BrowserOrder.Key or BrowserOrder.Energy)) ||
             (_settings.FittingFirst && (grown || before != _fitsFor) && !items.Zip(items.Skip(1)).All(p => p.First.Rank <= p.Second.Rank)))
             Search(true, _page);
     }
@@ -763,6 +797,8 @@ internal sealed partial class MainWindow : Window
     {
         if (TuneList.SelectedItem is not TuneItem tune)
             Say("Mark a tune in the list first.");
+        else if (TuneList.Selection.Count > 1)
+            AddMany(MarkedSongs(), straight);
         else if (straight)
             AddTune(tune.File, null, null);
         else
@@ -801,7 +837,7 @@ internal sealed partial class MainWindow : Window
             // BPM results can replace the row containers between press and
             // movement. Hold the original item and selection, not the live row.
             _dragStart = (e, e.GetPosition(this), (e.Source as Control)?.DataContext,
-                list == SetlistBox ? MarkedIds() : []);
+                list == SetlistBox ? MarkedIds() : [], list == TuneList ? MarkedSongs() : []);
         }, RoutingStrategies.Tunnel);
         list.AddHandler(PointerReleasedEvent, (_, _) => _dragStart = null, RoutingStrategies.Tunnel);
         list.AddHandler(PointerMovedEvent, async (_, e) =>
@@ -814,7 +850,10 @@ internal sealed partial class MainWindow : Window
             var data = new DataTransfer();
             switch (start.Item)
             {
-                case TuneItem tune: data.Add(DataTransferItem.Create(TuneFormat, tune.File)); break;
+                case TuneItem tune:
+                    data.Add(DataTransferItem.Create(TuneFormat, tune.File));
+                    _draggedTunes = start.Tunes.Contains(tune) ? start.Tunes : null;
+                    break;
                 case SetlistRow row:
                     var ids = start.Selected.Contains(row.Id) ? start.Selected : [row.Id];
                     data.Add(DataTransferItem.Create(SetlistFormat, System.Text.Json.JsonSerializer.Serialize(ids)));
@@ -822,8 +861,8 @@ internal sealed partial class MainWindow : Window
                 default: return;
             }
             _dragStart = null;
-            await StartDrag(start.Press, data);
-            Timeline.ShowDrop(null);
+            try { await StartDrag(start.Press, data); }
+            finally { _draggedTunes = null; Timeline.ShowDrop(null); }
         }, RoutingStrategies.Tunnel);
     }
 
@@ -849,7 +888,9 @@ internal sealed partial class MainWindow : Window
             (double start, int lane) = Timeline.DropPlace(at);
             if (e.DataTransfer.TryGetValue(TuneFormat) is { } tune)
             {
-                if (over) AddTune(tune, start, lane);
+                if (_draggedTunes is { Length: > 1 } group && (over || OverSetlist(e)))
+                    AddMany(group, over, over ? null : SetlistPlace(e), start, lane);
+                else if (over) AddTune(tune, start, lane);
                 else if (OverSetlist(e)) AddToSetlist(tune, SetlistPlace(e));
                 return;
             }
@@ -1241,7 +1282,7 @@ internal sealed partial class MainWindow : Window
 
     private async Task Export()
     {
-        if (_export is not null || !_document.Mix.Tunes.Any())
+        if (_export is not null || !_document.Mix.ProjectTunes.Any())
         {
             Say(_export is null ? "Add tunes to the setlist or timeline before exporting." : "Something else is still running.");
             return;
@@ -1273,16 +1314,15 @@ internal sealed partial class MainWindow : Window
         if (ProjectPackage.IsPackage(path)) await ExportProject(path);
         else if (await ConfirmTimelineExport() && await ChooseExport(path) is { } options && await ReviewExport(path, options))
         {
-            try
+            AudioExportJob? job = null;
+            await FileWork("Checking export destination", async (_, token) =>
             {
-                var job = AudioQueue.Enqueue(path, _document.Snapshot, options);
-                NotifyExport(job);
-                ShowQueue();
-            }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                Say($"Could not queue the export. {ex.Message}");
-            }
+                job = await AudioQueue.EnqueueAsync(path, _document.Snapshot, options, token);
+                return null;
+            });
+            if (job is null || _closing) return;
+            NotifyExport(job);
+            ShowQueue();
         }
     }
 

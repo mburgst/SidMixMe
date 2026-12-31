@@ -17,7 +17,8 @@ internal sealed partial class TransitionWindow : Window
     private readonly MixDocument _document;
     private readonly DraftLoop _session;
     private readonly CheckBox _balance = new() { Content = "Match level", Name = "MatchPreviewLevel" };
-    private readonly CheckBox _alternate = new() { Content = "A/B 8 bars", Name = "AutoCompare" };
+    private readonly CheckBox _alternate = new() { Content = "A/B", Name = "AutoCompare" };
+    private readonly ComboBox _interval = Interval("CompareInterval");
     private readonly TransitionInfo _pair;
     private readonly Mix _original;
     private readonly int _fromIndex, _toIndex;
@@ -52,6 +53,10 @@ internal sealed partial class TransitionWindow : Window
         Text = text, VerticalAlignment = VerticalAlignment.Center, TextTrimming = TextTrimming.CharacterEllipsis
     };
     private static ComboBox Choice(string name) => new() { Name = name, HorizontalAlignment = HorizontalAlignment.Stretch };
+    internal static ComboBox Interval(string name) => new()
+    {
+        Name = name, Width = 99, ItemsSource = new[] { "2 bars", "4 bars", "8 bars", "16 bars", "32 bars" }, SelectedIndex = 2
+    };
     internal static string ShapeName(TransitionShape shape) => shape switch
     {
         TransitionShape.EchoOut => "Echo Out",
@@ -85,7 +90,7 @@ internal sealed partial class TransitionWindow : Window
         var second = Colours.OfClip(document.Mix, pair.To);
         _outTitle.Foreground = first.Title;
         _inTitle.Foreground = second.Title;
-        double height = available.Height < 550 ? 40 : 64;
+        double height = available.Height < 550 ? 36 : 58;
         _upper = new TransitionWave(first, false) { Height = height, Name = "OutgoingWave" };
         _lower = new TransitionWave(second, true) { Height = height, Name = "IncomingWave" };
         _head = new Border { Background = Brushes.White, Width = 1, HorizontalAlignment = HorizontalAlignment.Left,
@@ -128,15 +133,16 @@ internal sealed partial class TransitionWindow : Window
         };
         var header = new StackPanel
         {
-            Spacing = 6, Children = { waves, Row("*,Auto", _summary, _times) }
+            Spacing = 6, Children = { waves, Row("Auto,Auto,*,Auto", _regions, _correction, _summary, _times) }
         };
         var scroll = new ScrollViewer
         {
             Content = settings, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, [Grid.RowProperty] = 1
         };
-        ToolTip.SetTip(_alternate, "Alternate between A and B every eight bars when tempo is known.");
+        ToolTip.SetTip(_alternate, "Alternate automatically on a downbeat when both grids are available.");
         ToolTip.SetTip(_balance, "Match preview levels after rendering. The exported gain is unchanged.");
-        var actions = Row("Auto,Auto,Auto,Auto,Auto,*,Auto,Auto", _play, _a, _b, _balance, _alternate, new Border(), _apply, cancel);
+        var actions = Row("Auto,Auto,Auto,Auto,Auto,Auto,*,Auto,Auto", _play, _a, _b, _balance, _alternate, _interval, new Border(), _apply, cancel);
+        actions.ColumnSpacing = 7;
         Grid.SetRow(actions, 2);
         Content = new Grid
         {
@@ -164,6 +170,9 @@ internal sealed partial class TransitionWindow : Window
         _a.Click += (_, _) => ShowVersion(original: true);
         _b.Click += (_, _) => ShowVersion(original: false);
         _balance.IsCheckedChanged += (_, _) => ShowVersion(_compare);
+        _alternate.IsCheckedChanged += (_, _) => ShowVersion(_compare);
+        _interval.SelectionChanged += (_, _) => { if (_interval.SelectedIndex >= 0) ShowVersion(_compare); };
+        WireConflicts();
         _play.Click += (_, _) => Toggle();
         cancel.Click += (_, _) => Close();
         _apply.Click += (_, _) => Apply();
@@ -188,8 +197,9 @@ internal sealed partial class TransitionWindow : Window
         _timer.Tick += (_, _) =>
         {
             _head.IsVisible = _document.Monitor.IsLooping;
-            if (_playing && _draft is not null && _alternate.IsChecked == true && _session.EightBars)
-                ShowVersion(!_compare);
+            if (_playing && _draft is not null && _alternate.IsChecked == true && _session.HeardMix is { } heard &&
+                Active != heard && (heard == _original || heard == _draft))
+                ShowVersion(heard == _original, true);
             if (_head.IsVisible && _range.To > _range.From)
                 _position.X = Math.Clamp((_document.Monitor.Position - _range.From) / (_range.To - _range.From), 0, 1) * _upper.Bounds.Width;
         };
@@ -293,7 +303,7 @@ internal sealed partial class TransitionWindow : Window
 
     private Mix Active => _compare || _draft is null ? _original : _draft;
 
-    private void ShowVersion(bool original)
+    private void ShowVersion(bool original, bool following = false)
     {
         _compare = original;
         _a.Classes.Set("accent", original);
@@ -307,9 +317,31 @@ internal sealed partial class TransitionWindow : Window
         _summary.Foreground = Brush.Parse((original ? _pair.HasIssue : incoming.FadeIn?.Timed is { Cause: not FadeCause.ByChoice })
             ? Colours.Warning : Colours.Text);
         ToolTip.SetTip(_summary, _summary.Text);
+        ShowConflicts();
         RefreshAudio();
-        _alternate.IsEnabled = _draft is not null && ComparePoint.For(incoming).BeatFrames > 0;
-        if (_playing) _session.Compare(Active, _range.From, _range.To, incoming, _balance.IsChecked == true);
+        _alternate.IsEnabled = _draft is not null && ComparePoint.For(_original.Clips[_toIndex]).BeatFrames > 0 &&
+            ComparePoint.For(_draft.Clips[_toIndex]).BeatFrames > 0;
+        if (_playing && !following) Listen();
+    }
+
+    private void Listen()
+    {
+        DraftLoop.Partner? partner = null;
+        var (from, to) = _range;
+        if (_regions.SelectedIndex > 0)
+        {
+            var span = _spans[_regions.SelectedIndex - 1];
+            from = Math.Max(from, span.From - 1);
+            to = Math.Min(to, span.To + 1);
+        }
+        else if (_draft is not null && _alternate.IsEnabled && _alternate.IsChecked == true)
+        {
+            var other = _compare ? _draft : _original;
+            var incoming = other.Clips[_toIndex];
+            var range = MainWindow.PreviewRange(incoming);
+            partner = new(other, range.From, range.To, incoming, 2 << _interval.SelectedIndex);
+        }
+        _session.Compare(Active, from, to, Active.Clips[_toIndex], _balance.IsChecked == true, partner);
     }
 
     private void RefreshAudio()
@@ -337,7 +369,7 @@ internal sealed partial class TransitionWindow : Window
         _play.Content = "Stop";
         _timer.Start();
         RefreshAudio();
-        _session.Compare(Active, _range.From, _range.To, Active.Clips[_toIndex], _balance.IsChecked == true);
+        Listen();
     }
 
     private void Stopped(string? error) => Dispatcher.UIThread.Post(() =>

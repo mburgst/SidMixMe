@@ -1,0 +1,89 @@
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.VisualTree;
+using SidMixMe.Gui;
+using SidMixMe.Mixing;
+
+internal static partial class GuiChecks
+{
+    private static void StudioFeatures(TimelineView timeline, MixDocument document)
+    {
+        static T Part<T>(Window window, string name) where T : Control =>
+            window.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+        const RawInputModifiers both = RawInputModifiers.Control | RawInputModifiers.Shift;
+        var size = _window.ClientSize;
+        string before = document.Snapshot;
+        foreach (var (w, h) in new[] { (1024, 768), (1000, 660), (960, 600) })
+        {
+            _window.Width = w;
+            _window.Height = h;
+            Wait(0.2);
+            var clip = document.Mix.Clips.First(c => !Blend.Protected(document.Mix).Contains(c));
+            document.Select(clip);
+            timeline.Focus();
+            Key(PhysicalKey.K, RawInputModifiers.Control);
+            var commands = Dialog("Find a command");
+            var query = Part<TextBox>(commands, "CommandQuery");
+            query.Text = "mix variants";
+            Wait(0.15);
+            Check($"command search narrows to the intended action at {w} × {h}",
+                Part<ListBox>(commands, "CommandChoices").ItemCount == 1 && Inside(query, commands));
+            if (w == 960)
+            {
+                Activate(commands, "Star");
+                Picture("510-commands", commands);
+            }
+            Activate(commands, "Run");
+            var versions = Dialog("Mix variants");
+            if (w == 960)
+            {
+                Part<TextBox>(versions, "VariantName").Text = "Radio edit";
+                Activate(versions, "Save current");
+                Check("named variant and palette choices persist independently",
+                    document.Mix.Variants is [{ Name: "Radio edit" }] &&
+                    Settings.Load().FavouriteCommands.Contains("Mix variants") &&
+                    Settings.Load().RecentCommands.FirstOrDefault() == "Mix variants");
+                Picture("510-variants", versions);
+                if (!_setlist)
+                {
+                    Activate(versions, "B · Variant");
+                    Check("a variant can play before replacing the working copy", WaitFor(() => document.Monitor.IsLooping, 30));
+                    Activate(versions, "Stop");
+                }
+            }
+            Activate(versions, "Close");
+            Wait(0.1);
+            if (w == 960) document.Undo();
+            Check("closing the comparison preserves the working mix", before == document.Snapshot);
+            document.Select(document.Mix.Clips.First(c => c.Id == clip.Id));
+            timeline.Focus();
+            Key(PhysicalKey.R, both);
+            var recording = Dialog("Record automation");
+            var slider = Part<Slider>(recording, "TakeValue");
+            Check("recorder fits the working area and exposes individual SID voices", Inside(slider, recording) &&
+                Part<ComboBox>(recording, "TakeLane").ItemCount >= 9);
+            if (w != 960) { Activate(recording, "Cancel"); continue; }
+            Part<ComboBox>(recording, "TakeMode").SelectedIndex = (int)RecordMode.Write;
+            Part<ComboBox>(recording, "TakeLane").SelectedIndex = (int)PatternLane.Filter;
+            slider.Value = -40;
+            Picture("510-live", recording);
+            if (_setlist) { Activate(recording, "Cancel"); continue; }
+            Activate(recording, "Record");
+            Check("recording monitors a private pass", WaitFor(() => document.Monitor.IsLooping, 30) && before == document.Snapshot);
+            Wait(0.2);
+            slider.Value = 65;
+            Wait(0.2);
+            Activate(recording, "Stop");
+            Activate(recording, "Apply");
+            Wait(0.1);
+            Check("a live recording becomes an editable filter curve", document.Mix.Clips.First(c => c.Id == clip.Id)
+                .FilterCurve.Points.Any(p => Math.Abs(p.Value - 0.65) < 1e-8));
+            document.Undo();
+            Check("one undo discards the whole live take", document.Snapshot == before);
+        }
+        _window.Width = size.Width;
+        _window.Height = size.Height;
+        Wait(0.2);
+    }
+}

@@ -134,6 +134,25 @@ public sealed class MixPlan
                 Piece[] pieces = sound.IsExact || settings.Loop is null
                     ? common
                     : Arrangement.Of(clip, settings.Loop);
+                // A time-adjusted SID render already incorporates the loop in
+                // its register log. Retain the seam locations for optional smoothing.
+                if (sound.IsExact && (settings.Loop?.CrossfadeMs is > 0 || clip.Loop?.CrossfadeMs is > 0))
+                {
+                    double segmentStart = 0;
+                    int fadeMs = 0;
+                    var cuts = new List<Piece>();
+                    foreach (var piece in Arrangement.Of(clip, settings.Loop).Skip(1))
+                    {
+                        double boundary = time.ToHeard(piece.From);
+                        if (boundary >= sound.Sound.Seconds) break;
+                        if (boundary <= segmentStart) continue;
+                        cuts.Add(new(segmentStart, boundary, segmentStart) { CrossfadeMs = fadeMs });
+                        segmentStart = boundary;
+                        fadeMs = piece.CrossfadeMs ?? 0;
+                    }
+                    cuts.Add(new(segmentStart, sound.Sound.Seconds, segmentStart) { CrossfadeMs = fadeMs });
+                    pieces = [.. cuts];
+                }
                 tracks[i] = new TrackPlan(i, audible, settings, pieces, left, right, follows ? [first, first + 1, first + 2] : null);
             }
             // Tap the outgoing tune after its fader and effects. Work in heard time,

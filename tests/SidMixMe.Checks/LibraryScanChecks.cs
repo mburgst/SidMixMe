@@ -70,5 +70,6 @@ internal static class LibraryScanChecks
         more.Includes(new(unknown, "Many songs", "", ""), null);
         check("a measured or attempted song does not mask a pending sibling",
             more.Pending.SequenceEqual([(unknown, 2)]));
+        PersonalLibraryChecks.Run(check, root, file, again, browser);
     }
 }

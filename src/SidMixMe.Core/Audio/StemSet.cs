@@ -15,6 +15,7 @@ public sealed unsafe class StemSet
 {
     public const int PeaksPerSecond = 100;
     private const int Magic = 0x32585353;   // "SSX2"
+    private const int WithOverview = 0x33585353; // SSX3 appends the peak pyramid and its checksum
     private const int HeaderBytes = 64;
 
     private readonly MemoryMappedViewAccessor? _view;
@@ -113,8 +114,8 @@ public sealed unsafe class StemSet
         return (short)Math.Min(peak, short.MaxValue);
     }
 
-    // Include the timing header and each track in order. Workers verify the
-    // same mapped samples they already visit when generating the overview.
+    // Include the timing header and each track in order. The preview has its
+    // own digest tied to this header, and cannot be used as audio.
     private static byte[] Digest(ReadOnlySpan<byte> header, byte[][] tracks)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -123,48 +124,123 @@ public sealed unsafe class StemSet
         return hash.GetHashAndReset();
     }
 
-    private StemSet(string path, StemData? justWritten = null)
+    private static int LevelSamples(int count)
+    {
+        int total = count;
+        while (count >= 16) total += count /= 8;
+        return total;
+    }
+
+    private static short[][][] BuildOverview(int tracks, int frames, double seconds, Func<int, TrackRead> readTrack)
+    {
+        var result = new short[tracks][][];
+        for (int track = 0; track < tracks; track++)
+        {
+            using var read = readTrack(track);
+            var peaks = new short[(int)Math.Ceiling(seconds * PeaksPerSecond)];
+            for (int i = 0; i < peaks.Length; i++)
+            {
+                int from = (int)((long)i * frames / peaks.Length), to = (int)((i + 1L) * frames / peaks.Length);
+                peaks[i] = PeakOf(read.Samples[from..to]);
+            }
+            result[track] = Levels(peaks);
+        }
+        return result;
+    }
+
+    private static void WriteOverview(Stream file, byte[] header, short[][][] levels)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(header);
+        foreach (var track in levels)
+        foreach (var level in track)
+        {
+            var bytes = MemoryMarshal.AsBytes(level.AsSpan());
+            hash.AppendData(bytes);
+            file.Write(bytes);
+        }
+        file.Write(hash.GetHashAndReset());
+    }
+
+    private short[][][] ReadOverview(Stream file, ReadOnlySpan<byte> header, int count)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(header);
+        var result = new short[TrackCount][][];
+        for (int track = 0; track < TrackCount; track++)
+        {
+            var levels = new List<short[]>();
+            for (int n = count; ; n /= 8)
+            {
+                short[] level = new short[n];
+                var bytes = MemoryMarshal.AsBytes(level.AsSpan());
+                file.ReadExactly(bytes);
+                hash.AppendData(bytes);
+                levels.Add(level);
+                if (n < 16) break;
+            }
+            result[track] = [.. levels];
+        }
+        Span<byte> expected = stackalloc byte[32];
+        file.ReadExactly(expected);
+        if (!hash.GetHashAndReset().AsSpan().SequenceEqual(expected))
+            throw new InvalidDataException("Cached waveform checksum mismatch.");
+        return result;
+    }
+
+    internal bool DisplayOnly => _view is null && _live is null;
+
+    private StemSet(FileStream file, bool displayOnly = false, short[][][]? justWritten = null)
     {
         // Validate before mapping: a bad entry must not stay locked when the
         // renderer replaces it. Use the same handle for the header and the map.
-        using FileStream file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
         Span<byte> header = stackalloc byte[HeaderBytes];
         file.ReadExactly(header);
-        if (BitConverter.ToInt32(header) != Magic)
+        int version = BitConverter.ToInt32(header);
+        if (version != WithOverview && (displayOnly || version != Magic))
             throw new InvalidDataException("Damaged cache file.");
         TrackCount = BitConverter.ToInt32(header[4..]);
         Frames = BitConverter.ToInt32(header[8..]);
         int samples = BitConverter.ToInt32(header[12..]);
         Seconds = BitConverter.ToDouble(header[16..]);
-        if (TrackCount is not (4 or 8 or 12) || Frames <= 0 || !(Seconds > 0 && Seconds * PeaksPerSecond <= Frames)
-            || file.Length != HeaderBytes + (long)TrackCount * Frames * 2)
+        if (TrackCount is not (4 or 8 or 12) || Frames <= 0 || !(Seconds > 0 && Seconds * PeaksPerSecond <= Math.Min(Frames, 16_000_000)))
             throw new InvalidDataException("Damaged cache file.");
+        int count = (int)Math.Ceiling(Seconds * PeaksPerSecond);
+        long pcmEnd = HeaderBytes + (long)TrackCount * Frames * 2;
+        long tail = version == WithOverview ? 32 + 2L * TrackCount * LevelSamples(count) : 0;
+        if (file.Length != pcmEnd + tail) throw new InvalidDataException("Damaged cache length.");
         HasSamples = [.. Enumerable.Range(0, TrackCount / 4).Select(chip => (samples >> chip & 1) != 0)];
+        if (version == WithOverview)
+        {
+            file.Position = pcmEnd;
+            _overview = justWritten ?? ReadOverview(file, header, count);
+            Peaks = [.. _overview.Select(levels => levels[0])];
+            if (displayOnly) return;
+        }
         using var map = MemoryMappedFile.CreateFromFile(file, null, 0, MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
         _view = map.CreateViewAccessor(0, 0, MemoryMappedFileAccess.Read);
 
-        Peaks = new short[TrackCount][];
-        _overview = new short[TrackCount][][];
-        var digests = justWritten is null ? new byte[TrackCount][] : null;
-        Parallel.For(0, TrackCount, track =>
+        try
         {
-            // After a render the PCM is still in RAM. Don't fault every page of the new map in too.
-            using TrackRead read = justWritten is null ? ReadTrack(track) : new TrackRead(justWritten.Tracks[track].AsSpan(0, Frames));
-            ReadOnlySpan<short> all = read.Samples;
-            if (digests != null) digests[track] = SHA256.HashData(MemoryMarshal.AsBytes(all));
-            var peaks = new short[(int)Math.Ceiling(Seconds * PeaksPerSecond)];
-            for (int i = 0; i < peaks.Length; i++)
+            if (justWritten is null)
             {
-                int from = (int)((long)i * Frames / peaks.Length), to = (int)((i + 1L) * Frames / peaks.Length);
-                peaks[i] = PeakOf(all[from..to]);
+                // Bounded by the two render workers. Never fan out per oscillator.
+                var digests = new byte[TrackCount][];
+                for (int track = 0; track < TrackCount; track++)
+                {
+                    using var read = ReadTrack(track);
+                    digests[track] = SHA256.HashData(MemoryMarshal.AsBytes(read.Samples));
+                }
+                if (!Digest(header, digests).AsSpan().SequenceEqual(header[24..56]))
+                    throw new InvalidDataException("Cached track checksum mismatch.");
             }
-            Peaks[track] = peaks;
-            _overview[track] = Levels(peaks);
-        });
-        if (digests != null && !Digest(header, digests).AsSpan().SequenceEqual(header[24..56]))
+            _overview ??= BuildOverview(TrackCount, Frames, Seconds, ReadTrack);
+            Peaks = [.. _overview.Select(levels => levels[0])];
+        }
+        catch
         {
             _view.Dispose();
-            throw new InvalidDataException("Cached track checksum mismatch.");
+            throw;
         }
     }
 
@@ -189,6 +265,7 @@ public sealed unsafe class StemSet
 
     internal TrackRead ReadTrack(int track)
     {
+        if (DisplayOnly) throw new InvalidOperationException("A display preview has no verified audio.");
         ArgumentOutOfRangeException.ThrowIfNegative(track);
         ArgumentOutOfRangeException.ThrowIfGreaterThanOrEqual(track, TrackCount);
         return _live is null ? new TrackRead(_view!, track, Frames) : new TrackRead(_live.Tracks[track].AsSpan(0, _live.Ready));
@@ -201,11 +278,17 @@ public sealed unsafe class StemSet
         return _live is null ? read.Samples.ToArray() : read.Samples;
     }
 
-    public static StemSet? TryOpen(string path)
+    public static StemSet? TryOpen(string path) => TryOpen(path, false);
+
+    internal static StemSet? TryOpen(string path, bool displayOnly)
     {
         if (!File.Exists(path))
             return null;
-        try { return new StemSet(path); }
+        try
+        {
+            using var file = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
+            return new StemSet(file, displayOnly);
+        }
         catch (Exception e) when (e is InvalidDataException or IOException or UnauthorizedAccessException) { return null; }
     }
 
@@ -213,12 +296,15 @@ public sealed unsafe class StemSet
     {
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         string temporary = $"{path}.{Guid.NewGuid():N}.tmp";
+        var levels = BuildOverview(data.Tracks.Length, data.Length, data.Seconds, i => new TrackRead(data.Tracks[i].AsSpan(0, data.Length)));
+        StemSet? mapped = null;
+        var file = File.Open(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
         try
         {
-            using (FileStream file = File.Create(temporary))
+            using (file)
             {
                 var header = new byte[HeaderBytes];
-                BitConverter.TryWriteBytes(header, Magic);
+                BitConverter.TryWriteBytes(header, WithOverview);
                 BitConverter.TryWriteBytes(header.AsSpan(4), data.Tracks.Length);
                 BitConverter.TryWriteBytes(header.AsSpan(8), data.Length);
                 BitConverter.TryWriteBytes(header.AsSpan(12), data.HasSamples.Select((has, chip) => has ? 1 << chip : 0).Sum());
@@ -228,13 +314,20 @@ public sealed unsafe class StemSet
                 file.Write(header);
                 foreach (short[] track in data.Tracks)
                     file.Write(MemoryMarshal.AsBytes(track.AsSpan(0, data.Length)));
+                WriteOverview(file, header, levels);
+                // Only trust the in-memory peaks on our own handle. Another
+                // writer can replace the cache path immediately on publication.
+                file.Position = 0;
+                mapped = new StemSet(file, justWritten: levels);
             }
             File.Move(temporary, path, overwrite: true);
+            return mapped;
         }
-        finally
+        catch
         {
+            mapped?._view?.Dispose();
             File.Delete(temporary);
+            throw;
         }
-        return new StemSet(path, data);
     }
 }

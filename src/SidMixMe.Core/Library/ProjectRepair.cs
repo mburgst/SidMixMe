@@ -54,7 +54,7 @@ internal static class ProjectRepair
     internal static List<SourceProblem> Inspect(Mix snapshot, CancellationToken token = default)
     {
         List<SourceProblem> broken = [];
-        foreach (var group in snapshot.Tunes.GroupBy(c => (c.File, c.Md5)))
+        foreach (var group in snapshot.ProjectTunes.GroupBy(c => (c.File, c.Md5)))
         {
             token.ThrowIfCancellationRequested();
             var (file, expected) = group.Key;
@@ -151,7 +151,7 @@ internal static class ProjectRepair
             if (!issue.Accepts(choice) || MixFile.Md5Of(data) != choice.Md5)
                 throw new InvalidDataException($"The file changed. Check {choice.File} again.");
             stems?.Identify(choice.File, data);
-            foreach (var clip in mix.Tunes.Where(c => c.File == issue.File && c.Md5 == issue.Expected))
+            foreach (var clip in mix.ProjectTunes.Where(c => c.File == issue.File && c.Md5 == issue.Expected))
                 links.Add((clip, choice));
         }
         return () =>

@@ -30,7 +30,8 @@ internal sealed partial class MainWindow
         var bridge = new Button { Content = "Find bridge…" };
         var listen = new Button { Content = "Loop", Name = "ChoiceListen" };
         var balance = new CheckBox { Content = "Match level", Name = "ChoiceLevel" };
-        var alternate = new CheckBox { Content = "A/B every 8 bars", Name = "ChoiceAuto" };
+        var alternate = new CheckBox { Content = "A/B", Name = "ChoiceAuto" };
+        var interval = TransitionWindow.Interval("ChoiceInterval");
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(40) };
         var comparison = choices.FirstOrDefault(c => c.Settings is not null);
         var apply = new Button { Content = "Apply", Classes = { "accent" }, IsDefault = true };
@@ -48,6 +49,7 @@ internal sealed partial class MainWindow
             status.Text = text;
             if (!session.Active) listen.Content = "Loop";
         };
+        bool following = false;
         void Show(bool play)
         {
             if (!play) session.Stop();
@@ -67,11 +69,23 @@ internal sealed partial class MainWindow
             listen.IsEnabled = to - from >= 0.05;
             status.Text = $"{TimelineView.Clock(from, true)} – {TimelineView.Clock(to, true)}   ·   Select a row while looping to compare.";
             if (!play || !listen.IsEnabled) { session.Stop(); return; }
-            session.Compare(choice.Draft, from, to, choice.Pair.To, balance.IsChecked == true);
+            if (!following)
+            {
+                DraftLoop.Partner? partner = null;
+                if (alternate.IsEnabled && alternate.IsChecked == true &&
+                    (choice == current ? comparison : current) is { } other)
+                {
+                    var (start, end) = ReviewRange(other.Pair, 4, 4);
+                    partner = new(other.Draft, start, end, other.Pair.To, 2 << interval.SelectedIndex);
+                }
+                session.Compare(choice.Draft, from, to, choice.Pair.To, balance.IsChecked == true, partner);
+            }
             if (session.Active) listen.Content = "Stop";
         }
         list.SelectionChanged += (_, _) => Show(session.Active);
         balance.IsCheckedChanged += (_, _) => Show(session.Active);
+        alternate.IsCheckedChanged += (_, _) => Show(session.Active);
+        interval.SelectionChanged += (_, _) => { if (interval.SelectedIndex >= 0) Show(session.Active); };
         dialog.KeyDown += (_, e) =>
         {
             if (e.KeyModifiers != KeyModifiers.None || e.Key is not (Key.A or Key.B)) return;
@@ -83,8 +97,13 @@ internal sealed partial class MainWindow
         };
         timer.Tick += (_, _) =>
         {
-            if (alternate.IsEnabled && alternate.IsChecked == true && session.EightBars)
-                list.SelectedItem = ReferenceEquals(list.SelectedItem, current) ? comparison : current;
+            if (alternate.IsChecked == true && session.HeardMix is { } mix &&
+                choices.FirstOrDefault(c => c.Draft == mix) is { } heard && !ReferenceEquals(list.SelectedItem, heard))
+            {
+                following = true;
+                try { list.SelectedItem = heard; list.ScrollIntoView(heard); }
+                finally { following = false; }
+            }
         };
         list.DoubleTapped += (_, e) => { if (e.Source is Control { DataContext: TransitionChoice }) Show(true); };
         listen.Click += (_, _) => Show(!session.Active);
@@ -124,7 +143,7 @@ internal sealed partial class MainWindow
                     TextWrapping = TextWrapping.Wrap },
                 list, detail, status,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 14,
-                    Children = { new TextBlock { Text = "A · Current    B · Alternative", VerticalAlignment = VerticalAlignment.Center }, balance, alternate } },
+                    Children = { new TextBlock { Text = "A · Current    B · Alternative", VerticalAlignment = VerticalAlignment.Center }, balance, alternate, interval } },
                 new TextBlock { Text = why, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
                 DialogButtons(dialog, "Cancel", bridge, listen, apply)
             }

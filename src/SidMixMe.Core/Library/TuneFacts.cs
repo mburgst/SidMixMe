@@ -17,7 +17,7 @@ public sealed class TuneFacts : IDisposable
         public readonly int Start = start;
         // Most files contain just one song. Avoid one lock per logical CPU for
         // each of tens of thousands of tune entries.
-        public readonly ConcurrentDictionary<int, TuneFact> Known = new(1, 1);
+        public readonly ConcurrentDictionary<int, (TuneFact? Fact, double? Energy)> Known = new(1, 1);
     }
 
     private sealed record Request(string File, int Song);
@@ -86,9 +86,14 @@ public sealed class TuneFacts : IDisposable
     {
         if (!_songs.TryGetValue(file, out Songs? index)) return null;
         if (song == 0) song = index.Start;
-        var known = index.Known.GetValueOrDefault(song);
+        var known = index.Known.GetValueOrDefault(song).Fact;
         return SavedBpm?.Invoke(index.Content, song) is double bpm ? new(bpm, known?.Key) : known;
     }
+
+    internal string? Content(string file) => _songs.GetValueOrDefault(file)?.Content;
+
+    internal double? Energy(string file, int song) => _songs.TryGetValue(file, out var index)
+        ? index.Known.GetValueOrDefault(song == 0 ? index.Start : song).Energy : null;
 
     // Enumerate only measured songs. Expanding a bridge search must never
     // turn into an implicit scan of all subtunes in the collection.
@@ -185,7 +190,7 @@ public sealed class TuneFacts : IDisposable
         async Task<TuneAnalysis> Publish()
         {
             TuneAnalysis result = length is null
-                ? await _cache.Find(file, grid, FindGrid).ConfigureAwait(false)
+                ? await _cache.Find(file, grid, FindGrid, requireEnergy: provided != null).ConfigureAwait(false)
                 : await _cache.Find(file, new(hash, song, seconds, true, sound), FindFull).ConfigureAwait(false);
             PublishFact(result);
             return result;
@@ -193,7 +198,7 @@ public sealed class TuneFacts : IDisposable
 
         void PublishFact(TuneAnalysis result)
         {
-            var fact = new TuneFact(result.Bpm, result.Key);
+            var fact = (new TuneFact(result.Bpm, result.Key), result.GridEnergy ?? result.Sections?.Items.Average(s => s.Energy));
             if (index.Known.GetValueOrDefault(song) != fact)
             {
                 index.Known[song] = fact;
@@ -225,7 +230,7 @@ public sealed class TuneFacts : IDisposable
             var songs = new Songs(hash, SidFile.Parse(data).StartSong);
             foreach (var item in entry.Items)
                 if (item.Seconds == Math.Min(_length(data, item.Song), TuneAnalysis.GridSeconds))
-                    songs.Known[item.Song] = new(item.Grid.Bpm, item.Grid.Key);
+                    songs.Known[item.Song] = (new(item.Grid.Bpm, item.Grid.Key), item.Grid.GridEnergy);
             if (songs.Known.IsEmpty || !_restore) return;
             if (_songs.TryAdd(entry.File, songs)) Found?.Invoke(entry.File);
             else if (_songs.TryGetValue(entry.File, out var existing) && existing.Content == hash)

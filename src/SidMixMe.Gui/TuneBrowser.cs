@@ -13,6 +13,8 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
     private TuneFact? _fact;
     private double? _bpm;
     private string? _key;
+    private SongCard? _card;
+    private double? _energy;
 
     public string File => file;
     public string Title => title;
@@ -23,7 +25,15 @@ internal sealed class TuneItem(string file, string title, string detail) : ViewM
     public int? FixedSong { get; init; }
     public string Caption => (_used ? "✓ " : "") + (_song > 0 ? $"#{_song} " : "") + title;
     public IBrush Star => _favourite ? Brushes.Gold : Brushes.SlateGray;
-    public string Tip => $"{title}  ·  {detail}\n{file}" + (_used ? "\nAlready in the setlist or timeline" : "") + "\nRight-click to choose a song.";
+    public string Tip => $"{title}  ·  {detail}\n{file}" + (_used ? "\nAlready in the setlist or timeline" : "") +
+        (_card == null ? "" : $"\nRating {_card.Stars}/5  ·  Added {_card.Uses} times  ·  {_card.Tags}".TrimEnd(' ', '·')) +
+        (_energy == null ? "" : $"\nEnergy {_energy:P0}") + "\nRight-click to choose a song. Ctrl+Shift+B for group actions.";
+
+    public void ShowDetails(SongCard? card, double? energy)
+    {
+        Set(ref _card, card, nameof(Tip));
+        Set(ref _energy, energy, nameof(Tip));
+    }
     public void ShowFlags(bool favourite, bool used, int song)
     {
         if (Set(ref _favourite, favourite, nameof(Star))) Raise(nameof(Tip));
@@ -141,7 +151,7 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
     }
 
     /// <summary>May take a moment; call it on a background thread.</summary>
-    public (List<TuneItem> Items, string Status) Find(string query, LibrarySearch? filter = null)
+    public (List<TuneItem> Items, string Status) Find(string query, LibrarySearch? filter = null, bool allPages = false)
     {
         HvscSearch? hvsc;
         TuneIndex[] folders;
@@ -163,7 +173,9 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         }
         const int size = LibrarySearch.PageSize;
         int page = filter?.Page ?? 0;
-        var matches = new TuneIndex.Matches(query, (page + 1) * size, filter is { Criteria.HasFilter: true } ? filter.Includes : null);
+        bool global = allPages || filter is { Order: not BrowserOrder.Relevance } or { Criteria.HasCards: true };
+        var matches = new TuneIndex.Matches(query, global ? int.MaxValue : (page + 1) * size,
+            filter is { Criteria.HasFilter: true } ? filter.Includes : null);
         TuneIndex? collection = hvsc?.Index;
         void Search(bool guess)
         {
@@ -196,17 +208,24 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             if (matches.Total > 0) notes.Add("similar spellings");
         }
         page = Math.Clamp(page, 0, Math.Max(0, matches.Total - 1) / size);
-        if (filter != null) (filter.Page, filter.Total) = (page, matches.Total);
         List<TuneItem> items = [];
-        foreach ((FoundTune tune, string? root) in matches.Shown.Skip(page * size).Take(size))
+        foreach ((FoundTune tune, string? root) in global ? matches.Shown : matches.Shown.Skip(page * size).Take(size))
         {
             string path = LibrarySearch.FullPath(tune, root);
             if (filter?.Matches.TryGetValue(path, out var songs) == true)
                 foreach (int song in songs) items.Add(Item(tune, path, song));
             else items.Add(Item(tune, path));
         }
-        string count = matches.Total == 1 ? "1 tune" : $"{matches.Total:N0} tunes";
-        if (matches.Total > size) count += $", {page * size + 1:N0}–{page * size + items.Count:N0} shown";
+        int total = global ? items.Count : matches.Total;
+        if (global)
+        {
+            page = Math.Clamp(page, 0, Math.Max(0, total - 1) / size);
+            if (filter is { Order: not BrowserOrder.Relevance }) items = filter.Sorted(items);
+            if (!allPages) items = [.. items.Skip(page * size).Take(size)];
+        }
+        if (filter != null) (filter.Page, filter.Total) = (page, total);
+        string count = total == 1 ? "1 tune" : $"{total:N0} tunes";
+        if (total > size && !allPages) count += $", {page * size + 1:N0}–{page * size + items.Count:N0} shown";
         if (filter?.Unknown > 0) notes.Add($"{filter.Unknown} without analysis");
         return (items, notes.Count == 0 ? count : $"{count} ({string.Join(", ", notes)})");
     }

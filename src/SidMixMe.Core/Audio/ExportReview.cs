@@ -46,6 +46,7 @@ internal static class ExportReview
             yield return Path.ChangeExtension(main, ext);
         if (options.Cue) yield return Path.ChangeExtension(main, ".cue");
         if (options.Tracklist) yield return Path.ChangeExtension(main, ".txt");
+        if (options.Report) yield return Path.ChangeExtension(main, ".report.json");
         if (options.Separate)
             yield return Path.Combine(Path.GetDirectoryName(main)!, Path.GetFileNameWithoutExtension(main) + " tracks");
     }

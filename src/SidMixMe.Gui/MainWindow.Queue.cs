@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
@@ -73,6 +74,7 @@ internal sealed partial class MainWindow
         var clear = new Button { Content = "Clear finished" };
         var restore = new Button { Content = "Restore all" };
         var another = new Button { Content = "Add export…" };
+        var saveAs = new Button { Content = "Retry as…", Name = "RetryAs" };
         var explanation = new TextBlock { TextWrapping = TextWrapping.Wrap };
         var states = new List<TextBlock>();
         AudioExportJob? audit = null;
@@ -90,11 +92,12 @@ internal sealed partial class MainWindow
             }
             var status = Current()?.Status;
             restore.IsVisible = jobs.Any(j => j.Status.State == ExportState.Interrupted);
+            saveAs.IsVisible = status?.State is ExportState.Interrupted or ExportState.Failed or ExportState.Cancelled;
             explanation.Text = AudioQueue.Warning ?? (restore.IsVisible
                 ? "Restore reuses verified audio checkpoints. Completed formats are checked before reuse. Discard removes recovery data."
                 : "Closing keeps the queue running. Save queue and quit keeps audio checkpoints. Cancel removes partial audio.");
             clear.IsEnabled = jobs.Any(j => !j.Status.Pending && j.Status.State != ExportState.Interrupted);
-            another.IsEnabled = _document.Mix.Tunes.Any() && _export is null;
+            another.IsEnabled = _document.Mix.ProjectTunes.Any() && _export is null;
             pause.IsEnabled = status is not null && (status.State != ExportState.Complete || !checking && Current()!.CanVerify);
             pause.Content = status?.State switch
             {
@@ -185,6 +188,32 @@ internal sealed partial class MainWindow
             else { Current()?.Cancel(); Refresh(); }
         };
         clear.Click += (_, _) => { AudioQueue.ClearFinished(); Reload(); };
+        saveAs.Click += async (_, _) =>
+        {
+            if (Current() is not { } job) return;
+            string ending = Path.GetExtension(job.Path).ToLowerInvariant();
+            try
+            {
+                var picked = await dialog.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+                {
+                    Title = "Retry with an unused filename", DefaultExtension = ending[1..],
+                    SuggestedFileName = Path.GetFileNameWithoutExtension(job.Path) + " (2)" + ending,
+                    FileTypeChoices = [ExportFiles.First(e => e.Ending == ending).Type]
+                });
+                if (!dialog.IsVisible || picked?.TryGetLocalPath() is not string path) return;
+                if (!Path.HasExtension(path)) path += ending;
+                NotifyExport(AudioQueue.Retry(job, path));
+                audit = null;
+                Reload();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException
+                or ArgumentException or NotSupportedException)
+            {
+                audit = job;
+                verdict = ex.Message;
+                Refresh();
+            }
+        };
         another.Click += (_, _) => dialog.Close(true);
         timer.Tick += (_, _) => Refresh();
         list.SelectionChanged += (_, _) => { if (states.Count == jobs.Count) Refresh(); };
@@ -195,7 +224,7 @@ internal sealed partial class MainWindow
                 explanation,
                 list, bar, line, timings, new ScrollViewer { MaxHeight = 58, Content = detail },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { pause, stop, restore, clear } },
-                DialogButtons(dialog, "Close", another)
+                DialogButtons(dialog, "Close", saveAs, another)
             }
         };
         Reload();

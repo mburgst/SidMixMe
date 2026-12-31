@@ -31,11 +31,17 @@ internal sealed class AnalysisCache
         Loaded = Task.Run(Load);
     }
 
-    public async Task<TuneAnalysis> Find(string file, Key id, Func<Task<TuneAnalysis>> analyse)
+    public async Task<TuneAnalysis> Find(string file, Key id, Func<Task<TuneAnalysis>> analyse, bool requireEnergy = false)
     {
         await Loaded.ConfigureAwait(false);
         if (_results.TryGetValue(id, out var saved))
-            return await saved.ConfigureAwait(false);
+        {
+            // Version 4 grids from older installations remain useful for BPM
+            // and key. Upgrade them only on an explicit library scan.
+            if (!requireEnergy || !saved.IsCompletedSuccessfully || saved.Result.GridEnergy.HasValue)
+                return await saved.ConfigureAwait(false);
+            _results.TryRemove(new KeyValuePair<Key, Task<TuneAnalysis>>(id, saved));
+        }
 
         var ready = new TaskCompletionSource<TuneAnalysis>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<TuneAnalysis> shared = _results.GetOrAdd(id, ready.Task);
@@ -69,7 +75,7 @@ internal sealed class AnalysisCache
         id is { Content.Length: 32, Song: > 0, Length: > 0, Sound: not { IsValid: false } }
         && double.IsFinite(id.Length) && id.Content == t.ContentId && t.Bpm is null or >= Beats.MinBpm and <= Beats.MaxBpm
         && t.Key is null or { Length: <= 3 } && t.Tuning is >= -0.5 and <= 0.5
-        && t.Confidence is >= 0 and <= 1 && t.Peak is >= 0 and <= 2 && t.Loudness is null or >= -70 and <= 20
+        && t.GridEnergy is null or >= 0 and <= 1 && t.Confidence is >= 0 and <= 1 && t.Peak is >= 0 and <= 2 && t.Loudness is null or >= -70 and <= 20
         && t.Entry >= 0 && t.Entry <= t.Exit && t.Exit <= t.MusicEnd && t.MusicEnd <= id.Length + 0.1
         && (!id.Full || t.MusicEnd > 0 && t.Sections?.Valid(id.Length) == true);
 
@@ -148,6 +154,7 @@ internal sealed class AnalysisCache
         record.Write((byte)(result.Roles?.Bass ?? 0));
         record.Write((byte)(result.Roles?.Drums ?? 0));
         record.Write((byte)(result.Roles?.Melody ?? 0));
+        if (result.GridEnergy is double energy) record.Write(energy);
         var payload = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
         using var writer = new BinaryWriter(stream, Encoding.UTF8, leaveOpen: true);
         writer.Write(payload.Length);
@@ -189,7 +196,8 @@ internal sealed class AnalysisCache
                 var id = new Key(hash, song, seconds, false, null);
                 var result = new TuneAnalysis(bpm == 0 ? null : bpm, first, key.Length == 0 ? null : key, tuning)
                 {
-                    ContentId = hash, Confidence = confidence, Roles = bass == 0 ? null : new(bass, drums, melody)
+                    ContentId = hash, Confidence = confidence, Roles = bass == 0 ? null : new(bass, drums, melody),
+                    GridEnergy = length - record.BaseStream.Position >= sizeof(double) ? record.ReadDouble() : null
                 };
                 if (string.IsNullOrWhiteSpace(file) || !Valid(id, result)) { stale = true; continue; }
                 if (!files.TryGetValue(file, out var entry) || entry.Content != hash)

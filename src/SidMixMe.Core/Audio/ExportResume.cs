@@ -41,7 +41,8 @@ internal sealed class ExportResume : IDisposable
         ExportResume? resume = null;
         try
         {
-            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            if (Directory.CreateDirectory(Path.GetDirectoryName(path)!).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                return null;
             resume = new(path, identity, window, gain, packed);
             if (!resume.Restore(poll))
             {
@@ -152,13 +153,34 @@ internal sealed class ExportResume : IDisposable
         Next = next;
     }
 
+    internal static void Prune(string folder, HashSet<Guid> keep)
+    {
+        try
+        {
+            var root = new DirectoryInfo(folder);
+            if (!root.Exists || root.Attributes.HasFlag(FileAttributes.ReparsePoint)) return;
+            foreach (var file in root.EnumerateFiles())
+            {
+                string name = file.Name;
+                if (name.Length <= 34 || name[32] != '-' || !Guid.TryParseExact(name.AsSpan(0, 32), "N", out var id)
+                    || keep.Contains(id) || file.Attributes.HasFlag(FileAttributes.ReparsePoint)) continue;
+                int dot = name.IndexOf('.', 33);
+                if (dot <= 33 || !int.TryParse(name.AsSpan(33, dot - 33), System.Globalization.NumberStyles.None,
+                    System.Globalization.CultureInfo.InvariantCulture, out _) ||
+                    name[dot..] is not (".state" or ".pcm" or ".state.tmp")) continue;
+                file.Delete();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+    }
+
     internal static void Remove(string? prefix)
     {
         if (prefix is null) return;
         string folder = Path.GetDirectoryName(prefix)!;
         try
         {
-            if (!Directory.Exists(folder)) return;
+            if (!Directory.Exists(folder) || File.GetAttributes(folder).HasFlag(FileAttributes.ReparsePoint)) return;
             foreach (var file in Directory.EnumerateFiles(folder, Path.GetFileName(prefix) + "-*"))
             {
                 string suffix = file[(prefix.Length + 1)..];

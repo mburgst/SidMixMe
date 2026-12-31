@@ -141,16 +141,18 @@ public sealed class Player : IDisposable
         if (!double.IsFinite(from) || !double.IsFinite(to) || from < 0 || to - from < 0.05 || to > long.MaxValue / SampleRate)
             throw new ArgumentOutOfRangeException(nameof(to));
         var loop = new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate));
-        Ask(new PlayMix(from, loop, plan is null ? null : new PreviewPass(loop, plan, click), click));
+        Ask(new PlayMix(from, loop, plan is null ? null : new PreviewPass(new(new(loop, plan, click, null))), click));
     }
 
     // Updating rendered stems or faders doesn't flush the output ring or start
     // another loop. A handle cannot affect a different preview or the main plan.
-    internal sealed record PreviewSlice(PlaybackLoop Range, MixPlan Plan, BeatClick? Click, ComparePoint? Cue);
-    internal sealed class PreviewPass(PlaybackLoop range, MixPlan plan, BeatClick? click, ComparePoint? cue = null)
+    internal sealed record PreviewSlice(PlaybackLoop Range, MixPlan Plan, BeatClick? Click, ComparePoint? Cue, object? Tag = null);
+    internal sealed record PreviewProgram(PreviewSlice First, PreviewSlice? Second = null, int Bars = 0);
+    internal sealed class PreviewPass(PreviewProgram program)
     {
         // Publish the range, clock and plan together for the next audio block.
-        internal volatile PreviewSlice Current = new(range, plan, click, cue);
+        internal volatile PreviewProgram Current = program;
+        internal volatile object? Audible;
         internal long Written;
         internal volatile bool Wrapped;
         internal volatile string? Error;
@@ -159,14 +161,24 @@ public sealed class Player : IDisposable
     internal PreviewPass Preview(PreviewPass? pass, double from, double to, MixPlan plan, BeatClick? click, ComparePoint? cue = null)
     {
         var range = new PlaybackLoop((long)(from * SampleRate), (long)(to * SampleRate));
-        if (from < 0 || range.End <= range.Start) throw new ArgumentOutOfRangeException(nameof(to));
-        if (pass is not null && (pass.Current.Range == range || cue.HasValue && pass.Current.Cue.HasValue))
+        return Preview(pass, new(new(range, plan, click, cue)));
+    }
+
+    internal PreviewPass Preview(PreviewPass? pass, PreviewProgram program)
+    {
+        var first = program.First;
+        static bool Valid(PlaybackLoop r) => r.Start >= 0 && r.End > r.Start;
+        if (!Valid(first.Range) || (program.Second is { } other &&
+            (!Valid(other.Range) || first.Cue is not { BeatFrames: > 0 } || other.Cue is not { BeatFrames: > 0 }
+             || program.Bars is not (2 or 4 or 8 or 16 or 32))))
+            throw new ArgumentOutOfRangeException(nameof(program));
+        if (pass is not null && (pass.Current.First.Range == first.Range || first.Cue.HasValue && pass.Current.First.Cue.HasValue))
         {
-            pass.Current = new(range, plan, click, cue);
+            pass.Current = program;
             return pass;
         }
-        var next = new PreviewPass(range, plan, click, cue);
-        Ask(new PlayMix(from, range, next));
+        var next = new PreviewPass(program);
+        Ask(new PlayMix(first.Range.Start / (double)SampleRate, first.Range, next));
         return next;
     }
     public void Audition(byte[] sid, int song, C64Roms roms, ChipSound? sound = null) => Ask(new PlayTune(sid, song, roms, sound?.Reduced));
@@ -186,10 +198,13 @@ public sealed class Player : IDisposable
         PlaybackLoop? loop = null;
         PreviewPass? preview = null;
         PreviewSlice? active = null;
+        PreviewProgram? playing = null;
+        long boundary = long.MaxValue;
+        bool second = false;
         long offset = 0;
         // A switch changes the writer immediately. The reader can still be
         // several switches behind it, including across output reconnects.
-        var outgoingClocks = new Queue<(long Until, PlaybackLoop Range, long Offset)>(RingFrames / ChunkFrames + 1);
+        var outgoingClocks = new Queue<(long Until, PlaybackLoop Range, long Offset, object? Tag)>(RingFrames / ChunkFrames + 4);
         BeatClick? click = null;
         long lastHeard = -1, movedAt = 0, scanAt = 0, idleAt = 0;
         bool attached = false, start = false, reconnect = false;
@@ -211,6 +226,9 @@ public sealed class Player : IDisposable
                     long resume = preview is not null && _playing ? PositionAt(next - discarded) : -1;
                     outgoingClocks.Clear();
                     active = null;
+                    playing = null;
+                    second = false;
+                    boundary = long.MaxValue;
                     offset = 0;
                     CloseTune();
                     preview = null;
@@ -234,7 +252,7 @@ public sealed class Player : IDisposable
                         var mix = (PlayMix)request;
                         loop = mix.Loop;
                         preview = mix.Preview;
-                        active = preview?.Current;
+                        active = preview?.Current.First;
                         if (active is not null) loop = active.Range;
                         click = mix.Click;
                         _looping = loop.HasValue;
@@ -375,17 +393,19 @@ public sealed class Player : IDisposable
         {
             if (loop is not { } range) return consumed;
             long shift = offset;
+            object? heard = active?.Tag;
             while (outgoingClocks.TryPeek(out var old))
             {
                 if (consumed < old.Until)
                 {
-                    (range, shift) = (old.Range, old.Offset);
+                    (range, shift, heard) = (old.Range, old.Offset, old.Tag);
                     break;
                 }
                 if (preview is not null && old.Until + old.Offset >= old.Range.End) preview.Wrapped = true;
                 outgoingClocks.Dequeue();
             }
             long frame = consumed + shift;
+            if (preview is not null) preview.Audible = heard;
             if (preview is not null && frame >= range.End) preview.Wrapped = true;
             return range.At(Math.Max(range.Start, frame));
         }
@@ -395,6 +415,7 @@ public sealed class Player : IDisposable
             int ahead = SampleRate * _bufferMilliseconds / 1000;
             while (audio.Queued < ahead && Volatile.Read(ref _request) is null && !_closing)
             {
+                int frames = ChunkFrames;
                 if (tune is not null)
                 {
                     tune.Read(mono);
@@ -407,30 +428,55 @@ public sealed class Player : IDisposable
                     long oldFrame = next + offset;
                     if (preview is not null)
                     {
-                        var slice = preview.Current;
+                        var requested = preview.Current;
+                        if (!ReferenceEquals(playing, requested))
+                        {
+                            // A stem or gain refresh shares its layer identity. Preserve
+                            // the scheduled bar even when the new plan arrives on B.
+                            if (playing?.Second is null || requested.Second is null || requested.First.Tag is null ||
+                                !ReferenceEquals(playing.First.Tag, requested.First.Tag) || playing.Bars != requested.Bars)
+                            {
+                                boundary = long.MaxValue;
+                                second = false;
+                            }
+                            playing = requested;
+                        }
+                        if (next == boundary)
+                        {
+                            second = !second;
+                            boundary = long.MaxValue;
+                        }
+                        var slice = second ? playing.Second! : playing.First;
                         if (!ReferenceEquals(active, slice) && active?.Cue is { } a && slice.Cue is { } b &&
-                            (active.Range != slice.Range || a != b))
+                            (active.Range != slice.Range || a != b || !ReferenceEquals(active.Tag, slice.Tag)))
                         {
                             outgoing = active.Range;
-                            outgoingClocks.Enqueue((next, active.Range, offset));
+                            outgoingClocks.Enqueue((next, active.Range, offset, active.Tag));
                             offset = a.Map(active.Range.At(oldFrame), active.Range, b, slice.Range) - next;
                         }
                         active = slice;
                         loop = slice.Range;
-                        Interlocked.Add(ref preview.Written, ChunkFrames);
+                        if (playing.Second is not null && boundary == long.MaxValue)
+                            boundary = next + slice.Cue!.Value.FramesUntil(slice.Range.At(next + offset), slice.Range, playing.Bars);
+                        // Split an output block exactly at the scheduled downbeat.
+                        // Device latency and UI timer jitter cannot displace it.
+                        frames = (int)Math.Min(frames, boundary - next);
+                        Interlocked.Add(ref preview.Written, frames);
                     }
-                    _buffer.Fill(active?.Plan ?? _plan, loop, next + offset, stereo, outgoing, oldFrame);
+                    var block = stereo.AsSpan(0, frames * 2);
+                    _buffer.Fill(active?.Plan ?? _plan, loop, next + offset, block, outgoing, oldFrame);
                     if (loop is { } range)
-                        (active is null ? click : active.Click)?.Add(range, next + offset, stereo);
+                        (active is null ? click : active.Click)?.Add(range, next + offset, block);
                 }
 
                 float gain = _monitorGain;
+                var output = stereo.AsSpan(0, frames * 2);
                 if (gain != 1)
-                    for (int i = 0; i < stereo.Length; ++i) stereo[i] *= gain;
-                audio.Write(stereo);
-                next += ChunkFrames;
+                    for (int i = 0; i < output.Length; ++i) output[i] *= gain;
+                audio.Write(output);
+                next += frames;
                 float peak = 0;
-                foreach (float value in stereo)
+                foreach (float value in output)
                     peak = Math.Max(peak, Math.Abs(value));
                 if (peak > _peak)
                     Interlocked.Exchange(ref _peak, peak);

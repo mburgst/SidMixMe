@@ -100,7 +100,11 @@ internal sealed class AudioExportJob(SavedExport saved, Action persist, string? 
 
     internal void VerifyDestination(ExportFiles.Stamp? current)
     {
-        bool unchanged = saved.Original?.Matches(current) ?? current is null;
+        // A pre-0.5.10 journal cannot establish the identity of an existing
+        // target. Never replace such a file solely on size and timestamp.
+        bool unchanged = saved.Original is { } original
+            ? original.Digest is not null && original.Matches(current)
+            : current is null;
         if (!unchanged && !(Outputs?.TryGetValue(Path, out var done) == true && done.Matches(current)))
             throw new IOException("The destination changed after you queued this mix. Export with a new filename.");
     }
@@ -269,9 +273,13 @@ internal sealed class AudioExportQueue : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(_path)!);
             // A second instance must never restart another window's running jobs.
             _lease = File.Open(_path + ".lock", FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
-            if (!File.Exists(_path)) return;
-            var entries = JsonSerializer.Deserialize<SavedExport[]>(File.ReadAllText(_path), Mix.Json)
-                ?? throw new InvalidDataException("Invalid queue.");
+            SavedExport[] entries;
+            try
+            {
+                entries = JsonSerializer.Deserialize<SavedExport[]>(File.ReadAllText(_path), Mix.Json)
+                    ?? throw new InvalidDataException("Invalid queue.");
+            }
+            catch (FileNotFoundException) { entries = []; }
             foreach (var e in entries)
             {
                 if (e is null || !Path.IsPathFullyQualified(e.Path) || !Enum.IsDefined(e.State)
@@ -282,6 +290,10 @@ internal sealed class AudioExportQueue : IDisposable
                 bool open = e.State is ExportState.Running or ExportState.Paused or ExportState.Queued;
                 _jobs.Add(new(open ? e with { State = ExportState.Interrupted } : e, Save, RecoveryFolder));
             }
+            // Only the lease owner, after successful validation of the whole
+            // journal, may reclaim unreferenced private recovery files.
+            ExportResume.Prune(RecoveryFolder!, entries.Where(e => e.State is not
+                (ExportState.Cancelled or ExportState.Complete)).Select(e => e.Recovery).ToHashSet());
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException or ArgumentException)
         {
@@ -322,22 +334,51 @@ internal sealed class AudioExportQueue : IDisposable
         }
     }
 
-    public AudioExportJob Enqueue(string path, string snapshot, AudioExportOptions options, bool paused = false)
+    public async Task<AudioExportJob> EnqueueAsync(string path, string snapshot, AudioExportOptions options,
+        CancellationToken token, bool paused = false)
     {
-        var job = new AudioExportJob(new(Path.GetFullPath(path), snapshot, options, ExportFiles.Stamp.Read(path),
+        string full = Path.GetFullPath(path);
+        // Capture the file before adding the job, not when it reaches the
+        // front of the queue. Only the caller's context mutates the job list.
+        var original = await Task.Run(() => ExportFiles.Stamp.Read(full, hash: true, token.ThrowIfCancellationRequested), token);
+        token.ThrowIfCancellationRequested();
+        return Add(full, snapshot, options, original, paused);
+    }
+
+    internal AudioExportJob Enqueue(string path, string snapshot, AudioExportOptions options, bool paused = false) =>
+        Add(Path.GetFullPath(path), snapshot, options, ExportFiles.Stamp.Read(path, hash: true), paused);
+
+    private AudioExportJob Add(string full, string snapshot, AudioExportOptions options, ExportFiles.Stamp? original, bool paused)
+    {
+        var job = new AudioExportJob(new(full, snapshot, options, original,
             ExportState.Queued, DateTime.UtcNow, default, 0, null, null, Recovery: Guid.NewGuid()), Save, RecoveryFolder);
         if (paused) job.Pause();
         return Start(job, false);
     }
 
-    public AudioExportJob Retry(AudioExportJob failed)
+    public AudioExportJob Retry(AudioExportJob failed, string? newPath = null)
     {
         if (failed.Status.State is not (ExportState.Failed or ExportState.Cancelled or ExportState.Interrupted))
             throw new InvalidOperationException("Only interrupted, failed or cancelled exports can be retried.");
         lock (_journal)
         {
-            if (!_jobs.Remove(failed)) throw new InvalidOperationException("This job is no longer in the queue.");
             var old = failed.Save();
+            if (newPath is not null)
+            {
+                string path = Path.GetFullPath(newPath);
+                var comparison = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+                if (!Path.GetExtension(path).Equals(Path.GetExtension(old.Path), StringComparison.OrdinalIgnoreCase))
+                    throw new IOException("Keep the original audio format when choosing a new filename.");
+                var pending = _jobs.Where(j => j != failed && (j.Status.Pending || j.Status.State == ExportState.Interrupted))
+                    .SelectMany(j => ExportReview.Paths(j.Path, j.Options)).ToHashSet(comparison);
+                foreach (string output in ExportReview.Paths(path, old.Options))
+                    if (File.Exists(output) || Directory.Exists(output) || pending.Contains(output))
+                        throw new IOException($"{Path.GetFileName(output)} already exists or is queued. Choose a new name.");
+                // Preserve the frozen mix and all verified PCM. No previously
+                // published file grants permission to replace a different path.
+                old = old with { Path = path, Original = null, Outputs = null };
+            }
+            if (!_jobs.Remove(failed)) throw new InvalidOperationException("This job is no longer in the queue.");
             return Start(new(old with { State = ExportState.Queued, Error = null,
                 Recovery = old.Recovery == Guid.Empty ? Guid.NewGuid() : old.Recovery }, Save, RecoveryFolder), true);
         }

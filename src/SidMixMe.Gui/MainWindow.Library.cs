@@ -85,6 +85,7 @@ internal sealed partial class MainWindow
         var unused = new CheckBox { Content = "Never used", Name = "NeverUsed", IsChecked = current.Unused };
         var crates = new Button { Content = "Collections…", Name = "OpenCollections" };
         crates.Click += (_, _) => { dialog.Close(); Collections(TuneList.SelectedItem as TuneItem); };
+        var batch = new Button { Content = "Browse & mix…", Name = "BrowseBatch" };
         var smart = new TextBox { Name = "SmartName", PlaceholderText = "Optional name for a smart playlist" };
         var min = new TextBox { PlaceholderText = "Min BPM", Text = current.Minimum?.ToString(), Width = 130 };
         var max = new TextBox { PlaceholderText = "Max BPM", Text = current.Maximum?.ToString(), Width = 130 };
@@ -104,7 +105,7 @@ internal sealed partial class MainWindow
         reset.Click += (_, _) => Set(new());
         static int? Number(TextBox field) => string.IsNullOrWhiteSpace(field.Text) ? null
             : int.TryParse(field.Text, out int n) ? n : -1;
-        apply.Click += (_, _) =>
+        void Apply(bool browse)
         {
             int? lo = Number(min), hi = Number(max);
             if (lo is < 1 or > 999 || hi is < 1 or > 999 || lo > hi)
@@ -124,7 +125,10 @@ internal sealed partial class MainWindow
                 _settings.Save();
             }
             Set(rule);
-        };
+            if (browse) BrowseBatch(true);
+        }
+        apply.Click += (_, _) => Apply(false);
+        batch.Click += (_, _) => Apply(true);
         dialog.Content = new ScrollViewer
         {
             Content = new StackPanel
@@ -135,7 +139,9 @@ internal sealed partial class MainWindow
                     view, composer,
                     new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { min, max } },
                     key, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { tag, stars, unused } },
-                    smart, note, DialogButtons(dialog, "Cancel", crates, apply, reset)
+                    smart, note,
+                    new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { crates, batch } },
+                    DialogButtons(dialog, "Cancel", apply, reset)
                 }
             }
         };

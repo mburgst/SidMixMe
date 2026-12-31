@@ -19,5 +19,6 @@
     <PackageReference Include="Avalonia.Themes.Fluent" Version="12.2.2" />
     <!-- The same font everywhere: a bare Linux system may have none Avalonia finds. -->
     <PackageReference Include="Avalonia.Fonts.Inter" Version="12.2.2" />
+    <PackageReference Include="Microsoft.Data.Sqlite" Version="10.0.16" />
   </ItemGroup>
 </Project>

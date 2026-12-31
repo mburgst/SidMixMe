@@ -24,7 +24,7 @@ public static class MixFile
     {
         Mix mix = Mix.FromJson(File.ReadAllText(path));
         string folder = Path.GetDirectoryName(Path.GetFullPath(path))!;
-        foreach (Clip clip in mix.Tunes)
+        foreach (Clip clip in mix.ProjectTunes)
         {
             Locate(clip, hvsc, folder);
         }
@@ -36,7 +36,7 @@ public static class MixFile
         Mix copy = Mix.FromJson(mix.ToJson());
         string packed = Path.Combine(Path.GetDirectoryName(Path.GetFullPath(path))!, TunesFolder);
         var known = new Dictionary<string, string?>();
-        foreach (Clip clip in copy.Tunes)
+        foreach (Clip clip in copy.ProjectTunes)
         {
             // Fingerprint personal files too. Don't accept an unexpected
             // replacement just because the user saved an unrelated edit.

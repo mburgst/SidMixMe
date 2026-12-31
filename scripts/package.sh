@@ -46,6 +46,12 @@ mkdir -p "$PROGRAM" "$TEXTS"
 dotnet publish src/SidMixMe.Gui/SidMixMe.Gui.csproj -c Release -r "$RID" --self-contained -o "$PROGRAM" \
   -p:PublishSingleFile=true -p:PublishReadyToRun=true -p:PublishReadyToRunComposite=false -p:DebugType=None -p:DebugSymbols=false -v quiet -nologo
 mv "$PROGRAM/SidMixMe.Gui$EXE" "$PROGRAM/SidMixMe$EXE"
+case "$OS" in
+  windows) sqlite=e_sqlite3.dll ;;
+  linux) sqlite=libe_sqlite3.so ;;
+  macos) sqlite=libe_sqlite3.dylib ;;
+esac
+test -s "$PROGRAM/$sqlite" || { echo "Missing SQLite library $sqlite" >&2; exit 1; }
 rm -f "$PROGRAM"/*.pdb
 [ -n "$(ls "$PROGRAM"/examples/*.sidmix 2>/dev/null)" ] || { echo "The examples are missing from the package." >&2; exit 1; }
 ! grep -l '"File": "[^h]' "$PROGRAM"/examples/*.sidmix || { echo "An example holds a path of somebody's computer." >&2; exit 1; }

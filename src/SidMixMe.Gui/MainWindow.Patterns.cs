@@ -12,7 +12,7 @@ internal sealed partial class MainWindow
 
     private Action ShowPatterns(Clip clip, double cursor) => () => ShowPatternEditor(clip, cursor);
 
-    private async void ShowPatternEditor(Clip clip, double cursor)
+    private async void ShowPatternEditor(Clip clip, double cursor, AutomationPattern? preset = null)
     {
         using var session = new DraftLoop(_document);
         var dialog = PanelWindow("Automation patterns", 610);
@@ -206,7 +206,7 @@ internal sealed partial class MainWindow
             }, $"Paste {selected.Name}");
             dialog.Close();
         };
-        Reload(_clipboard);
+        Reload(preset ?? _clipboard);
         dialog.Content = new ScrollViewer
         {
             Content = new StackPanel

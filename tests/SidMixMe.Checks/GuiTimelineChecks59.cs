@@ -53,6 +53,14 @@ internal static partial class GuiChecks
             WaitFor(() => list.SelectedItem is LoopSuggestion, 30) && Inside(list, dialog) &&
             dialog.GetVisualDescendants().OfType<Button>().Where(b => b.Content is "Apply" or "Hear seam" or "Cancel")
                 .Count(b => Inside(b, dialog)) == 3);
+        var fade = dialog.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == "LoopFade");
+        fade.SelectedIndex = 4;
+        var refine = dialog.GetVisualDescendants().OfType<Button>().Single(b => b.Content is "Refine PCM");
+        Activate(dialog, "Refine PCM");
+        Check("sample refinement returns a private seam score and keeps the controls visible",
+            WaitFor(() => refine.IsEnabled && dialog.GetVisualDescendants().OfType<TextBlock>()
+                .Any(t => t.Text?.StartsWith("PCM shift") == true), 30) && Inside(fade, dialog) &&
+            Inside(refine, dialog) && document.Snapshot == before);
         Picture("59-loop", dialog);
         if (!_setlist)
         {
@@ -60,7 +68,7 @@ internal static partial class GuiChecks
             Check("the loop seam is auditioned privately", WaitFor(() => document.Monitor.IsLooping, 30) && document.Snapshot == before);
         }
         Activate(dialog, "Apply");
-        Check("the loop assistant inserts the selected passage", clip.Loop is { Times: 2 });
+        Check("the loop assistant inserts the selected passage and fade", clip.Loop is { Times: 2, CrossfadeMs: 5 });
         document.Undo();
         Check("one undo after a loop restores the entire arrangement", before == document.Snapshot);
         _window.Width = size.Width;

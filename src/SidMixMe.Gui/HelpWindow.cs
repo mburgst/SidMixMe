@@ -12,6 +12,9 @@ internal sealed class HelpWindow : Window
     private static readonly (string Title, (string Keys, string What)[] Rows)[] Left =
     [
         ("Play", [
+            ("Ctrl+K", "Find a command, check its shortcut or star it"),
+            ("Ctrl+Shift+B", "Sort, select, tag or mix browser results"),
+            ("Ctrl+Shift+V", "Save, compare and open mix variants"),
             ("Mix overview", "Click to seek, drag to pan. Right-click for tempo, loudness or SID activity"),
             ("Ctrl+H", "Jump through edit history. Right-click Undo or Redo for the same list"),
             ("Setlist blocks", "Ctrl or Shift-click, F2 to edit, Ctrl+D to duplicate, Alt+Up/Down to move"),
@@ -23,9 +26,10 @@ internal sealed class HelpWindow : Window
             ("Space", "Play and stop"), ("Home, End", "To the start, to the end"), ("Ctrl+Left, Right", "Playhead a beat back or on, with Shift a bar"),
             (", and .", "To the cue before, to the next one"), ("P, Shift+P", "Hear the transition once or repeat it"), ("Ctrl+T", "Review transitions, loop or edit a pair")]),
         ("The chosen tune", [
+            ("Ctrl+Shift+R", "Record a curve with Touch, Latch or Write"),
             ("Ctrl+Alt+1 to 8", "Jump to a named hot cue. Open Beat grid to edit cues and timing anchors"),
             ("Ctrl+Shift+A", "Copy combined curves, route voices, adjust pattern strength and bypass edits"),
-            ("Shift+L", "Find a loop of 2 to 32 bars and hear the seam"),
+            ("Shift+L", "Find a loop, refine its seam or repeat a single SID voice"),
             ("Tempo…", "Inspect speed changes, reset automatic tempo or protect the original"),
             ("Up, Down", "Choose the tune before or after"), ("Left, Right", "Move it by a beat, with Alt by 5 ms"), ("Ctrl+Up, Down", "Move it to another lane"),
             ("I, O", "Cut off its start or end at the playhead"), ("D", "Divide it at the playhead"), ("L", "Loop 4 bars from the playhead, again to remove"),
@@ -35,6 +39,7 @@ internal sealed class HelpWindow : Window
             ("1 2 3 4", "Move, volume, tempo, loop"), ("5 6 7 8", "Bass, mid, treble, filter"), ("Alt+Up, Down", "Raise or lower the curve at the playhead"),
             ("Alt+Del", "Remove the curve's point at the playhead"), ("V, Shift+V", "In volume and loop: the next voice, the one before")]),
         ("Transitions", [
+            ("Coloured strip", "Hear a possible clash and try a correction"),
             ("Compare…", "Loop ranked alternatives or look for a bridge between linked neighbours"),
             ("Guided check", "Play through all pairs or warnings only. Mark checked, skip or edit"),
             ("Edit, Loop", "Watch both waveforms and adjust the length, fade, tempo and bass swap as they play"),

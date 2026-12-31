@@ -38,6 +38,7 @@ public sealed class StemService : IDisposable
     private readonly CancellationTokenSource _closing = new();
     private readonly Dictionary<string, Job> _jobs = [];
     private readonly Task?[] _workers = new Task?[2];
+    private Task? _overviewReader;
     private readonly RenderPriority _priority = new();
     private readonly RenderBudget _budget = new();
     private readonly Dictionary<string, int> _exports = [];
@@ -53,7 +54,8 @@ public sealed class StemService : IDisposable
         public readonly List<RenderSlot> Places = [];
         public Clip? Source = clip.Copy();
         public CancellationTokenSource? Running;
-        public StemSet? Result, Live;
+        public StemSet? Result, Live, Overview;
+        public bool LookedForOverview;
         public double Progress;
         public string? Error;
     }
@@ -112,7 +114,11 @@ public sealed class StemService : IDisposable
     public void Prioritize(double position, double visibleFrom, double visibleTo)
     {
         lock (_gate)
+        {
+            bool moved = (_priority.VisibleFrom, _priority.VisibleTo) != (visibleFrom, visibleTo);
             (_priority.Position, _priority.VisibleFrom, _priority.VisibleTo) = (position, visibleFrom, visibleTo);
+            if (moved) LoadVisible();
+        }
     }
 
     /// <summary>The separate audition player needs no stems. Prefer any matching jobs in the mix.</summary>
@@ -166,7 +172,7 @@ public sealed class StemService : IDisposable
                 return new(null, false, false, 0, null);
             }
             Keys keys = prepared.Keys;
-            original = _jobs.TryGetValue(keys.Original, out Job? job) ? job.Result ?? job.Live : null;
+            original = _jobs.TryGetValue(keys.Original, out Job? job) ? job.Result ?? job.Live ?? job.Overview : null;
             return RequestSound(clip, keys, Request.Inspect);
         }
     }
@@ -214,9 +220,47 @@ public sealed class StemService : IDisposable
                 _prepared.AddOrUpdate(clips[i], new Prepared(keys[i]));
                 sounds[i] = RequestSound(clips[i], keys[i], preview ? Request.Preview : Request.Final, timeline[i]);
             }
+            LoadVisible();
             StartWorkers();
         }
         return sounds;
+    }
+
+    // At most one extra sequential reader. The paint path sees only validated
+    // peak data. RequestSound and every audio path still require the PCM digest.
+    private void LoadVisible()
+    {
+        if (_overviewReader is not null || _closing.IsCancellationRequested || _jobs.Count == 0) return;
+        bool Visible(Job j) => !j.LookedForOverview && j.Original is null && j.Source is not null &&
+            j.Live is null && j.Places.Any(p => p.Start < _priority.VisibleTo && p.End > _priority.VisibleFrom);
+        if (!_jobs.Values.Any(Visible)) return;
+        _overviewReader = Task.Run(() =>
+        {
+            while (true)
+            {
+                Job[] batch;
+                lock (_gate)
+                {
+                    batch = [.. _jobs.Values.Where(Visible).Take(16)];
+                    if (batch.Length == 0 || _closing.IsCancellationRequested) { _overviewReader = null; return; }
+                    foreach (var j in batch) j.LookedForOverview = true;
+                }
+                bool changed = false;
+                foreach (var j in batch)
+                {
+                    if (_closing.IsCancellationRequested) break;
+                    var waves = StemSet.TryOpen(Path.Combine(_folder, j.Key + ".stems"), displayOnly: true);
+                    if (waves is null) continue;
+                    lock (_gate)
+                    {
+                        if (j.Source is null || j.Live is not null) continue;
+                        j.Overview = waves;
+                        changed = true;
+                    }
+                }
+                if (changed && !_closing.IsCancellationRequested) Changed?.Invoke();
+            }
+        });
     }
 
     private ClipSound RequestSound(Clip clip, Keys keys, Request request, RenderSlot? place = null)
@@ -459,6 +503,7 @@ public sealed class StemService : IDisposable
                     job.Running = null;
                     job.Source = null;
                     job.Live = null;
+                    job.Overview = null;
                     job.Result = result;
                     job.Error = error;
                 }
@@ -681,7 +726,7 @@ public sealed class StemService : IDisposable
         Task[] workers;
         lock (_gate)
         {
-            workers = [.. _workers.OfType<Task>(), .. _recordings.Values.Select(r => r.Task)];
+            workers = [.. _workers.OfType<Task>(), .. _recordings.Values.Select(r => r.Task), _overviewReader ?? Task.CompletedTask];
             _pending.Clear();
             _jobs.Clear();
             _recordings.Clear();

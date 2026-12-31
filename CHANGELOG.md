@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.10
+
+- Select several browser results or an entire filtered playlist with Ctrl+Shift+B. Sort, shuffle, limit, rate, tag, add to a crate or build a mix.
+- Click the coloured strip in the transition editor to hear possible beat, bass or melody clashes and try a local correction.
+- Record volume, EQ, filter, tempo or an oscillator in Touch, Latch or Write mode with Ctrl+Shift+R. Apply a take as one undoable curve.
+- Keep named mix variants in one project. Compare them at the playhead with A and B, open a working copy or export it.
+- Press Ctrl+K to find a command, see why it is unavailable or star it for later.
+- Schedule A/B switches in the audio engine at 2, 4, 8, 16 or 32 bars. The display follows the audio leaving the device buffer.
+- Refine loop boundaries together by up to 5 ms using stereo and individual voice samples. Pick a seam fade or a hard cut.
+- Read cached waveform levels for visible clips while background workers verify the audio. Older cache files still play.
+- Keep personal song details in a separate SQLite library. Back up, merge and reconnect files by content and subtune.
+- Verify queued destinations, retry to a new name, reuse loudness measurements between sessions and optionally export a JSON report.
+
 ## 0.5.9
 
 - Switch between transition drafts with A and B while the loop keeps playing. Match preview levels or alternate every eight bars.

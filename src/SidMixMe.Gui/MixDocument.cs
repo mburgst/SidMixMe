@@ -225,7 +225,7 @@ internal sealed partial class MixDocument : IDisposable
         _revision++;
         _snapshot = null;
         // Or before the collection was chosen.
-        foreach (Clip clip in Mix.Tunes)
+        foreach (Clip clip in Mix.ProjectTunes)
             MixFile.Locate(clip, _settings.HvscFolder);
         RestoreAnalysis(undo: true);
         Touch();
@@ -307,15 +307,25 @@ internal sealed partial class MixDocument : IDisposable
                 errors.Add($"{Path.GetFileName(file)}: {e.Message}");
             }
         }
-        if (added.Count > 0)
-        {
-            Begin();
-            Mix.Setlist.InsertRange(Math.Clamp(index ?? int.MaxValue, 0, Mix.Setlist.Count), added);
-            foreach (Clip clip in added) _settings.Used(clip);
-            foreach (Clip clip in added) _ = Analyse(clip, newSong: true);
-            End();
-        }
+        AddPrepared(added, index);
         return (added, errors);
+    }
+
+    internal void AddPrepared(List<Clip> added, int? index = null, bool timeline = false, double? start = null, int? lane = null)
+    {
+        if (added.Count == 0) return;
+        Begin(timeline ? "Add to timeline" : "Add to setlist");
+        if (timeline)
+            foreach (var clip in added)
+            {
+                Place(clip, start, lane);
+                if (start.HasValue) start = MixPlan.EndOf(clip);
+            }
+        else Mix.Setlist.InsertRange(Math.Clamp(index ?? int.MaxValue, 0, Mix.Setlist.Count), added);
+        foreach (Clip clip in added) _settings.Used(clip);
+        foreach (Clip clip in added) _ = Analyse(clip, newSong: true);
+        End();
+        if (timeline) Select(added[0]);
     }
 
     public AutoMixOptions Options => Mix.Options ?? _settings.Defaults;
@@ -947,7 +957,7 @@ internal sealed partial class MixDocument : IDisposable
 
     private void ReportMissing()
     {
-        string[] missing = [.. Mix.Tunes.Where(c => !File.Exists(c.File)).Select(c => c.Title).Distinct()];
+        string[] missing = [.. Mix.ProjectTunes.Where(c => !File.Exists(c.File)).Select(c => c.Title).Distinct()];
         if (missing.Length > 0)
             Failed?.Invoke($"Not found: {string.Join(", ", missing)}. Choose Recent → Repair project… to find them.");
     }
@@ -956,7 +966,7 @@ internal sealed partial class MixDocument : IDisposable
     public void Relocate()
     {
         bool saved = !IsModified, found = false;
-        foreach (Clip clip in Mix.Tunes)
+        foreach (Clip clip in Mix.ProjectTunes)
             found |= MixFile.Locate(clip, _settings.HvscFolder);
         if (!found)
             return;

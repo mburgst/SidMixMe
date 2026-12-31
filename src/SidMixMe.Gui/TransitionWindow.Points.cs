@@ -42,7 +42,9 @@ internal sealed partial class TransitionWindow
         void Link(TransitionWave wave, NumericUpDown number, bool incoming)
         {
             wave.Cursor = new Cursor(StandardCursorType.SizeWestEast);
-            ToolTip.SetTip(wave, "Click or drag to set the start of the overlap. Hold Shift for fine adjustment.");
+            ToolTip.SetTip(wave, "Click or drag to set the start. Shift bypasses snapping.\n" +
+                "Click the lower strip to hear an estimate. Green fits, yellow drifts,\n" +
+                "orange flags bass, purple flags leads, red a strong clash and grey uncertainty.");
             number.ValueChanged += (_, _) =>
             {
                 if (_sync) return;

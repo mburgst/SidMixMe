@@ -37,9 +37,55 @@ internal static partial class GuiChecks
         Check("a smart playlist retains the rating and tag across restarts",
             settings.Collections.Any(c => c is { Name: "Party picks", Rule.View: 0, Rule.Rating: 4, Rule.Tag: "party" }) &&
             settings.Cards[item.File].Any(c => c.Notes == "Try near the end") &&
-            WaitFor(() => list.ItemCount == 1 && list.Items[0] is TuneItem { FixedSong: > 0 }, 10));
+            WaitFor(() => list.ItemCount > 0 && list.Items.OfType<TuneItem>().All(row => row.FixedSong > 0 &&
+                SidMixMe.Mixing.MixFile.Md5Of(row.File) == SidMixMe.Mixing.MixFile.Md5Of(item.File)), 10));
         Press("FilterButton");
         Activate(Dialog("Tune filters"), "Reset");
-        WaitFor(() => list.ItemCount > 0, 10);
+        Check("two browser rows can be selected in the small window", WaitFor(() => list.ItemCount >= 2, 10));
+        list.SelectedIndex = 0;
+        list.Selection.Select(1);
+        list.Focus();
+        Key(PhysicalKey.B, RawInputModifiers.Control | RawInputModifiers.Shift);
+        var batch = Dialog("Browse & mix");
+        var scope = Part<ComboBox>(batch, "BrowseScope");
+        Check("a multi-selection and both batch destinations fit at 960 x 600",
+            scope.SelectedIndex == 0 && scope.SelectedItem as string == "Selected songs (2)" &&
+            Inside(Part<Button>(batch, "BatchAdd"), batch) && Inside(Part<Button>(batch, "BatchMix"), batch));
+        Part<ComboBox>(batch, "BatchRating").SelectedIndex = 6;
+        Part<TextBox>(batch, "BatchTags").Text = "batch";
+        Picture("510-browse", batch);
+        Activate(batch, "Save details");
+        Check("editing multiple songs preserves existing tags and notes", WaitFor(() => !batch.IsVisible, 10) &&
+            Settings.Load().Cards[item.File].Any(c => c.Stars == 5 && c.Tags.Contains("batch") &&
+                c.Tags.Contains("party") && c.Notes == "Try near the end"));
+        list.Focus();
+        Key(PhysicalKey.F, RawInputModifiers.Control | RawInputModifiers.Shift);
+        dialog = Dialog("Collections");
+        Part<ComboBox>(dialog, "CrateList").SelectedIndex = 1;
+        Activate(dialog, "Browse & mix…");
+        batch = Dialog("Browse & mix");
+        Check("a smart playlist targets every page for automatic mixing",
+            Part<ComboBox>(batch, "BrowseScope").SelectedIndex == 1 && Part<Button>(batch, "BatchMix").IsEnabled);
+        var document = Named<TimelineView>("Timeline").Document!;
+        int before = document.Mix.Setlist.Count;
+        Part<CheckBox>(batch, "SkipSongs").IsChecked = false;
+        Part<TextBox>(batch, "SongLimit").Text = "1";
+        Activate(batch, "To setlist");
+        bool added = WaitFor(() => !batch.IsVisible && document.Mix.Setlist.Count == before + 1, 10);
+        if (added) document.Undo();
+        else if (batch.IsVisible) Activate(batch, "Cancel");
+        Check("adding a limited smart playlist is one undoable setlist action", added && document.Mix.Setlist.Count == before);
+        list.Focus();
+        Key(PhysicalKey.F, RawInputModifiers.Control | RawInputModifiers.Shift);
+        Activate(Dialog("Collections"), "Library…");
+        var library = Dialog("Personal library");
+        Picture("510-library", library);
+        Check("reconnect, export and merge are visible in the compact library",
+            library.GetVisualDescendants().OfType<Button>().Count(b => b.Content is "Export…" or "Merge…" or "Reconnect files" &&
+                Inside(b, library)) == 3);
+        Activate(library, "Close");
+        Press("FilterButton");
+        Activate(Dialog("Tune filters"), "Reset");
+        WaitFor(() => list.ItemCount >= 2, 10);
     }
 }

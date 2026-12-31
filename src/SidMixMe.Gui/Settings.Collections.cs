@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
@@ -19,29 +20,86 @@ internal sealed record Crate(string Name, LibraryCriteria? Rule = null, string Q
 
 internal sealed partial class Settings
 {
-    public Dictionary<string, SongCard[]> Cards { get; set; } = [];
-    public List<Crate> Collections { get; set; } = [];
+    public BrowserOrder BrowserOrder { get; set; }
+    public bool BrowserDescending { get; set; }
+    // Keep old JSON until migration commits, even when the new store is unavailable.
+    [JsonPropertyName("Cards"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public Dictionary<string, SongCard[]>? LegacyCards { get; set; }
+    [JsonPropertyName("Collections"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public List<Crate>? LegacyLists { get; set; }
+    [JsonIgnore] public List<Crate> Collections { get; private set; } = [];
+    [JsonIgnore] public IReadOnlyDictionary<string, SongCard[]> Cards => Catalogue.Snapshot().ByPath();
+    internal PersonalLibrary Catalogue { get; private set; } = new();
+    internal string? LibraryMessage { get; private set; }
+    private bool _libraryBlocked;
 
-    internal SongCard? Card(string file, int song) =>
-        Cards.TryGetValue(file, out var cards) ? cards.FirstOrDefault(c => c.Song == (song > 0 ? song : c.DefaultSong)) : null;
+    internal SongCard? Card(string file, int song) => Catalogue.Snapshot().Card(file, song);
 
-    internal void UpdateCard(string file, SongCard card) =>
-        Cards[file] = [.. (Cards.GetValueOrDefault(file) ?? []).Where(c => c.Song != card.Song).Append(card).OrderBy(c => c.Song)];
+    internal void UpdateCard(string file, SongCard card, string? content = null) =>
+        Catalogue.Set(file, content ?? MixFile.Md5Of(file), card);
+
+    internal void LoadLibrary(string? root = null)
+    {
+        try
+        {
+            Catalogue = PersonalLibrary.Open(root ?? AppFolders.Data, out var names, out bool recovered);
+            Collections = names;
+            if (recovered) LibraryMessage = "The personal library was restored from its backup.";
+        }
+        catch (Exception e) when (PersonalLibrary.IsError(e))
+        {
+            _libraryBlocked = true;
+            LibraryMessage = $"Library unavailable. Changes are temporary. {e.Message}";
+        }
+        if (LegacyCards is null && LegacyLists is null) return;
+        try
+        {
+            foreach (var (file, cards) in LegacyCards ?? [])
+            {
+                if (string.IsNullOrEmpty(file)) continue;
+                string? id = MixFile.Md5Of(file);
+                foreach (var card in cards ?? [])
+                    if (PersonalLibrary.Valid(card)) Catalogue.Set(file, id, card, merge: true);
+            }
+            foreach (var crate in LegacyLists ?? [])
+                if (PersonalLibrary.Valid(crate) && !Collections.Any(c => c.Name == crate.Name)) Collections.Add(crate);
+            SaveLibrary(root);
+        }
+        catch (Exception e) when (PersonalLibrary.IsError(e))
+        {
+            _libraryBlocked = true;
+            LibraryMessage = $"Library migration paused. Original settings kept. {e.Message}";
+        }
+    }
+
+    internal void SaveLibrary(string? root = null)
+    {
+        if (_libraryBlocked) return;
+        try
+        {
+            Catalogue.Save(root ?? AppFolders.Data, Collections);
+            LegacyCards = null;
+            LegacyLists = null;
+        }
+        catch (Exception e) when (PersonalLibrary.IsError(e))
+        {
+            LibraryMessage = $"Personal library could not be saved. {e.Message}";
+        }
+    }
 
     internal void Used(Clip clip)
     {
+        if (clip.Md5 is { } id) Catalogue.Observe(clip.File, id);
         var card = Card(clip.File, clip.Song) ?? new SongCard(clip.Song, clip.SourceDefault);
-        UpdateCard(clip.File, card with { Uses = card.Uses + 1, LastUsed = DateTimeOffset.UtcNow });
+        UpdateCard(clip.File, card with { Uses = card.Uses == int.MaxValue ? card.Uses : card.Uses + 1,
+            LastUsed = DateTimeOffset.UtcNow }, clip.Md5);
     }
 
     internal void RemoveCrate(Crate crate)
     {
         Collections.Remove(crate);
         if (crate.Rule is not null) return;
-        foreach (var (file, cards) in Cards.ToArray())
-            foreach (var c in cards)
-                if (c.Crates?.Contains(crate.Name) == true)
-                    UpdateCard(file, c with { Crates = [.. c.Crates.Where(n => n != crate.Name)] });
+        Catalogue.Unlink(crate.Name);
         if (Library.Crate == crate.Name) Library = new();
     }
 }

@@ -42,13 +42,21 @@ public sealed class Curve
 }
 
 /// <summary>The part of the whole tune between From and To is played Times times.</summary>
-public sealed record TuneLoop(double From, double To, int Times);
+public sealed record TuneLoop(double From, double To, int Times)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CrossfadeMs { get; init; }
+}
 
 /// <summary>
 /// One voice repeats From to To until Until, and is then where it would have been
 /// without the loop: in step with the others again.
 /// </summary>
-public sealed record VoiceLoop(double From, double To, double Until);
+public sealed record VoiceLoop(double From, double To, double Until)
+{
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public int? CrossfadeMs { get; init; }
+}
 
 /// <summary>One band of a clip's equaliser: 1 leaves it alone, 0 takes it out.</summary>
 public sealed class Band
@@ -280,7 +288,7 @@ public sealed class Clip
         foreach (Curve curve in Tracks.Select(t => t.Volume).Concat(Curves))
             curve.Points = [.. curve.Points.Select(p => p with { At = Move(p.At) })];
         foreach (Track track in Tracks.Where(t => t.Loop is not null))
-            track.Loop = new VoiceLoop(Move(track.Loop!.From), Move(track.Loop.To), Move(track.Loop.Until));
+            track.Loop = track.Loop! with { From = Move(track.Loop.From), To = Move(track.Loop.To), Until = Move(track.Loop.Until) };
         Cues = [.. Cues.Select(Move)];
         BlendMark? Moved(BlendMark? mark) => mark is null ? null : mark with
         {
@@ -343,6 +351,13 @@ public sealed partial class Mix
     public static Mix FromJson(string json)
     {
         Mix mix = JsonSerializer.Deserialize<Mix>(json, Json) ?? throw new InvalidDataException("The file holds no mix.");
+        mix.ValidateVariants();
+        Validate(mix);
+        return mix;
+    }
+
+    private static void Validate(Mix mix)
+    {
         if (mix.Version is < 1 or > Newest)
             throw new InvalidDataException("The mix was saved by a newer version of SidMixMe.");
         if (mix.Options is { IsValid: false })
@@ -362,7 +377,7 @@ public sealed partial class Mix
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)
                 || clip.TempoLimit is < 0 or >= 100 || clip.ProtectTempo && clip.ChangesTempo
                 || clip.LevelDb is < -60 or > 12 || !double.IsFinite(clip.LevelDb)
-                || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1)
+                || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1 || loop.CrossfadeMs is < 0 or > 20)
                 || clip.Sound is { IsValid: false }
                 || clip.FadeIn?.Timed is { IsValid: false } || clip.FadeOut?.Timed is { IsValid: false }
                 || clip.Transition is { IsValid: false }
@@ -370,7 +385,7 @@ public sealed partial class Mix
                 || clip.FadeIn?.Voice is { IsValid: false } || clip.FadeOut?.Voice is { IsValid: false }
                 || clip.Curves.Concat(clip.Tracks.Select(t => t.Volume)).Any(c => c.Points.Exists(InvalidPoint))
                 || clip.FadeIn?.Tempo?.Was.Exists(InvalidPoint) == true || clip.FadeOut?.Tempo?.Was.Exists(InvalidPoint) == true
-                || clip.Tracks.Any(t => t.Loop is { } l && !(l.To - l.From > 0.001)))
+                || clip.Tracks.Any(t => t.Loop is { } l && (!(l.To - l.From > 0.001) || l.CrossfadeMs is < 0 or > 20)))
                 throw new InvalidDataException(clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm
                     ? $"The tempo of \"{clip.Title}\" must be between {Beats.MinBpm} and {Beats.MaxBpm} BPM."
                     : $"The mix is damaged at \"{clip.Title}\".");
@@ -383,6 +398,5 @@ public sealed partial class Mix
             mix.Version = Newest;
         }
         mix.FollowMarkers();
-        return mix;
     }
 }

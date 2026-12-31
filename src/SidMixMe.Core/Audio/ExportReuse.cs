@@ -5,8 +5,8 @@ using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
 
-/// <summary>Bounded reuse inside one stem service. No files or sample buffers from the source
-/// recordings are retained. The render loop owns an independent copy of the saved DSP state.</summary>
+/// <summary>In-memory checkpoints and a bounded persistent cache of finished level reports.
+/// The render loop owns an independent copy of the saved DSP state.</summary>
 internal sealed class ExportReuse
 {
     private static readonly ConditionalWeakTable<StemService, History> Histories = new();
@@ -18,6 +18,7 @@ internal sealed class ExportReuse
 
     internal static void Clear(StemService stems, bool levels)
     {
+        if (levels) MasterReportCache.Clear();
         if (!Histories.TryGetValue(stems, out var history)) return;
         lock (history.Gate)
         {
@@ -35,10 +36,12 @@ internal sealed class ExportReuse
     private readonly History _history;
     private readonly (long First, string Key)[] _prefixes;
     private readonly string _empty;
+    private readonly string _machine;
 
     public ExportReuse(StemService stems, MixPlan plan, IReadOnlyDictionary<string, string> verified)
     {
         _history = Histories.GetValue(stems, static _ => new History());
+        _machine = stems.MachineId;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(BitConverter.GetBytes(plan.Gain));
         _empty = Convert.ToHexString(hash.GetCurrentHash());
@@ -106,7 +109,15 @@ internal sealed class ExportReuse
                 if (item.Window == window && item.Key == key) { found = item.Report; break; }
         }
         if (found is not null) { progress(1); return found; }
-        var measured = MasterCheck.Measure(plan, progress, cancel, range, this);
+        string identity = MasterReportCache.Key(_machine, key, window);
+        var measured = MasterReportCache.Read(identity);
+        if (measured is null)
+        {
+            measured = MasterCheck.Measure(plan, progress, cancel, range, this);
+            cancel.ThrowIfCancellationRequested();
+            MasterReportCache.Store(identity, measured);
+        }
+        else progress(1);
         cancel.ThrowIfCancellationRequested();
         lock (_history.Gate)
         {

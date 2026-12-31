@@ -89,10 +89,7 @@ internal sealed partial class Settings
         foreach (var (key, grid) in settings.Grids)
             if (grid is not { IsValid: true }) settings.Grids.TryRemove(key, out _);
         settings.Library ??= new();
-        settings.Collections = [.. (settings.Collections ?? []).Where(c => c is not null && !string.IsNullOrWhiteSpace(c.Name))];
-        settings.Cards ??= [];
-        foreach (var (path, cards) in settings.Cards.ToArray())
-            settings.Cards[path] = [.. (cards ?? []).Where(c => c is { Song: > 0, Stars: >= 0 and <= 5, Tags: not null, Notes: not null })];
+        settings.LoadLibrary();
         settings.Songs ??= [];
         settings.LastSearch ??= "";
         settings.Favourites = [.. (settings.Favourites ?? []).Where(p => !string.IsNullOrWhiteSpace(p) && Path.IsPathFullyQualified(p)).Distinct()];
@@ -110,6 +107,7 @@ internal sealed partial class Settings
         try
         {
             Directory.CreateDirectory(AppFolders.Data);
+            SaveLibrary();
             string temp = FilePath + "." + Guid.NewGuid().ToString("N") + ".tmp";
             File.WriteAllText(temp, JsonSerializer.Serialize(this, new JsonSerializerOptions { WriteIndented = true }));
             File.Move(temp, FilePath, overwrite: true);

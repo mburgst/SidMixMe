@@ -234,7 +234,7 @@ internal sealed partial class MainWindow
                     $"Register recordings    {Size(totals.Registers)} on disk  ·  {Size(totals.RegisterMemory)} in RAM\n" +
                     $"Browser index    {Size(totals.Index)}\n" +
                     $"Detailed analyses    {Size(totals.Details)}\n" +
-                    $"Loudness reports    {totals.Levels} in RAM\n" +
+                    $"Loudness reports    {Size(totals.LevelBytes)} on disk  ·  {totals.Levels} in RAM\n" +
                     $"Mixer checkpoints    {totals.Points} in RAM\n" +
                     $"Export recovery    {Size(totals.Recovery)}  ·  managed by the queue";
                 status.Text = remove.HasValue ? "Finished. Active files may remain. New work can repopulate the cache."

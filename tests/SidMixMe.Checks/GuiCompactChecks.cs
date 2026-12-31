@@ -17,6 +17,9 @@ internal static partial class GuiChecks
         var check = export.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CheckMix");
         Check("quality review and multi-format selection fit into 960 x 600",
             Inside(check, export) && export.GetVisualDescendants().OfType<CheckBox>().Where(b => b.Name?.StartsWith("Export") == true).Count(b => Inside(b, export)) == 3);
+        Check("the optional report and recovery estimate fit into the compact export dialog",
+            Inside(export.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "WriteReport"), export) &&
+            Inside(export.GetVisualDescendants().OfType<TextBlock>().Single(b => b.Name == "ExportStorage"), export));
         var year = export.GetVisualDescendants().OfType<TextBox>().Single(b => b.Name == "TagYear");
         year.Text = "oops";
         Activate(export, "Export");
@@ -26,7 +29,7 @@ internal static partial class GuiChecks
         Picture("31-export", export);
         Activate(export, "Export");
         Check("audio export collects tags, timestamps, CUE and edited tunes",
-            WaitFor(() => task.IsCompleted, 3) && task.Result is { Cue: true, Separate: true, Tracklist: true, Tags.Year: "1986", TargetLufs: -16 }
+            WaitFor(() => task.IsCompleted, 3) && task.Result is { Cue: true, Separate: true, Tracklist: true, Report: true, Tags.Year: "1986", TargetLufs: -16 }
             && task.Result.Extensions(".wav").SequenceEqual([".wav", ".flac", ".mp3"]));
 
         Key(PhysicalKey.E, RawInputModifiers.Control | RawInputModifiers.Shift);

@@ -115,14 +115,15 @@ public static class MixExport
         if (total <= 0) throw new InvalidOperationException("The mix is empty.");
         double elapsed = 0;
         string identity = job?.RecoveryIdentity(stems.MachineId) ?? "";
-        bool waveOnly = options.Extensions(Path.GetExtension(path)).All(ext => ext.Equals(".wav", StringComparison.OrdinalIgnoreCase));
+        bool waveOnly = options.PackedRecovery(Path.GetExtension(path));
         double reserve = job?.Prefix is { } prefix && string.Equals(Path.GetPathRoot(prefix), Path.GetPathRoot(path),
             StringComparison.OrdinalIgnoreCase) ? needed : 0;
         MasterReport? WritePlan(MixPlan audio, string output, AudioTags metadata, string what, int part)
         {
             Checkpoint();
             var outputs = set.Outputs(output);
-            if (outputs.Length == 0) { elapsed += audio.Length; return null; }
+            bool reportMaster = options.Report && part == 0;
+            if (outputs.Length == 0 && !reportMaster) { elapsed += audio.Length; return null; }
             MasterReport? report = null;
             var memo = audio == plan ? reuse : null;
             double analysis = 0;
@@ -132,14 +133,15 @@ public static class MixExport
                 Checkpoint();
                 progress?.Invoke(stage, 0.4 + 0.59 * (elapsed + share * audio.Length) / total);
             }
-            if (options.TargetLufs is double target)
+            if (options.TargetLufs.HasValue || reportMaster)
             {
                 analysis = 0.4;
                 void Measuring(double done) => Update("Measuring " + what, done * analysis);
                 report = memo?.Measure(audio, options.Range, Measuring, cancel)
                     ?? MasterCheck.Measure(audio, Measuring, cancel, options.Range);
-                gain = (float)Math.Pow(10, report.GainDb(target) / 20);
+                if (options.TargetLufs is double target) gain = (float)Math.Pow(10, report.GainDb(target) / 20);
             }
+            if (outputs.Length == 0) { elapsed += audio.Length; return report; }
             var window = ExportWindow.Of(audio.Length, options.Range);
             using var recovery = ExportResume.Open(job?.Prefix, part, identity, window, gain, waveOnly, reserve, Checkpoint);
             if (job?.Prefix is not null && recovery is null) job.RecoveryLimited = true;
@@ -177,7 +179,8 @@ public static class MixExport
         }
         progress?.Invoke("Finishing files", 0.99);
         Checkpoint();
-        set.Finish(ExportFiles.ChaptersOf(mix, options, plan.Length), tags, cancel, wait);
+        set.Finish(ExportFiles.ChaptersOf(mix, options, plan.Length), tags, cancel, wait,
+            options.Report ? new ExportReport(master!, options.TargetLufs, ExportWindow.Of(plan.Length, options.Range)) : null);
         progress?.Invoke("Export complete", 1);
         return master;
     }

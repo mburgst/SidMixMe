@@ -2,6 +2,9 @@ using SidMixMe.Sid;
 
 namespace SidMixMe.Mixing;
 
+internal enum HandoverRisk { Clear, Timing, Bass, Melody, Clash, Uncertain }
+internal readonly record struct HandoverSpan(double From, double To, HandoverRisk Risk);
+
 /// <summary>Musical estimates sampled in playback time. Look up both sets of
 /// source sections through the actual tempo curves and loop boundaries.</summary>
 internal static class OverlapFit
@@ -30,7 +33,22 @@ internal static class OverlapFit
     private static string? Key(Clip c, TuneSection section, double rate) =>
         MusicKey.Shift(section.Key ?? c.Key, c.Semitones + (c.KeepPitch ? 0 : 12 * Math.Log2(rate)));
 
-    internal static double Cost(Clip a, Clip b, double seconds, double globalHarmony, bool explain, out string details)
+    internal static IReadOnlyList<HandoverSpan> Inspect(Clip outgoing, Clip incoming)
+    {
+        static double End(Clip c)
+        {
+            var map = new TimeMap(c.Speed, c.Tempo);
+            return c.Start + map.ToHeard(c.Out) - map.ToHeard(c.In);
+        }
+        double duration = Math.Min(End(outgoing), End(incoming)) - incoming.Start;
+        var spans = new List<HandoverSpan>();
+        if (duration > 0 && !outgoing.Mute && !incoming.Mute && outgoing.Solo == incoming.Solo)
+            Cost(outgoing, incoming, duration, 0, false, out _, spans);
+        return spans;
+    }
+
+    internal static double Cost(Clip a, Clip b, double seconds, double globalHarmony, bool explain, out string details,
+        List<HandoverSpan>? spans = null)
     {
         details = "";
         if (seconds < 0.05) return globalHarmony;
@@ -46,7 +64,8 @@ internal static class OverlapFit
         int found = 0, stable = 0, local = 0, clashes = 0;
         // Keep long overlaps bounded, and still sample the narrow handover
         // in a two-bar voice swap. Never infer pitch from a noisy section.
-        int steps = (int)Math.Clamp(Math.Ceiling(seconds * 2), 9, 48);
+        int steps = spans == null ? (int)Math.Clamp(Math.Ceiling(seconds * 2), 9, 48)
+            : (int)Math.Clamp(Math.Ceiling(seconds * 8), 9, 512);
         for (int i = 0; i < steps; i++)
         {
             double elapsed = seconds * (i + 0.5) / steps;
@@ -55,24 +74,44 @@ internal static class OverlapFit
             if (left.At(u) is not { } x || right.At(v) is not { } y) continue;
             found++;
             double ra = ta.TempoAt(p), rb = tb.TempoAt(q);
-            leads += Math.Min(x.LeadActivity * Activity(a, x.Roles?.Melody, p),
+            double lead = Math.Min(x.LeadActivity * Activity(a, x.Roles?.Melody, p),
                 y.LeadActivity * Activity(b, y.Roles?.Melody, q));
-            bass += Math.Min(x.BassActivity * Activity(a, x.Roles?.Bass, p) * a.Bass.At(p),
+            double low = Math.Min(x.BassActivity * Activity(a, x.Roles?.Bass, p) * a.Bass.At(p),
                 y.BassActivity * Activity(b, y.Roles?.Bass, q) * b.Bass.At(q));
+            leads += lead;
+            bass += low;
             energy += Math.Abs((x.Energy - y.Energy) ?? 0);
+            double mismatch = 0;
             if (x.Stable && y.Stable)
             {
                 stable++;
-                rhythm += Math.Min(1, 10 * Math.Abs(Beats.Fold(x.Bpm!.Value * ra / (y.Bpm!.Value * rb)) - 1));
+                mismatch = Math.Min(1, 10 * Math.Abs(Beats.Fold(x.Bpm!.Value * ra / (y.Bpm!.Value * rb)) - 1));
+                rhythm += mismatch;
             }
-            drift += Math.Max(Drift(a, u, x), Drift(b, v, y));
-            if (x.Key == null && y.Key == null) { harmony += globalHarmony; continue; }
-            var first = Key(a, x, ra);
-            var second = Key(b, y, rb);
-            if (first == null || second == null) { harmony += globalHarmony; continue; }
-            local++;
-            if (MusicKey.Distance(first, second) is int d) harmony += 2 * d;
-            else { clashes++; harmony += 26; }
+            double shift = Math.Max(Drift(a, u, x), Drift(b, v, y));
+            drift += shift;
+            bool clash = false;
+            if ((x.Key != null || y.Key != null) && Key(a, x, ra) is string first && Key(b, y, rb) is string second)
+            {
+                local++;
+                if (MusicKey.Distance(first, second) is int d) harmony += 2 * d;
+                else { clashes++; harmony += 26; clash = true; }
+            }
+            else harmony += globalHarmony;
+            if (spans == null) continue;
+
+            // Use the same thresholds as the aggregate explanation. Gaps in
+            // the local analysis remain unpainted instead of implying a fit.
+            bool sounding = a.Volume.At(p) * a.Gain > 0.06 && b.Volume.At(q) * b.Gain > 0.06;
+            bool melody = lead * 44 >= 6, bassLine = low * 38 >= 5;
+            var risk = sounding && (clash || mismatch > 0.6 || melody && bassLine) ? HandoverRisk.Clash :
+                melody ? HandoverRisk.Melody : bassLine ? HandoverRisk.Bass :
+                sounding && (mismatch > 0.2 || shift > 0.2) ? HandoverRisk.Timing :
+                !x.Stable || !y.Stable ? HandoverRisk.Uncertain : HandoverRisk.Clear;
+            double from = b.Start + seconds * i / steps, to = b.Start + seconds * (i + 1) / steps;
+            if (spans.Count != 0 && spans[^1].Risk == risk && spans[^1].To == from)
+                spans[^1] = spans[^1] with { To = to };
+            else spans.Add(new(from, to, risk));
         }
         if (found == 0) return globalHarmony;
         double leadCost = Math.Min(19, leads / found * 44);

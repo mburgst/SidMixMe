@@ -1,4 +1,5 @@
 using SidMixMe.Audio;
+using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
 /// <summary>Drive the real player and preview decoder, consuming exact frame
@@ -17,6 +18,7 @@ internal static class DeviceChecks
         }
 
         Headphones(check, plan);
+        ScheduledComparison(check, plan);
         foreach (string mode in new[] { "mix", "loop", "preview" })
         {
             const double from = 0.25, to = 0.3125;
@@ -158,6 +160,44 @@ internal static class DeviceChecks
             player.Stop();
             check($"{mode}: stop discards pending audio", Wait(() => !player.IsPlaying && !player.IsAuditioning && device.Queued == 0));
         }
+    }
+
+    private static void ScheduledComparison(Action<string, bool> check, MixPlan plan)
+    {
+        var clip = new Clip { Bpm = 120, Length = 90, Out = 90 };
+        clip.Tempo.Add(0, 1);
+        clip.Tempo.Add(12, 2);
+        var cue = ComparePoint.For(clip, 80);
+        var map = new TimeMap(1, clip.Tempo);
+        check("all five comparison intervals follow the integrated tempo ramp", new[] { 2, 4, 8, 16, 32 }.All(bars =>
+            cue.FramesUntil(0, new(0, 80 * Player.SampleRate), bars) ==
+                (long)Math.Round(map.ToHeard(2 * bars) * Player.SampleRate)));
+        check("automatic comparisons count downbeats over several complete loop wraps",
+            new ComparePoint(500, 100).FramesUntil(500, new(500, 1300), 16) == 6400);
+        clip.GridAnchors = [new(2, 60)];
+        var adjusted = ComparePoint.For(clip, 10);
+        check("manual anchors take priority over the original tempo during an automatic comparison",
+            adjusted.FramesUntil(0, new(0, 10 * Player.SampleRate), 2) ==
+                (long)Math.Round(map.ToHeard(6) * Player.SampleRate));
+
+        var device = new SimulatedDevice { Available = true };
+        using var player = new Player(device, milliseconds: () => 0);
+        player.ConfigureOutput("", 500);
+        // Two compressed bar clocks force several non-512-frame switches
+        // into one queue. No timer or UI callback advances these plans.
+        const int startA = 11025, startB = 5512, lengthA = 3737, lengthB = 3353;
+        var a = new Player.PreviewSlice(new(startA, startA + lengthA), plan, null, new(startA, lengthA / 8d), new object());
+        var b = new Player.PreviewSlice(new(startB, startB + lengthB), plan.PreviewGain(0.7), null, new(startB, lengthB / 8d), new object());
+        var pass = player.Preview(null, new(a, b, 2));
+        bool At(Player.PreviewSlice slice, long frame) => Wait(() => player.Clock.Frame == frame && ReferenceEquals(pass.Audible, slice.Tag));
+        check("a 500 ms ring with future A/B switches initially presents A", At(a, startA) && device.Queued >= Player.SampleRate / 2);
+        device.Read(lengthA - 1);
+        check("the final unplayed sample of A stays on A", At(a, startA + lengthA - 1));
+        device.Read(1);
+        check("B begins on the exact non-block-aligned bar sample", At(b, startB));
+        device.Read(lengthB);
+        check("the automatic return to A uses B's own tempo and preserves the device", At(a, startA) &&
+            device.Starts == 1 && device.Underruns == 0);
     }
 
     private static void Headphones(Action<string, bool> check, MixPlan plan)

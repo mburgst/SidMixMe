@@ -11,6 +11,7 @@ using SidMixMe.Sid;
 //    or: SidMixMe.Checks --time tune.sid   how fast it renders
 //    or: SidMixMe.Checks --benchmark       synthetic analysis and PCM comparison
 //    or: SidMixMe.Checks --index-benchmark     compact analysis index and first filter
+//    or: SidMixMe.Checks --wave-benchmark      cached waveform and verified audio for 10–250 tunes
 //    or: SidMixMe.Checks --startup-benchmark 100000   headless window and HVSC-style metadata
 //    or: SidMixMe.Checks --audio tune.sid  the audio device, starting and stopping
 //    or: SidMixMe.Checks --analyse tune.sid ...
@@ -27,6 +28,8 @@ if (args is ["--startup-benchmark", var size] && int.TryParse(size, out int path
     return GuiChecks.StartupBenchmark(paths);
 if (args is ["--index-benchmark"])
     return IndexChecks59.Benchmark();
+if (args is ["--wave-benchmark"])
+    return WaveChecks510.Benchmark();
 if (args is ["--benchmark"])
     return await PerformanceChecks.Run();
 if (args is ["--wav", ..])

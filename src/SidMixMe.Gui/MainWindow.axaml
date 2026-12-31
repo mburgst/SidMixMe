@@ -129,7 +129,7 @@
         <Button x:Name="RecentButton" Classes="tool" Content="Recent" ToolTip.Tip="Recent projects and autosaves (Ctrl+Shift+O)" />
         <Button x:Name="SaveButton" Classes="tool" Content="Save" ToolTip.Tip="Ctrl+S; with Shift under another name" />
         <Button x:Name="ExportButton" Classes="tool" Content="Export…" ToolTip.Tip="Write the mix as WAV, FLAC or MP3, or pack it with its tunes as 7z (Ctrl+E)" />
-        <Button x:Name="HelpButton" Classes="tool" Content="?" ToolTip.Tip="What keys and mouse do (F1)" />
+        <Button x:Name="HelpButton" Classes="tool" Content="?" ToolTip.Tip="Help (F1). Right-click to find a command (Ctrl+K)." />
       </StackPanel>
     </Grid>
 
@@ -177,7 +177,7 @@
           <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="4">
             <TextBlock Classes="step" Text="1  Tunes" />
             <TextBlock x:Name="SearchStatus" Grid.Column="1" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <Button x:Name="FilterButton" Grid.Column="2" Classes="tool" Content="Filter" Padding="4,3" ToolTip.Tip="Filter by favourites, listening history, composer, tempo and key" />
+            <Button x:Name="FilterButton" Grid.Column="2" Classes="tool" Content="Filter" Padding="4,3" ToolTip.Tip="Filter, collections and playlists. Ctrl+Shift+B to sort, tag or mix several songs." />
             <Button x:Name="FilesButton" Grid.Column="3" Content="Add SIDs…" Padding="5,3" ToolTip.Tip="Pick one or more files for the setlist (Ctrl+I)" />
             <Button x:Name="FoldersButton" Grid.Column="4" Classes="tool" Content="Folders…" Padding="5,3" ToolTip.Tip="Search your own folders or the High Voltage SID Collection">
               <Button.Flyout>
@@ -210,7 +210,7 @@
           <TextBlock x:Name="EmptyLibrary" Grid.Row="2" Classes="soft" IsVisible="False"
                      Margin="4" TextWrapping="Wrap" IsHitTestVisible="False"
                      Text="Choose Folders… to search your HVSC or local SID folders. Add SIDs… sends files straight to the setlist." />
-          <ListBox x:Name="TuneList" Grid.Row="2" Background="Transparent">
+          <ListBox x:Name="TuneList" Grid.Row="2" Background="Transparent" SelectionMode="Multiple">
             <ListBox.ItemTemplate>
               <DataTemplate x:DataType="gui:TuneItem">
                 <Grid ColumnDefinitions="19,3*,2*,Auto,22" ColumnSpacing="4" Background="Transparent" ToolTip.Tip="{Binding Tip}">

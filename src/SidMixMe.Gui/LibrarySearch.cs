@@ -3,6 +3,8 @@ using SidMixMe.Library;
 
 namespace SidMixMe.Gui;
 
+internal enum BrowserOrder { Relevance, Title, BPM, Key, Energy, Rating, Uses, LastUsed }
+
 internal sealed record LibraryCriteria(int View = 0, string Composer = "", int? Minimum = null, int? Maximum = null, string Key = "",
     int Rating = 0, string Tag = "", bool Unused = false, string? Crate = null)
 {
@@ -20,13 +22,20 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
     public int Page { get; set; } = page;
     public int Total { get; set; }
     public LibraryCriteria Criteria { get; } = settings.Library;
-    public string[] Personal { get; } = settings.Library.View switch
+    internal BrowserOrder Order { get; init; } = settings.BrowserOrder;
+    internal bool Descending { get; init; } = settings.BrowserDescending;
+    private readonly string[] _personal = settings.Library.View switch
     {
         1 => [.. settings.Favourites], 2 => [.. settings.ListeningHistory],
-        3 => [.. settings.Cards.Where(p => p.Value.Any(c => c.Matches(settings.Library))).Select(p => p.Key)], _ => []
+        _ => []
     };
+    // Choose one existing copy of a SID for the crate even when the file is in
+    // several folders. Missing paths remain linked in case a drive comes back.
+    public string[] Personal => Criteria.View != 3 ? _personal :
+        [.. _cards.Files.Where(p => _cards.Records.TryGetValue(p.Value, out var songs) && songs.Any(c => c.Matches(Criteria)))
+            .OrderBy(p => p.Key, StringComparer.Ordinal).Where(p => File.Exists(p.Key)).DistinctBy(p => p.Value).Select(p => p.Key)];
     public Dictionary<string, int> Songs { get; } = new(settings.Songs);
-    private readonly Dictionary<string, SongCard[]> _cards = settings.Library.HasCards ? new(settings.Cards) : [];
+    private readonly CardIndex _cards = settings.Catalogue.Snapshot();
     internal readonly Dictionary<string, int[]> Matches = [];
     public List<(string File, int Song)> Pending { get; } = [];
     public int Unknown { get; private set; }
@@ -42,7 +51,9 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
         string file = FullPath(tune, root);
         int selected = Songs.GetValueOrDefault(file);
         if (!Criteria.HasCards) return Music(file, selected);
-        var known = _cards.GetValueOrDefault(file) ?? [];
+        var known = _cards.Songs(file, facts.Content(file));
+        if (known.Length == 0 && (Criteria.Rating > 0 || !string.IsNullOrWhiteSpace(Criteria.Tag) || Criteria.Crate != null))
+            return false;
         if (selected == 0 && known.Length > 0) selected = known[0].DefaultSong;
         var candidates = known.AsEnumerable();
         if (!known.Any(c => c.Song == selected)) candidates = candidates.Append(new(selected, selected));
@@ -50,6 +61,27 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
         if (matched.Length == 0) return false;
         Matches[file] = matched;
         return true;
+    }
+
+    internal List<TuneItem> Sorted(IEnumerable<TuneItem> items)
+    {
+        int Song(TuneItem item) => item.FixedSong ?? Songs.GetValueOrDefault(item.File);
+        SongCard? Card(TuneItem item) => _cards.Card(item.File, Song(item), facts.Content(item.File));
+        IComparable? Value(TuneItem item) => Order switch
+        {
+            BrowserOrder.Title => item.Title,
+            BrowserOrder.BPM => facts.Get(item.File, Song(item))?.Bpm,
+            BrowserOrder.Key => facts.Get(item.File, Song(item))?.Key,
+            BrowserOrder.Energy => facts.Energy(item.File, Song(item)),
+            BrowserOrder.Rating => Card(item)?.Stars ?? 0,
+            BrowserOrder.Uses => Card(item)?.Uses ?? 0,
+            BrowserOrder.LastUsed => Card(item)?.LastUsed,
+            _ => null
+        };
+        if (Order == BrowserOrder.Relevance) return [.. items];
+        var known = items.Select(item => (Row: item, SortKey: Value(item))).OrderBy(x => x.SortKey == null);
+        var sorted = Descending ? known.ThenByDescending(x => x.SortKey) : known.ThenBy(x => x.SortKey);
+        return [.. sorted.Select(x => x.Row)];
     }
 
     private bool Music(string file, int song)

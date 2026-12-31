@@ -37,8 +37,8 @@ public static class ProjectPackage
         var tunes = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         var places = new Dictionary<string, (string File, string Md5)>();
         var headers = new Dictionary<string, SidFile>();
-        int collected = 0, total = copy.Clips.Count + copy.Setlist.Count;
-        foreach (Clip clip in copy.Tunes)
+        int collected = 0, total = copy.ProjectTunes.Count();
+        foreach (Clip clip in copy.ProjectTunes)
         {
             cancel.ThrowIfCancellationRequested();
             if (!places.TryGetValue(clip.File, out (string File, string Md5) place))
@@ -65,6 +65,8 @@ public static class ProjectPackage
                 if (tunes.Count > MostFiles - 2)
                     throw new InvalidDataException("There are too many tunes for one package.");
             }
+            if (!string.IsNullOrEmpty(clip.Md5) && !clip.Md5.Equals(place.Md5, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException($"The file for \"{clip.Title}\" changed. Repair the project before packing it.");
             (clip.File, clip.Md5) = place;
             if (++collected % Math.Max(1, total / 100) == 0)
                 progress?.Invoke("Collecting tunes", 0.25 * collected / total);
