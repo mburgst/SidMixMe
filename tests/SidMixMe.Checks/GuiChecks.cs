@@ -688,6 +688,15 @@ internal static partial class GuiChecks
         Picture("16-setlist");
 
         Named<ComboBox>("LengthBox", hidden: true).SelectedIndex = 5;
+        Check("Quick Mix fits the compact welcome panel", Inside(Named<Button>("QuickMixButton"), timeline));
+        Press("QuickMixButton");
+        Check("Quick Mix opens a provisional timeline", WaitFor(() => document.Mix.QuickMix &&
+            document.Mix.Clips.Count == 2 && Named<Button>("MakeMixButton").IsEnabled, 40));
+        Check("the next step offers full optimisation", Named<Button>("MakeMixButton").Content?.ToString() == "Optimize mix");
+        Picture("511-quick");
+        document.Undo();
+        Check("undo removes the draft without clearing the setlist", !document.Mix.QuickMix && document.Mix.Clips.Count == 0 &&
+            document.Mix.Setlist.Count == 2);
         Press("MakeMixButton");
         Check("one click makes the mix", WaitFor(() => document.Mix.Clips.Count == 2, 400));
         Wait(1);
@@ -717,6 +726,15 @@ internal static partial class GuiChecks
         for (int i = 0; i < 20; i++) Key(PhysicalKey.ArrowLeft);
         Check($"steadily slower ({Named<TextBlock>("DriftText").Text}), {Off() * 1000:F3} ms", Blend.Drift(document.Selected!) < 0.97 && Off() < 1e-4);
         Picture("18-steadily-slower");
+        if (timeline.TempoArea(document.Selected!) is Rect badge)
+        {
+            Click(timeline, badge.Center);
+            Click(timeline, badge.Center);
+            Check("double-clicking the BPM label restores the original speed", MixDocument.HasOwnTempo(document.Selected!));
+            document.Undo();
+            document.Select(document.Mix.Clips[1]);
+        }
+        else Check("the changing BPM label is visible", false);
         timeline.Focus();
         Key(PhysicalKey.R);
         Check($"R brings the original tempo back ({Status()})", MixDocument.HasOwnTempo(document.Selected!) && Off() < 1e-4 && end == 1 && Named<Button>("OriginalTempoButton") is { IsVisible: true, IsEnabled: false });

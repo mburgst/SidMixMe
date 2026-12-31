@@ -33,6 +33,8 @@ internal static class SectionChecks56
         var parts = TuneAnalysis.AnalyseSections(recording, 0, default);
         var first = parts.Items[0];
         var second = parts.Items[1];
+        VoiceChecks511.Run(check, parts);
+        SidProcessingChecks511.Run(check);
         check($"per-section pulse {first.Bpm:F2} to {second.Bpm:F2} BPM, followed by a break",
             parts.Valid(36) && first is { Stable: true, Bpm: > 119.9 and < 120.1 }
             && second is { Stable: true, Bpm: > 99.9 and < 100.1 } && parts.Changes() == 1

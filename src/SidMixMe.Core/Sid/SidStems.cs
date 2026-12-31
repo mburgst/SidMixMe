@@ -29,18 +29,22 @@ public static class SidStems
         const int PerChip = Clip.TracksPerChip, Rest = PerChip - 1;
         const uint All = 7;
         int chips = recording.Chips.Count;
-        var hasSamples = new bool[chips];
+        var profiles = Profile(recording, cancel);
+        bool[] hasSamples = [.. profiles.Select(p => p.HasSamples)];
         var jobs = new List<(int Track, bool Plain, SidRecording Source, uint Voices)>();
         SidRecording mixed = arrange?.Invoke(recording, null) ?? recording;
         for (int chip = 0; chip < chips; chip++)
         {
-            SidRecording clean = WithoutSamples(recording, chip, out hasSamples[chip]);
+            SidRecording clean = !hasSamples[chip] ? recording : WithoutSamples(recording, chip, profiles[chip], cancel);
             SidRecording voices = hasSamples[chip] ? arrange?.Invoke(clean, null) ?? clean : mixed;
             for (int voice = 0; voice < Rest; voice++)
             {
                 int track = chip * PerChip + voice;
                 // A voice that never gets a waveform is only the chip's constant, which the rest keeps.
-                bool silent = NeverSounds(recording, chip, voice);
+                bool silent = (profiles[chip].Sounding & (1 << voice)) == 0;
+                // A live render publishes progress in track order. Only it
+                // needs placeholder jobs for absent oscillators.
+                if (silent && (live is null || arrange is not null)) continue;
                 bool own = arrange is not null && hasOwnLoop?.Invoke(track) == true;
                 jobs.Add((track, true, voices, silent ? 0 : 1u << voice));
                 if (own && !silent)
@@ -123,16 +127,39 @@ public static class SidStems
         }
     }
 
-    /// <summary>Its waveform bits stay off all the time, and so it has no part of its own.</summary>
-    private static bool NeverSounds(SidRecording recording, int chip, int voice)
+    private const int SampleWritesPerWindow = 10;
+
+    private struct ChipProfile
     {
-        int control = voice * 7 + 4;
-        foreach (SidWrite write in recording.Writes)
+        public int Sounding;
+        public bool HasSamples;
+        public Dictionary<long, int>? VolumeChanges;
+    }
+
+    /// <summary>One bus scan across all chips, including silent voices. The
+    /// register stream remains immutable while the jobs run in parallel.</summary>
+    private static ChipProfile[] Profile(SidRecording recording, CancellationToken cancel)
+    {
+        var profiles = new ChipProfile[recording.Chips.Count];
+        long window = (long)(recording.CpuHz / 50);
+        var source = recording.Writes;
+        for (int i = 0; i < source.Length; i++)
         {
-            if (write.Chip == chip && write.Register == control && (write.Value & 0xf0) != 0)
-                return false;
+            if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
+            ref readonly SidWrite write = ref source[i];
+            ref ChipProfile profile = ref profiles[write.Chip];
+            if (write.Register == VolumeRegister && write.Cycle >= recording.StartCycle)
+            {
+                var counts = profile.VolumeChanges ??= [];
+                long frame = write.Cycle / window;
+                int count = counts.GetValueOrDefault(frame);
+                if (count < SampleWritesPerWindow && (counts[frame] = count + 1) == SampleWritesPerWindow)
+                    profile.HasSamples = true;
+            }
+            else if ((write.Value & 0xf0) != 0)
+                profile.Sounding |= write.Register switch { 4 => 1, 11 => 2, 18 => 4, _ => 0 };
         }
-        return true;
+        return profiles;
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(double, int, SoundEngine), double> Rates = new();
@@ -149,27 +176,15 @@ public static class SidStems
     /// Holds the volume at its maximum wherever a tune plays samples through it. Every
     /// voice would otherwise carry its own copy of them. Ordinary fades stay.
     /// </summary>
-    private static SidRecording WithoutSamples(SidRecording recording, int chip, out bool found)
+    private static SidRecording WithoutSamples(SidRecording recording, int chip, ChipProfile profile, CancellationToken cancel)
     {
-        const int SampleWritesPerWindow = 10;
         long window = (long)(recording.CpuHz / 50);
-        SidWrite[] source = recording.Writes;
-        Dictionary<long, int> counts = [];
-        foreach (SidWrite write in source)
-        {
-            if (write.Chip == chip && write.Register == VolumeRegister && write.Cycle >= recording.StartCycle)
-                counts[write.Cycle / window] = counts.GetValueOrDefault(write.Cycle / window) + 1;
-        }
-
-        found = counts.Values.Any(count => count >= SampleWritesPerWindow);
-        if (!found)
-            return recording;
-
-        var writes = (SidWrite[])source.Clone();
+        var writes = (SidWrite[])recording.Writes.Clone();
         for (int i = 0; i < writes.Length; i++)
         {
+            if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
             if (writes[i].Chip == chip && writes[i].Register == VolumeRegister
-                && counts.GetValueOrDefault(writes[i].Cycle / window) >= SampleWritesPerWindow)
+                && profile.VolumeChanges!.GetValueOrDefault(writes[i].Cycle / window) >= SampleWritesPerWindow)
                 writes[i].Value |= 0x0f;
         }
         return recording.With(writes, recording.EndCycle);

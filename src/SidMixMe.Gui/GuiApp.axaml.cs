@@ -12,7 +12,7 @@ internal sealed partial class GuiApp : Application
     {
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
         {
-            var window = new MainWindow(desktop.Args?.FirstOrDefault(File.Exists));
+            var window = new MainWindow(desktop.Args?.FirstOrDefault(File.Exists), Program.Startup?.GetAwaiter().GetResult());
             // An X11 desktop can have displays but no designated primary or window manager.
             // Keep the compact XAML defaults if the platform supplies no usable geometry.
             var screen = window.Screens.Primary ?? window.Screens.All.FirstOrDefault();

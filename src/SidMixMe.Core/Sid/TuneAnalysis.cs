@@ -40,8 +40,11 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
     /// Works on the register writes: notes start where a gate opens, and the frequency
     /// registers name the pitch. No sound has to be analysed.
     /// </summary>
-    public static TuneAnalysis Of(SidRecording recording)
+    public static TuneAnalysis Of(SidRecording recording) => Of(recording, default, true);
+
+    internal static TuneAnalysis Of(SidRecording recording, CancellationToken cancel, bool parallel)
     {
+        cancel.ThrowIfCancellationRequested();
         List<double> onsets = [];
         double[] pitches = new double[12];
         double tuningX = 0, tuningY = 0;
@@ -54,8 +57,11 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         var frequency = new int[voices];
         var control = new byte[voices];
         var since = new double[voices];
-        foreach (SidWrite write in recording.Writes)
+        var writes = recording.Writes;
+        for (int i = 0; i < writes.Length; i++)
         {
+            if ((i & 4095) == 0) cancel.ThrowIfCancellationRequested();
+            ref readonly SidWrite write = ref writes[i];
             if (write.Cycle >= recording.EndCycle)
                 break;
             int voice = write.Register / 7, offset = write.Register % 7;
@@ -95,7 +101,7 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         foreach ((double semitone, double weight) in notes)
             pitches[(((int)Math.Round(semitone - tuning) % 12) + 12) % 12] += weight;
 
-        (double? bpm, double beat, double confidence) = Grid(onsets);
+        (double? bpm, double beat, double confidence) = Grid(onsets, cancel: cancel, parallel: parallel);
         double duration = Math.Max(0.01, recording.Seconds);
         double capacity = duration * Math.Max(1, voices);
         return new TuneAnalysis(bpm, beat, FindKey(pitches), Math.Round(tuning, 3))
@@ -268,10 +274,20 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         return (bpm, beat);
     }
 
-    private static (double? Bpm, double FirstBeat, double Confidence) Grid(List<double> onsets, int minimum = 16)
+    // At most one extra worker across the whole library, even when several
+    // background jobs are measuring independent tunes.
+    private static int _gridHelper;
+
+    private static (double? Bpm, double FirstBeat, double Confidence) Grid(List<double> onsets, int minimum = 16,
+        CancellationToken cancel = default, bool parallel = false)
     {
         if (onsets.Count < minimum)
             return (null, 0, 0);
+
+        // Keep exactly the same order of floating-point operations for every
+        // candidate. Only the winning quarter needs its phase.
+        var angles = new double[onsets.Count];
+        for (int i = 0; i < angles.Length; i++) angles[i] = 2 * Math.PI * onsets[i];
 
         // How well the onsets fall on a grid of beats, halves and quarters.
         double Score(double bpm)
@@ -281,26 +297,50 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
             return (Strength(period).Length + Strength(period / 2).Length + 1.5 * Strength(period / 4).Length) * prior;
         }
 
-        (double Length, double Phase) Strength(double period)
+        (double Length, double Phase) Strength(double period, bool includePhase = false)
         {
             double x = 0, y = 0;
-            foreach (double onset in onsets)
+            foreach (double angle in angles)
             {
-                (double sin, double cos) = Math.SinCos(2 * Math.PI * onset / period);
+                (double sin, double cos) = Math.SinCos(angle / period);
                 x += cos;
                 y += sin;
             }
-            return (Math.Sqrt(x * x + y * y) / onsets.Count, Math.Atan2(y, x) / (2 * Math.PI));
+            return (Math.Sqrt(x * x + y * y) / angles.Length, includePhase ? Math.Atan2(y, x) / (2 * Math.PI) : 0);
         }
 
         // The longer the tune, the sharper the peak, so the step follows its length.
         double span = Math.Max(10, onsets[^1] - onsets[0]);
-        double best = 0, bestScore = 0;
-        for (double bpm = 70; bpm <= 180; bpm += 4 / span)
+        double increment = 4 / span;
+        (double Bpm, double Score) Search(double from, double until)
         {
-            double score = Score(bpm);
-            if (score > bestScore) (best, bestScore) = (bpm, score);
+            (double Bpm, double Score) winner = default;
+            for (double bpm = from; bpm < until && bpm <= 180; bpm += increment)
+            {
+                cancel.ThrowIfCancellationRequested();
+                double score = Score(bpm);
+                if (score > winner.Score) winner = (bpm, score);
+            }
+            return winner;
         }
+        double best, bestScore;
+        if (parallel && Environment.ProcessorCount >= 4 && span * angles.Length >= 15000 &&
+            Interlocked.CompareExchange(ref _gridHelper, 1, 0) == 0)
+        {
+            try
+            {
+                // Continue the same additive sequence on the second worker.
+                // Starting at exactly 125 would change rounding and tie breaks.
+                double split = 70;
+                while (split < 125) split += increment;
+                (double Bpm, double Score) early = default, late = default;
+                Parallel.Invoke(new ParallelOptions { MaxDegreeOfParallelism = 2, CancellationToken = cancel },
+                    () => early = Search(70, split), () => late = Search(split, 181));
+                (best, bestScore) = late.Score > early.Score ? late : early;
+            }
+            finally { Volatile.Write(ref _gridHelper, 0); }
+        }
+        else (best, bestScore) = Search(70, 181);
         for (double step = 2 / span; step > 0.0005; step /= 2)
             foreach (double bpm in new[] { best - step, best + step })
                 if (Score(bpm) is var score && score > bestScore) (best, bestScore) = (bpm, score);
@@ -308,7 +348,7 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
         // The notes lie on quarters of the beat. The phase of the beats themselves would be
         // drawn aside by every note between them.
         double quarter = 15 / best, period = 60 / best;
-        (double strength, double phase) = Strength(quarter);
+        (double strength, double phase) = Strength(quarter, includePhase: true);
         if (strength < 0.35)
             return (null, 0, 0);
         double grid = phase * quarter;

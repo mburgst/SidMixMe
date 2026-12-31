@@ -31,6 +31,21 @@ internal sealed partial class MainWindow
     {
         MakeMixButton.Click += async (_, _) => await MakeMix();
         StartMixButton.Click += async (_, _) => await MakeMix();
+        QuickMixButton.Click += async (_, _) => await MakeMix(quick: true);
+        MakeMixButton.ContextRequested += (_, e) =>
+        {
+            var menu = new ContextMenu();
+            static void Item(ContextMenu menu, string title, Action run)
+            {
+                var item = new MenuItem { Header = title };
+                item.Click += (_, _) => run();
+                menu.Items.Add(item);
+            }
+            Item(menu, "Quick Mix · use available measurements", () => _ = MakeMix(quick: true));
+            if (_document.Mix.Clips.Count > 0) Item(menu, "Optimize mix · keep edits", () => _ = MakeMix(optimize: true));
+            menu.Open(MakeMixButton);
+            e.Handled = true;
+        };
         PickButton.Click += async (_, _) => await PickSids();
         FilesButton.Click += async (_, _) => await PickSids();
         StartFoldersButton.Click += (_, _) => FoldersButton.Flyout?.ShowAt(StartFoldersButton);
@@ -176,9 +191,9 @@ internal sealed partial class MainWindow
         bool empty = mix.Clips.Count == 0;
         int count = mix.Setlist.Count;
         Welcome.IsVisible = empty;
-        StartMixButton.IsVisible = count > 0;
+        QuickMixButton.IsVisible = StartMixButton.IsVisible = count > 0;
         PickButton.Classes.Set("accent", count == 0);
-        MakeMixButton.Content = empty ? "Make the mix" : "Update mix…";
+        MakeMixButton.Content = empty ? "Make the mix" : mix.QuickMix ? "Optimize mix" : "Update mix…";
         WelcomeTitle.Text = count == 0 ? "SidMixMe" : count == 1 ? "1 tune in your setlist" : $"{count} tunes in your setlist";
         WelcomeHint.Text = count == 0
             ? "Add SID files or double-click tunes in the browser to start your setlist."
@@ -511,7 +526,7 @@ internal sealed partial class MainWindow
         int selected = SetlistBox.Selection.Count;
         SetlistFacts.Text = selected > 1 ? $"{selected} selected" : _listDuration;
         int count = _document.Mix.Setlist.Count;
-        StartMixButton.IsEnabled = MakeMixButton.IsEnabled = count > 0 && _export is null;
+        QuickMixButton.IsEnabled = StartMixButton.IsEnabled = MakeMixButton.IsEnabled = count > 0 && _export is null;
         SortButton.IsEnabled = count > 2 && _export is null && !_document.Mix.Setlist.Any(_document.IsAnalysing);
         ToMixButton.IsEnabled = DropButton.IsEnabled = SetlistBox.SelectedItem is not null;
     }
@@ -539,16 +554,17 @@ internal sealed partial class MainWindow
         return place;
     }
 
-    private async Task MakeMix(bool sort = false)
+    private async Task MakeMix(bool sort = false, bool quick = false, bool optimize = false)
     {
         if (_export is not null || _document.Mix.Setlist.Count == 0)
         {
             Say(_export is null ? "The setlist is empty. Double-click some tunes on the left first." : "Something else is still running.");
             return;
         }
-        bool update = false;
-        bool review = sort || _document.Mix.Clips.Count > 0;
-        if (!sort && review)
+        bool existing = _document.Mix.Clips.Count > 0;
+        bool update = existing && (quick || optimize || _document.Mix.QuickMix);
+        bool review = sort || existing;
+        if (!sort && review && !update)
         {
             var dialog = PanelWindow("Update the timeline", 500);
             bool locks = _document.Mix.Clips.Any(c => c.Locked || c.LockTransition);
@@ -576,7 +592,7 @@ internal sealed partial class MainWindow
             bool applied = !review;
             async Task<bool> Preview(MixProposal result) => applied = await ReviewPlan(result, update);
             string done = await _document.MakeMix((what, share) => { Say($"{what}…"); WorkBar.Value = share; }, _export.Token,
-                update, review ? Preview : null, sort);
+                update, review ? Preview : null, sort, quick);
             if (!sort && applied) ShowProject();
             Say(done);
         }

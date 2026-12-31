@@ -16,7 +16,7 @@ internal enum EditMode { Move, Volume, Tempo, Loop, Bass, Mid, Treble, Filter }
 /// for every voice. It draws itself and does the mouse work; the playhead is another
 /// control on top, so that playing does not redraw all of this.
 /// </summary>
-internal sealed class TimelineView : Control
+internal sealed partial class TimelineView : Control
 {
     public const double RulerHeight = 26;
     private const double TitleHeight = 18, EmptyLane = 60;
@@ -99,7 +99,17 @@ internal sealed class TimelineView : Control
         (track % 4 == 3 ? "samples" : $"voice {track % 4 + 1}") + (clip.Tracks.Count > Mixing.Clip.TracksPerChip ? $" of chip {track / 4 + 1}" : "");
 
     /// <summary>Where the playhead stands, for snapping to it.</summary>
-    public double Playhead { get; set; }
+    private double _playhead;
+    public double Playhead
+    {
+        get => _playhead;
+        set
+        {
+            if (_playhead == value) return;
+            _playhead = value;
+            UpdateTempos();
+        }
+    }
 
     /// <summary>Seconds at the left edge.</summary>
     public double OffsetX { get => _offsetX; set { _offsetX = Math.Max(0, value); Moved(); } }
@@ -288,6 +298,7 @@ internal sealed class TimelineView : Control
 
     public override void Render(DrawingContext context)
     {
+        _tempos.Clear();
         context.FillRectangle(Back, new Rect(Bounds.Size));
         if (_document is null)
             return;
@@ -399,7 +410,7 @@ internal sealed class TimelineView : Control
         {
             DrawLoop(context, clip, time, heardIn, track, Plot(track, strip));
             DrawCurve(context, clip, time, heardIn, track, Plot(track, strip));
-            DrawLabels(context, clip, track, strip, sound, colours);
+            DrawLabels(context, clip, track, strip, sound, colours, time);
             if (selected && track >= 0 && track == Voice)
                 context.DrawRectangle(null, SelectedPen, strip.Deflate(new Thickness(1.5, 1)));
         }
@@ -619,7 +630,7 @@ internal sealed class TimelineView : Control
         return (position < 0 ? "below " : "above ") + (hz < 1000 ? $"{hz:F0} Hz" : $"{hz / 1000:F1} kHz");
     }
 
-    private void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound, Colours.Tune colours)
+    private void DrawLabels(DrawingContext context, Clip clip, int track, Rect strip, ClipSound sound, Colours.Tune colours, TimeMap time)
     {
         (Rect mute, Rect solo) = Buttons(strip);
         Track? voice = track < 0 ? null : clip.Tracks[track];
@@ -639,11 +650,20 @@ internal sealed class TimelineView : Control
         }
 
         FormattedText title = Format((clip.Locked ? "[L] " : clip.LockTransition ? "[T] " : "") + clip.Title, 12, colours.Title, FontWeight.SemiBold);
+        double room = strip.Right - x;
+        double maxTitle = Math.Max(30, room - (clip.Bpm.HasValue ? 92 : 0));
+        if (title.Width > maxTitle)
+        {
+            title.MaxTextWidth = maxTitle;
+            title.MaxLineCount = 1;
+            title.Trimming = TextTrimming.CharacterEllipsis;
+        }
         context.DrawText(title, new Point(x, strip.Y + 2));
         x += title.Width + 10;
+        if (clip.Bpm.HasValue && strip.Right - x >= 54)
+            x += DrawTempo(context, clip, time, x, strip) + 8;
         string facts = string.Join("  ", new[]
         {
-            clip.Bpm is double bpm ? clip.Speed == 1 ? $"{bpm:F1} BPM" : $"{bpm * clip.Speed:F1} BPM ({clip.Speed - 1:+0 %;-0 %})" : null,
             Sid.MusicKey.OfClip(clip), clip.UsesEqualiser ? "EQ" : null, clip.UsesFilter ? "Filter" : null
         }.OfType<string>());
         FormattedText detail = Format(facts, 11, Soft);
@@ -732,6 +752,13 @@ internal sealed class TimelineView : Control
             return;
         }
         (Clip clip, int track, Rect strip) = hit;
+        if (track < 0 && buttons.IsLeftButtonPressed && e.ClickCount == 2 && e.KeyModifiers == KeyModifiers.None &&
+            _tempos.TryGetValue(clip, out var label) && label.Area.Contains(at))
+        {
+            if (Blend.Protected(_document.Mix).Contains(clip)) Hint?.Invoke("Unlock this tune or transition to reset tempo.");
+            else { _document.Select(clip); _document.ResetTempo(clip); }
+            return;
+        }
         if (Mode == EditMode.Move && buttons.IsLeftButtonPressed &&
             (e.KeyModifiers & (KeyModifiers.Control | KeyModifiers.Meta)) != 0)
         {
@@ -875,6 +902,12 @@ internal sealed class TimelineView : Control
                 string hint = mark is null
                     ? "Shift-drag the ruler to select a range. Right-click for markers."
                     : $"{Clock(mark.At, true)}   ·   {mark.Name}   ·   {(mark.Anchor is null ? "Fixed" : "Follows tune")}   ·   Right-click to edit";
+                if (_rulerHint != hint) Hint?.Invoke(hint);
+                _rulerHint = hint;
+            }
+            else if (HitTest(at) is { Track: < 0 } hit && _tempos.TryGetValue(hit.Clip, out var label) && label.Area.Contains(at))
+            {
+                string hint = TempoHint(hit.Clip, label.Time);
                 if (_rulerHint != hint) Hint?.Invoke(hint);
                 _rulerHint = hint;
             }

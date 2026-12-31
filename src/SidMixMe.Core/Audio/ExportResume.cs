@@ -133,15 +133,13 @@ internal sealed class ExportResume : IDisposable
         // remains useful if encoding another format or publishing fails later.
         if (next != _window.End && next % (128 * ExportWindow.Block) != 0 &&
             (Next != 0 || next - _window.Start < 16 * ExportWindow.Block)) return;
-        var copy = next == _window.End ? null : mixer.Checkpoint();
-        if (next != _window.End && copy is null) return;
-        _data.Flush(true);
-        using var stream = new MemoryStream();
+        using var stream = new MemoryStream(next == _window.End ? 104 : 32 * 1024);
         using var writer = new BinaryWriter(stream);
         writer.Write(_identity);
         writer.Write(next);
         writer.Write(_hash.GetCurrentHash());
-        copy?.SaveState(writer);
+        if (next != _window.End && !mixer.TrySaveState(writer)) return;
+        _data.Flush(true);
         writer.Write(SHA256.HashData(stream.GetBuffer().AsSpan(0, (int)stream.Length)));
         string tmp = _state + ".tmp";
         using (var file = new FileStream(tmp, FileMode.Create, FileAccess.Write, FileShare.None))

@@ -34,6 +34,8 @@ internal sealed partial class MainWindow
         yield return new("Browse & mix", "Ctrl+Shift+B", "playlist crates sort collection library", () => BrowseBatch(), null);
         yield return new("Collections and ratings", "Ctrl+Shift+F", "library tags stars notes", () => Collections(TuneList.SelectedItem as TuneItem), null);
         yield return new("Tune filters", "", "playlist bpm key", ShowFilters, null);
+        yield return new("Quick Mix", "Ctrl+Alt+M", "quick preview sofort schnell", () => _ = MakeMix(quick: true), needList);
+        yield return new("Optimize mix", "", "analyse refine verbessern", () => _ = MakeMix(optimize: true), needList ?? playable);
         yield return new("Best order", "", "sort playlist", () => _ = MakeMix(true), needList);
         yield return new("Energy goal", "", "order setlist", ChooseEnergy, null);
         if (timeline || !setlist)
@@ -41,6 +43,7 @@ internal sealed partial class MainWindow
         yield return new("Review transitions", "Ctrl+T", "bass swap conflict overlap handover", ShowTransitions, playable);
         yield return new("Record automation", "Ctrl+Shift+R", "live volume tempo bass filter latch write", () => RecordMoves(c, _cursor), canEdit);
         yield return new("Automation patterns", "Ctrl+Shift+A", "curves effects bypass", () => ShowPatternEditor(c!, _cursor), needClip);
+        yield return new("Voice roles", "Ctrl+Shift+U", "SID bass drums melody arpeggio solo mute Stimmen Rollen", () => EditVoiceRoles(c!, _cursor), needClip);
         yield return new("Loop assistant", "Shift+L", "seam pcm repeat", () => LoopAssistant(c!, _cursor), canEdit);
         yield return new("Set or remove loop", "L", "repeat 4 bars", () => _document.ToggleLoop(c!, _cursor, Timeline.SnapToBeat, Timeline.Voice), canEdit);
         yield return new("Tempo assistant", "", "bpm glide median drift", () => TempoAssistant(c!), needClip);

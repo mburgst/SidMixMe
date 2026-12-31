@@ -41,6 +41,15 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
     internal readonly Dictionary<string, int[]> Matches = [];
     public List<(string File, int Song)> Pending { get; } = [];
     public int Unknown { get; private set; }
+    internal bool Reused { get; set; }
+    private readonly long _revision = facts.Revision;
+
+    internal bool SameOrder(LibrarySearch other) =>
+        Criteria == other.Criteria && Order == other.Order && Descending == other.Descending &&
+        _cards == other._cards && _preferred == other._preferred && _personal.SequenceEqual(other._personal) &&
+        Songs.Count == other.Songs.Count && Songs.All(s => other.Songs.TryGetValue(s.Key, out int n) && n == s.Value) &&
+        (!(Criteria.HasMusic || Criteria.HasCards || Order is BrowserOrder.BPM or BrowserOrder.Key or BrowserOrder.Energy) ||
+            _revision == other._revision && _revision == facts.Revision);
 
     public static string FullPath(FoundTune tune, string? root) => Path.GetFullPath(root is null
         ? tune.Path : Path.Combine(root, tune.Path.TrimStart('/').Replace('/', Path.DirectorySeparatorChar)));
@@ -65,25 +74,33 @@ internal sealed class LibrarySearch(Settings settings, TuneFacts facts, int page
         return true;
     }
 
-    internal List<TuneItem> Sorted(IEnumerable<TuneItem> items)
+    internal List<TuneItem> Sorted(IEnumerable<TuneItem> items, CancellationToken cancel = default) =>
+        Sorted(items, i => (i.File, i.FixedSong, i.Title), cancel);
+
+    internal List<T> Sorted<T>(IEnumerable<T> items, Func<T, (string File, int? Song, string Title)> read, CancellationToken cancel)
     {
-        int Song(TuneItem item) => item.FixedSong ?? Songs.GetValueOrDefault(item.File);
-        SongCard? Card(TuneItem item) => _cards.Card(item.File, Song(item), facts.Content(item.File));
-        IComparable? Value(TuneItem item) => Order switch
+        IComparable? Value(T row)
         {
-            BrowserOrder.Title => item.Title,
-            BrowserOrder.BPM => facts.Get(item.File, Song(item))?.Bpm,
-            BrowserOrder.Key => facts.Get(item.File, Song(item))?.Key,
-            BrowserOrder.Energy => facts.Energy(item.File, Song(item)),
-            BrowserOrder.Rating => Card(item)?.Stars ?? 0,
-            BrowserOrder.Uses => Card(item)?.Uses ?? 0,
-            BrowserOrder.LastUsed => Card(item)?.LastUsed,
-            _ => null
-        };
+            cancel.ThrowIfCancellationRequested();
+            var (file, fixedSong, title) = read(row);
+            int song = fixedSong ?? Songs.GetValueOrDefault(file);
+            SongCard? Card() => _cards.Card(file, song, facts.Content(file));
+            return Order switch
+            {
+                BrowserOrder.Title => title,
+                BrowserOrder.BPM => facts.Get(file, song)?.Bpm,
+                BrowserOrder.Key => facts.Get(file, song)?.Key,
+                BrowserOrder.Energy => facts.Energy(file, song),
+                BrowserOrder.Rating => Card()?.Stars ?? 0,
+                BrowserOrder.Uses => Card()?.Uses ?? 0,
+                BrowserOrder.LastUsed => Card()?.LastUsed,
+                _ => null
+            };
+        }
         if (Order == BrowserOrder.Relevance) return [.. items];
         var known = items.Select(item => (Row: item, SortKey: Value(item))).OrderBy(x => x.SortKey == null);
         var sorted = Descending ? known.ThenByDescending(x => x.SortKey) : known.ThenBy(x => x.SortKey);
-        return [.. sorted.Select(x => x.Row)];
+        return [.. sorted.Select(x => { cancel.ThrowIfCancellationRequested(); return x.Row; })];
     }
 
     private bool Music(string file, int song)

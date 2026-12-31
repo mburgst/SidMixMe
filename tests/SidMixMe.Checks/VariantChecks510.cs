@@ -10,6 +10,7 @@ internal static class VariantChecks510
         string root = Directory.CreateDirectory(Path.Combine(folder, "variants")).FullName;
         Snapshots(check);
         Files(check, root);
+        Transfers(check, root);
         Document(check, root);
     }
 
@@ -145,6 +146,39 @@ internal static class VariantChecks510
             problems.Count == 1 && repaired.Clips[0].File == repaired.Setlist[0].File &&
             MixFile.Md5Of(repaired.Clips[0].File) == MixFile.Md5Of(moved) && loaded.Clips[0].File == current &&
             ProjectRepair.Inspect(loaded).Count == 0);
+    }
+
+    private static void Transfers(Action<string, bool> check, string root)
+    {
+        Clip a = Tune("early.sid"), b = Tune("late.sid");
+        a.Length = a.Out = b.Length = b.Out = 48;
+        b.Start = 48;
+        var current = new Mix { Clips = [a, b], QuickMix = true };
+        current.StoreVariant("Set/A");
+        var other = current.WorkingCopy();
+        var recipe = new TransitionSettings(4, TransitionShape.Smooth, TransitionTempo.Keep, false);
+        Blend.Edit(other, other.Clips[0], other.Clips[1], recipe);
+        other.Clips[1].Bpm = 119;
+        current.Variants!.Add(new("Set:A", other));
+        var delta = VariantComparison.Between(current, other);
+        check("comparison resolves shared neighbours, different transitions and tempos",
+            delta is { Added: 0, Removed: 0, TempoChanges: 1, DifferentEdges: 1, Choices.Length: 1 });
+        b.LockTransition = true;
+        check("a pair locked after comparison cannot receive a transition", delta.Choices.Single().Apply(current) == null);
+        b.LockTransition = false;
+        check("transferring one transition preserves the current grid and does not change the stored mix",
+            delta.Choices.Single().Apply(current) != null && b.Transition == recipe && b.Bpm == 120 &&
+            current.Variants[0].State.Clips[1].Transition == null && current.Variants[0].State.QuickMix);
+        string before = current.ToJson();
+        string existing = Path.Combine(root, "SidMixMe - Set_A.wav");
+        File.WriteAllText(existing, "keep");
+        using var document = new MixDocument(new Settings());
+        using var queue = new SidMixMe.Audio.AudioExportQueue(document.Stems);
+        var jobs = queue.QueueVariants(current.Variants, root, ".wav", paused: true);
+        check("variant exports get two unique, non-replacing destinations without a working mix swap",
+            jobs.Count == 2 && jobs[0].Path != jobs[1].Path && jobs.All(j => Path.GetDirectoryName(j.Path) == root &&
+            j.Path != existing) && File.ReadAllText(existing) == "keep" && before == current.ToJson());
+        queue.CancelAll().GetAwaiter().GetResult();
     }
 
     private static void Document(Action<string, bool> check, string root)

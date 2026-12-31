@@ -59,6 +59,19 @@ internal static class PersonalLibraryChecks
             both[0].FixedSong == 2 && facts.Energy(file, 1) is >= 0);
         var all = browser.Find("", new LibrarySearch(new Settings(), facts) { Order = BrowserOrder.Title }, true);
         check("whole-playlist actions reach beyond the browser page", all.Items.Count == 807);
+        var paging = new Settings { BrowserOrder = BrowserOrder.Title };
+        var first = browser.Find("", new LibrarySearch(paging, facts));
+        var last = new LibrarySearch(paging, facts, 2);
+        var page = browser.Find("", last, paging: true);
+        check("sorted pages reuse the stable result and materialise only the visible rows",
+            first.Items.SequenceEqual(all.Items.Take(400)) && page.Items.SequenceEqual(all.Items.Skip(800)) && last.Reused);
+        var reverse = new LibrarySearch(paging, facts, 1) { Descending = true };
+        browser.Find("", reverse, paging: true);
+        check("reversing the global order invalidates the page snapshot", !reverse.Reused);
+        bool cancelled = false;
+        try { browser.Find("", last, cancel: new(true), paging: true); }
+        catch (OperationCanceledException) { cancelled = true; }
+        check("a cancelled query cannot deliver a stale page", cancelled);
 
         using var encoded = new MemoryStream(JsonSerializer.SerializeToUtf8Bytes(reload.Export(names)));
         var portable = PersonalLibrary.ReadPortable(encoded);

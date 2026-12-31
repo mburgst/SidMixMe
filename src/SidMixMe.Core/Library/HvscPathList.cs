@@ -22,7 +22,7 @@ public sealed class HvscPathList
     /// <paramref name="max"/> are returned; <c>Total</c> counts them all. An empty
     /// query matches everything.
     /// </summary>
-    public (List<string> Shown, int Total) Find(string query, int max)
+    public (List<string> Shown, int Total) Find(string query, int max, CancellationToken cancel = default)
     {
         string[] terms = query.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         var inName = new List<string>();
@@ -31,6 +31,7 @@ public sealed class HvscPathList
 
         foreach (string path in _paths)
         {
+            cancel.ThrowIfCancellationRequested();
             ReadOnlySpan<char> whole = path;
             ReadOnlySpan<char> name = whole[(whole.LastIndexOf('/') + 1)..];
             bool matches = true;

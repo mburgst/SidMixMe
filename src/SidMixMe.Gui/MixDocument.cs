@@ -395,7 +395,7 @@ internal sealed partial class MixDocument : IDisposable
 
     /// <summary>Makes a finished mix of the setlist in place of the one there is. That is one step to undo.</summary>
     public async Task<string> MakeMix(Action<string, double> progress, CancellationToken cancel, bool update = false,
-        Func<MixProposal, Task<bool>>? preview = null, bool sort = false)
+        Func<MixProposal, Task<bool>>? preview = null, bool sort = false, bool quick = false)
     {
         long start = _revision;
         void CheckCurrent()
@@ -410,7 +410,10 @@ internal sealed partial class MixDocument : IDisposable
         if (!sort && !update && Mix.Clips.Any(c => c.Locked || c.LockTransition))
             throw new InvalidOperationException("Use Update mix or remove the timeline locks before rebuilding.");
         AutoMixOptions options = Options;
-        for (int i = 0; i < tunes.Length; i++)
+        if (quick && sort) throw new InvalidOperationException("Choose Quick Mix or Best order separately.");
+        // Quick Mix takes the current estimates. The original setlist keeps
+        // measuring, and only an explicit Optimize can replace the draft.
+        for (int i = 0; !quick && i < tunes.Length; i++)
         {
             Clip tune = tunes[i];
             progress($"Analysing {i + 1} of {tunes.Length}  ·  {tune.Title}", (double)i / tunes.Length);
@@ -425,7 +428,8 @@ internal sealed partial class MixDocument : IDisposable
             Setlist = [.. tunes.Select(t => t.Copy())], Clips = [.. Mix.Clips.Select(c => c.Copy())] };
         // The palette owns Avalonia brushes. Initialise it on the window thread.
         int colours = Colours.Tunes.Length;
-        MixProposal proposal = await Task.Run(() => MixProposal.Prepare(before, options, colours, update, sort, cancel), cancel).WaitAsync(cancel);
+        AutoMixOptions planning = quick ? options with { TargetSeconds = 0 } : options;
+        MixProposal proposal = await Task.Run(() => MixProposal.Prepare(before, planning, colours, update, sort, cancel), cancel).WaitAsync(cancel);
         CheckCurrent();
         if (preview is not null && !await preview(proposal)) return "Preview closed. No changes applied.";
         CheckCurrent();
@@ -441,10 +445,13 @@ internal sealed partial class MixDocument : IDisposable
         {
             var previous = Mix.Clips;
             Mix.Clips = clips;
+            Mix.QuickMix = quick;
             Mix.FollowMarkers(previous);
             Mix.AppliedSetlist = SetlistState.Capture(Mix);
-        }, update ? "Update mix" : "Build mix");
+        }, quick ? "Quick Mix" : update ? "Update mix" : "Build mix");
         Select(null);
+        if (quick)
+            return "Quick Mix ready. Play or edit now. Optimize mix uses full measurements and your duration target.";
         int blended = Blend.Transitions(Mix).Count(t => t.Kind is TransitionKind.Matched or TransitionKind.Faded);
         string transitions = clips.Count > 1 ? $"  ·  {blended} of {clips.Count - 1} transitions blended" : "";
         return $"Mix ready  ·  {TimelineView.Clock(proposal.Proposed.Duration, false)}{MainWindow.TargetDifference(proposal.Proposed.Duration, options)}{transitions}.{LargeChanges(clips)} Press Space to play or Ctrl+Z to undo.";
@@ -456,6 +463,7 @@ internal sealed partial class MixDocument : IDisposable
         Edit(() =>
         {
             (clip.Song, clip.Length, clip.In, clip.Out) = (song, length, 0, length);
+            clip.ClearRoles();
             (clip.Loop, clip.Bpm, clip.Key, clip.FirstBeat, clip.Tuning) = (null, null, null, 0, 0);
             (clip.Analysis, clip.LevelDb) = (null, 0);
             clip.GridByHand = false;

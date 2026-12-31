@@ -5,8 +5,8 @@ using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
 
-/// <summary>In-memory checkpoints and a bounded persistent cache of finished level reports.
-/// The render loop owns an independent copy of the saved DSP state.</summary>
+/// <summary>Levels and mixer state depend on rendered sound, not on editor metadata.
+/// On a restart both caches are tied to the same runtime, SID engine and ROM set.</summary>
 internal sealed class ExportReuse
 {
     private static readonly ConditionalWeakTable<StemService, History> Histories = new();
@@ -19,6 +19,7 @@ internal sealed class ExportReuse
     internal static void Clear(StemService stems, bool levels)
     {
         if (levels) MasterReportCache.Clear();
+        else MixerPointCache.Clear();
         if (!Histories.TryGetValue(stems, out var history)) return;
         lock (history.Gate)
         {
@@ -29,7 +30,7 @@ internal sealed class ExportReuse
     private sealed class History
     {
         internal readonly Lock Gate = new();
-        internal readonly List<(long At, string Key, MixRenderer State)> Points = [];
+        internal readonly List<(long At, string Key, byte[] State)> Points = [];
         internal readonly List<(ExportWindow Window, string Key, MasterReport Report)> Levels = [];
     }
 
@@ -37,11 +38,15 @@ internal sealed class ExportReuse
     private readonly (long First, string Key)[] _prefixes;
     private readonly string _empty;
     private readonly string _machine;
+    private readonly string[] _ids;
+    private readonly Dictionary<string, int> _ordinals = new(StringComparer.Ordinal);
 
     public ExportReuse(StemService stems, MixPlan plan, IReadOnlyDictionary<string, string> verified)
     {
         _history = Histories.GetValue(stems, static _ => new History());
         _machine = stems.MachineId;
+        _ids = [.. plan.Clips.Select(p => p.Clip.Id)];
+        for (int j = 0; j < _ids.Length; j++) _ordinals.TryAdd(_ids[j], j);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(BitConverter.GetBytes(plan.Gain));
         _empty = Convert.ToHexString(hash.GetCurrentHash());
@@ -52,11 +57,30 @@ internal sealed class ExportReuse
         foreach (var (ordinal, slot) in plan.Clips.Index().OrderBy(p => p.Item.Clip.Start))
         {
             var c = slot.Clip;
-            var input = new { ordinal, source = verified[c.File], slot.IsExact, clip = c };
-            hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(input, Mix.Json));
+            // Only keep effective playback inputs. The SID digest identifies the song
+            // across renames. Clip IDs route state by ordinal, including repeated tunes.
+            var input = new
+            {
+                ordinal, route = _ordinals[c.Id], source = verified[c.File], c.Song, c.Length, c.Start, c.In, c.Out,
+                sound = c.Sound?.Reduced, slot.IsExact, slot.Stretch, slot.Sound.Seconds, slot.Sound.Frames,
+                slot.Sound.HasSamples, c.Speed, tempo = PlaybackShape.Points(c.Tempo), c.Semitones, c.Loop,
+                slot.Level, c.Gain, volume = PlaybackShape.Points(c.Volume),
+                bass = Eq(c.Bass), mid = Eq(c.Mid), treble = Eq(c.Treble),
+                c.Filter, filterCurve = PlaybackShape.Points(c.FilterCurve), slot.EchoFrom, slot.EchoDelay,
+                enter = Voice(c.FadeIn), leave = Voice(c.FadeOut), roles = c.RoleMap?.Audible,
+                tracks = slot.Tracks.Select(t => new
+                {
+                    t.Audible, t.Settings.Gain, volume = PlaybackShape.Points(t.Settings.Volume),
+                    loop = PlaybackShape.Loop(t.Settings.Loop)
+                })
+            };
+            hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(input));
             long first = (long)Math.Ceiling(c.Start * Player.SampleRate);
             _prefixes[i++] = (first, Convert.ToHexString(hash.GetCurrentHash()));
         }
+
+        static object Eq(Band band) => new { band.Gain, curve = PlaybackShape.Points(band.Curve) };
+        static object? Voice(BlendMark? fade) => fade?.Voice == null ? null : new { fade.From, fade.To, fade.Voice };
     }
 
     private string Prefix(long frame)
@@ -66,19 +90,30 @@ internal sealed class ExportReuse
         return i > 0 ? _prefixes[i - 1].Key : _empty;
     }
 
+    private string PointKey(long frame) => MasterReportCache.Key(_machine, "mixer/" + Prefix(frame), new(frame, frame));
+
     internal long Resume(long start, ref MixRenderer renderer)
     {
         if (start < ExportWindow.Block) return 0;
         long best = 0;
-        MixRenderer? candidate = null;
+        byte[]? candidate = null;
         lock (_history.Gate)
         {
             foreach (var point in _history.Points)
-                if (point.At <= start && point.At > best && point.Key == Prefix(point.At))
+                if (point.At <= start && point.At > best && point.Key == PointKey(point.At))
                     (best, candidate) = (point.At, point.State);
         }
-        if (candidate is null) return 0;
-        renderer = candidate.Checkpoint()!;
+        if (start - best >= ExportWindow.Block)
+        {
+            var disk = MixerPointCache.Latest(best, start, PointKey, _ids);
+            if (disk.State != null)
+            {
+                renderer = disk.State;
+                return disk.Frame;
+            }
+        }
+        if (candidate == null || MixerPointCache.Decode(candidate, PointKey(best), best, _ids) is not { } state) return 0;
+        renderer = state;
         return best;
     }
 
@@ -86,17 +121,21 @@ internal sealed class ExportReuse
     internal void Remember(long at, long start, MixRenderer renderer)
     {
         if (at == 0 || (at % (256 * ExportWindow.Block) != 0 && at != start / ExportWindow.Block * ExportWindow.Block)) return;
-        string key = Prefix(at);
+        string key = PointKey(at);
+        byte[] data;
         lock (_history.Gate)
         {
             if (_history.Points.Any(p => p.At == at && p.Key == key)) return;
-            if (renderer.Checkpoint() is not { } state) return;
+            if (MixerPointCache.Encode(renderer, key, _ordinals) is not { } encoded) return;
+            data = encoded;
             if (_history.Points.Count >= 96) _history.Points.RemoveAt(0);
-            _history.Points.Add((at, key, state));
+            _history.Points.Add((at, key, data));
         }
+        MixerPointCache.Store(key, at, data);
     }
 
-    internal MasterReport Measure(MixPlan plan, MixRange? range, Action<double> progress, CancellationToken cancel)
+    internal MasterReport Measure(MixPlan plan, MixRange? range, Action<double> progress, CancellationToken cancel,
+        bool checkpoints = true)
     {
         cancel.ThrowIfCancellationRequested();
         var window = ExportWindow.Of(plan.Length, range);
@@ -113,7 +152,7 @@ internal sealed class ExportReuse
         var measured = MasterReportCache.Read(identity);
         if (measured is null)
         {
-            measured = MasterCheck.Measure(plan, progress, cancel, range, this);
+            measured = MasterCheck.Measure(plan, progress, cancel, range, checkpoints ? this : null);
             cancel.ThrowIfCancellationRequested();
             MasterReportCache.Store(identity, measured);
         }

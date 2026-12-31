@@ -22,18 +22,17 @@ public static class SidArranger
         SidWrite[] writes = Pitch(source.Writes, Math.Pow(2, semitones / 12));
         long start = source.StartCycle;
         int first = LowerBound(writes, start);
-        var result = new List<SidWrite>(writes.Length + 64);
-        for (int i = 0; i < first; i++)
-            result.Add(writes[i]);
-
-        long last = start;
+        // Count the exact output once. A long loop should not need a second
+        // copy of the complete bus log, or repeated growth of a large List.
+        var ranges = new (long From, int Index, int End, bool Jump)[pieces.Count];
+        int chips = source.Chips.Count, length = first;
         double expected = 0;
-        foreach (Piece piece in pieces)
+        for (int i = 0; i < pieces.Count; i++)
         {
-            long begin = Target(piece.From);
+            Piece piece = pieces[i];
             if (piece.Source < 0)
             {
-                Silence(result, source.Chips.Count, Math.Max(begin, last + 1));
+                length = checked(length + chips * 3);
                 expected = -1;
                 continue;
             }
@@ -41,13 +40,45 @@ public static class SidArranger
             long from = start + (long)Math.Round(piece.Source * source.CpuHz);
             long to = from + (long)Math.Round((piece.To - piece.From) * source.CpuHz);
             int index = LowerBound(writes, from), end = LowerBound(writes, to);
-            if (Math.Abs(piece.Source - expected) > 1e-6)
-            {
-                last = Math.Max(begin, last + 1);
-                Restore(result, writes, index, source.Chips.Count, last);
-            }
+            bool jump = Math.Abs(piece.Source - expected) > 1e-6;
+            ranges[i] = (from, index, end, jump);
+            length = checked(length + Math.Max(0, end - index) + (jump ? chips * Registers : 0));
             expected = piece.Source + piece.To - piece.From;
+        }
 
+        var result = new SidWrite[length];
+        writes.AsSpan(0, first).CopyTo(result);
+        int at = first, restored = 0;
+        byte[] registers = new byte[chips * 32];
+        long last = start;
+        for (int i = 0; i < pieces.Count; i++)
+        {
+            Piece piece = pieces[i];
+            if (piece.Source < 0)
+            {
+                long silence = Math.Max(Target(piece.From), last + 1);
+                for (int chip = 0; chip < chips; chip++)
+                    for (int voice = 0; voice < 3; voice++)
+                        result[at++] = new SidWrite { Cycle = silence, Chip = (byte)chip, Register = (byte)(voice * 7 + 4) };
+                continue;
+            }
+            var (from, index, end, jump) = ranges[i];
+            if (jump)
+            {
+                last = Math.Max(Target(piece.From), last + 1);
+                // Repeated entries into a loop need the exact same register
+                // snapshot. Advance only the difference to the next jump.
+                if (index < restored) { Array.Clear(registers); restored = 0; }
+                for (; restored < index; restored++)
+                {
+                    SidWrite w = writes[restored];
+                    registers[w.Chip * 32 + (w.Register & 31)] = w.Value;
+                }
+                for (int chip = 0; chip < chips; chip++)
+                    for (int reg = 0; reg < Registers; reg++)
+                        result[at++] = new SidWrite { Cycle = last, Chip = (byte)chip, Register = (byte)reg,
+                            Value = registers[chip * 32 + reg] };
+            }
             long previous = long.MinValue / 2, burstSource = 0, burstTarget = 0;
             for (; index < end; index++)
             {
@@ -60,11 +91,11 @@ public static class SidArranger
                 }
                 previous = write.Cycle;
                 last = burstTarget + (write.Cycle - burstSource);
-                result.Add(write with { Cycle = last });
+                result[at++] = write with { Cycle = last };
             }
         }
 
-        return source.With([.. result], Target(pieces[^1].To));
+        return source.With(result, Target(pieces[^1].To));
 
         long Target(double arranged) => start + (long)Math.Round(time.ToHeard(arranged) * source.CpuHz);
     }
@@ -80,24 +111,6 @@ public static class SidArranger
         return low;
     }
 
-    /// <summary>After a jump the chips get every register as it was at that place of the tune.</summary>
-    private static void Restore(List<SidWrite> result, SidWrite[] writes, int end, int chips, long cycle)
-    {
-        var values = new byte[chips * 32];
-        for (int i = 0; i < end; i++)
-            values[writes[i].Chip * 32 + (writes[i].Register & 31)] = writes[i].Value;
-        for (int chip = 0; chip < chips; chip++)
-            for (int register = 0; register < Registers; register++)
-                result.Add(new SidWrite { Cycle = cycle, Chip = (byte)chip, Register = (byte)register, Value = values[chip * 32 + register] });
-    }
-
-    private static void Silence(List<SidWrite> result, int chips, long cycle)
-    {
-        for (int chip = 0; chip < chips; chip++)
-            for (int voice = 0; voice < 3; voice++)
-                result.Add(new SidWrite { Cycle = cycle, Chip = (byte)chip, Register = (byte)(voice * 7 + 4), Value = 0 });
-    }
-
     /// <summary>
     /// Scales the 16-bit frequencies. A tune writes them one byte at a time and often
     /// only one of the two, so both bytes are written whenever either changes.
@@ -105,17 +118,22 @@ public static class SidArranger
     private static SidWrite[] Pitch(SidWrite[] writes, double factor)
     {
         if (factor == 1)
-            return (SidWrite[])writes.Clone();
+            return writes; // read-only throughout Apply
 
         Span<int> frequency = stackalloc int[3 * 3];
-        var result = new List<SidWrite>(writes.Length + writes.Length / 2);
+        frequency.Clear();
+        int extra = 0;
+        foreach (SidWrite write in writes)
+            if (write.Register is 0 or 1 or 7 or 8 or 14 or 15) extra++;
+        var result = new SidWrite[checked(writes.Length + extra)];
+        int at = 0;
         foreach (SidWrite write in writes)
         {
             int voice = write.Register / 7;
             int offset = write.Register % 7;
             if (voice > 2 || offset > 1)
             {
-                result.Add(write);
+                result[at++] = write;
                 continue;
             }
 
@@ -123,10 +141,10 @@ public static class SidArranger
             value = offset == 0 ? (value & 0xff00) | write.Value : (value & 0x00ff) | (write.Value << 8);
             // The register ends at 65535, near 3.9 kHz; what would go beyond stays there.
             int scaled = Math.Min(0xffff, (int)Math.Round(value * factor));
-            result.Add(write with { Register = (byte)(voice * 7), Value = (byte)scaled });
-            result.Add(write with { Register = (byte)(voice * 7 + 1), Value = (byte)(scaled >> 8) });
+            result[at++] = write with { Register = (byte)(voice * 7), Value = (byte)scaled };
+            result[at++] = write with { Register = (byte)(voice * 7 + 1), Value = (byte)(scaled >> 8) };
         }
 
-        return result.ToArray();
+        return result;
     }
 }

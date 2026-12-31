@@ -79,6 +79,10 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
     private TuneIndex?[] _folders = [];
     private int _pending;
     private CancellationTokenSource _cancel = new();
+    private readonly record struct Row(FoundTune Tune, string File, int? Song);
+    private sealed record Results(string Query, LibrarySearch Search, List<Row> Rows, string[] Notes);
+    private Results? _sorted;
+    private int _generation;
 
     /// <summary>Raised on a background thread when more can be found than before.</summary>
     public event Action? Grown;
@@ -105,6 +109,8 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
         string[] folders = [.. settings.Folders.Distinct(OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal)];
         lock (_gate)
         {
+            _sorted = null;
+            ++_generation;
             _hvsc = hvsc;
             _folders = new TuneIndex?[folders.Length];
             _pending = folders.Length;
@@ -151,17 +157,30 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
     }
 
     /// <summary>May take a moment; call it on a background thread.</summary>
-    public (List<TuneItem> Items, string Status) Find(string query, LibrarySearch? filter = null, bool allPages = false)
+    public (List<TuneItem> Items, string Status) Find(string query, LibrarySearch? filter = null, bool allPages = false,
+        CancellationToken cancel = default, bool paging = false)
     {
+        cancel.ThrowIfCancellationRequested();
+        const int size = LibrarySearch.PageSize;
+        int page = Math.Clamp(filter?.Page ?? 0, 0, int.MaxValue / size - 1);
         HvscSearch? hvsc;
         TuneIndex[] folders;
-        int pending, failed;
+        int pending, failed, generation;
+        Results? prior;
         lock (_gate)
         {
+            prior = _sorted;
+            generation = _generation;
             hvsc = _hvsc;
             folders = [.. _folders.OfType<TuneIndex>()];
             pending = _pending;
             failed = _folders.Length - pending - folders.Length;
+        }
+        if (paging && !allPages && filter is not null && prior is not null &&
+            prior.Query == query && filter.SameOrder(prior.Search))
+        {
+            filter.Reused = true;
+            return Show(prior.Rows, prior.Rows.Count, true, [.. prior.Notes]);
         }
         // Keep disk access and search outside the lock so the window can reload immediately.
         bool personal = filter?.Criteria.View is 1 or 2 or 3;
@@ -171,11 +190,9 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             hvsc = null;
             pending = failed = 0;
         }
-        const int size = LibrarySearch.PageSize;
-        int page = filter?.Page ?? 0;
         bool global = allPages || filter is { Order: not BrowserOrder.Relevance } or { Criteria.HasCards: true };
         var matches = new TuneIndex.Matches(query, global ? int.MaxValue : (page + 1) * size,
-            filter is { Criteria.HasFilter: true } ? filter.Includes : null);
+            filter is { Criteria.HasFilter: true } ? filter.Includes : null, cancel);
         TuneIndex? collection = hvsc?.Index;
         void Search(bool guess)
         {
@@ -208,31 +225,51 @@ internal sealed class TuneBrowser(Settings settings) : IDisposable
             if (matches.Total > 0) notes.Add("similar spellings");
         }
         page = Math.Clamp(page, 0, Math.Max(0, matches.Total - 1) / size);
-        List<TuneItem> items = [];
+        List<Row> rows = [];
         foreach ((FoundTune tune, string? root) in global ? matches.Shown : matches.Shown.Skip(page * size).Take(size))
         {
+            cancel.ThrowIfCancellationRequested();
             string path = LibrarySearch.FullPath(tune, root);
             if (filter?.Matches.TryGetValue(path, out var songs) == true)
-                foreach (int song in songs) items.Add(Item(tune, path, song));
-            else items.Add(Item(tune, path));
+                foreach (int song in songs) rows.Add(new(tune, path, song));
+            else rows.Add(new(tune, path, null));
         }
-        int total = global ? items.Count : matches.Total;
-        if (global)
+        if (filter is { Order: not BrowserOrder.Relevance })
+            rows = filter.Sorted(rows, r => (r.File, r.Song, filter.Order == BrowserOrder.Title ? Title(r) : ""), cancel);
+        if (!allPages)
+        {
+            // Retain a single stable order. Never cache incomplete searches or a growing index.
+            bool keep = global && rows.Count > size && pending == 0 && failed == 0 && (hvsc is null || collection != null)
+                && filter is { Unknown: 0 } && filter.SameOrder(filter);
+            lock (_gate)
+                if (generation == _generation && !cancel.IsCancellationRequested)
+                    _sorted = keep ? new(query, filter!, rows, [.. notes]) : null;
+        }
+        if (filter?.Unknown > 0) notes.Add($"{filter.Unknown} without analysis");
+        return Show(rows, global ? rows.Count : matches.Total, global, notes);
+
+        (List<TuneItem>, string) Show(List<Row> data, int total, bool complete, List<string> labels)
         {
             page = Math.Clamp(page, 0, Math.Max(0, total - 1) / size);
-            if (filter is { Order: not BrowserOrder.Relevance }) items = filter.Sorted(items);
-            if (!allPages) items = [.. items.Skip(page * size).Take(size)];
+            var items = new List<TuneItem>(allPages ? data.Count : Math.Min(data.Count, size));
+            int start = complete && !allPages ? page * size : 0;
+            int end = allPages ? data.Count : Math.Min(data.Count, start + size);
+            for (int i = start; i < end; i++)
+            {
+                cancel.ThrowIfCancellationRequested();
+                Row row = data[i];
+                items.Add(new(row.File, Title(row), row.Tune.Credits is { Length: > 0 } credits ? credits :
+                    Path.GetFileName(Path.GetDirectoryName(row.File) ?? "").Replace('_', ' ')) { FixedSong = row.Song });
+            }
+            if (filter != null) (filter.Page, filter.Total) = (page, total);
+            string count = total == 1 ? "1 tune" : $"{total:N0} tunes";
+            if (total > size && !allPages) count += $", {page * size + 1:N0}–{page * size + items.Count:N0} shown";
+            return (items, labels.Count == 0 ? count : $"{count} ({string.Join(", ", labels)})");
         }
-        if (filter != null) (filter.Page, filter.Total) = (page, total);
-        string count = total == 1 ? "1 tune" : $"{total:N0} tunes";
-        if (total > size && !allPages) count += $", {page * size + 1:N0}–{page * size + items.Count:N0} shown";
-        if (filter?.Unknown > 0) notes.Add($"{filter.Unknown} without analysis");
-        return (items, notes.Count == 0 ? count : $"{count} ({string.Join(", ", notes)})");
     }
 
-    private static TuneItem Item(FoundTune tune, string file, int? fixedSong = null) => new(file,
-        tune.Title.Length > 0 ? tune.Title : Path.GetFileNameWithoutExtension(file).Replace('_', ' '),
-        tune.Credits is { Length: > 0 } credits ? credits : Path.GetFileName(Path.GetDirectoryName(file) ?? "").Replace('_', ' ')) { FixedSong = fixedSong };
+    private static string Title(Row row) => row.Tune.Title.Length > 0 ? row.Tune.Title :
+        Path.GetFileNameWithoutExtension(row.File).Replace('_', ' ');
 
     public void Dispose()
     {

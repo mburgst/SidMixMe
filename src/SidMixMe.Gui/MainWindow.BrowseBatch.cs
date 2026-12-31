@@ -159,7 +159,7 @@ internal sealed partial class MainWindow
             try
             {
                 note.Text = "Checking songs and repeated files…";
-                var items = await Task.Run(() => all ? _browser.Find(query, filter, allPages: true).Items : filter.Sorted(selected), token);
+                var items = await Task.Run(() => all ? _browser.Find(query, filter, allPages: true, cancel: token).Items : filter.Sorted(selected, token), token);
                 if (token.IsCancellationRequested || _closing) return;
                 if (all && items.Count > LibrarySearch.BatchSize && limit == 0 && confirmed != action)
                 {

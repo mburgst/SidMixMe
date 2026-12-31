@@ -91,7 +91,8 @@ internal sealed class AnalysisCache
             if (!info.Exists || info.Length is < 33 or > (32 << 20)) return null;
             byte[] data = File.ReadAllBytes(path);
             if (data.Length <= 32 || !SHA256.HashData(data.AsSpan(32)).AsSpan().SequenceEqual(data.AsSpan(0, 32))) return null;
-            if (JsonSerializer.Deserialize<Row>(data.AsSpan(32)) is { Result: { } t } row && row.Id == id && Valid(id, t))
+            if (JsonSerializer.Deserialize<Row>(data.AsSpan(32)) is { Result: { } t } row && row.Id == id && Valid(id, t)
+                && !t.Sections!.Items.Any(p => p.Roles != null && p.VoiceEvidence == null))
             {
                 if (info.LastWriteTimeUtc < DateTime.UtcNow.AddDays(-1)) File.SetLastWriteTimeUtc(path, DateTime.UtcNow);
                 return t;

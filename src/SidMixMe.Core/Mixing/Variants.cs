@@ -31,6 +31,9 @@ public sealed partial class Mix
 {
     // Flat snapshots keep clip identities for comparison. No embedded audio,
     // undo stack or copies of other variants go into a variant.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool QuickMix { get; set; }
+
     [JsonInclude] internal List<MixVariant>? Variants { get; set; }
     [JsonIgnore] internal IEnumerable<Clip> ProjectTunes =>
         Tunes.Concat((Variants ?? []).SelectMany(v => v.State.Tunes));
@@ -50,7 +53,7 @@ public sealed partial class Mix
 
     internal Mix WorkingCopy() => new()
     {
-        Version = Version, Gain = Gain, Options = Options,
+        Version = Version, Gain = Gain, Options = Options, QuickMix = QuickMix,
         AppliedSetlist = AppliedSetlist is { } applied ? applied with { Choices = new(applied.Choices) } : null,
         ReviewedTransitions = ReviewedTransitions is null ? null : new(ReviewedTransitions),
         Clips = [.. Clips.Select(c => c.Copy())], Setlist = [.. Setlist.Select(c => c.Copy())],

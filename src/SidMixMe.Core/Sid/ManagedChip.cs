@@ -98,22 +98,22 @@ internal sealed class ManagedChip
                     _remaining -= take;
                     continue;
                 }
-                // The last recording block may include writes past the requested end.
-                bool done = _index == rec.Writes.Length || rec.Writes[_index].Cycle >= rec.EndCycle;
-                if (!done && rec.Writes[_index].Chip != chip)
+                // Consume this clock's whole group together, including writes
+                // for neighbouring chips. Never merge writes or clock steps.
+                long target = rec.EndCycle;
+                var writes = rec.Writes;
+                while (_index < writes.Length)
                 {
+                    ref readonly SidWrite write = ref writes[_index];
+                    if (write.Cycle >= rec.EndCycle) break;
+                    if (write.Chip == chip)
+                    {
+                        if (write.Cycle > _now) { target = write.Cycle; break; }
+                        _sid.Write(write.Register, write.Value);
+                    }
                     if ((++_index & 4095) == 0) cancel.ThrowIfCancellationRequested();
-                    continue;
                 }
-                long target = done ? rec.EndCycle : rec.Writes[_index].Cycle;
-                if (_now >= target)
-                {
-                    if (done) break;
-                    SidWrite write = rec.Writes[_index++];
-                    _sid.Write(write.Register, write.Value);
-                    if ((_index & 4095) == 0) cancel.ThrowIfCancellationRequested();
-                    continue;
-                }
+                if (_now >= target) break;
                 cancel.ThrowIfCancellationRequested();
                 bool warming = _now < rec.StartCycle;
                 long through = warming ? Math.Min(target, rec.StartCycle) : target;

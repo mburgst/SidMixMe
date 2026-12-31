@@ -1,5 +1,6 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
@@ -29,13 +30,6 @@ public sealed class MixRenderer(int sampleRate)
         public double Offset, PreviousOffset;
         public ClipEffects? Effects;
         public EffectSettings Settings;
-
-        public ClipState Copy()
-        {
-            var copy = (ClipState)MemberwiseClone();
-            copy.Effects = Effects?.Copy();
-            return copy;
-        }
     }
 
     private readonly Dictionary<(string Id, int Tap), ClipState> _states = [];
@@ -50,16 +44,26 @@ public sealed class MixRenderer(int sampleRate)
     private readonly float[] _ahead = new float[Limiter.Delay * 2];
     private long _next = -1;
 
-    // Export recovery uses the same block boundaries and continuation data as
-    // in-memory checkpoints. No source audio, device handles or references.
-    internal void SaveState(BinaryWriter writer)
+    // Queue recovery is bound to the exact snapshot and writes its clip IDs.
+    // Shared range checkpoints store plan ordinals, so an identical arrangement
+    // with freshly allocated clip IDs can safely restore all active DSP states.
+    internal bool TrySaveState(BinaryWriter writer, IReadOnlyDictionary<string, int>? ordinals = null)
     {
+        // The export thread owns the renderer. Serialize it at the block boundary
+        // without cloning the renderer, limiter or scratch buffers. Echoes reach
+        // at most 3 * 0.8 seconds back into the previous clips.
+        long oldest = _next - 3L * sampleRate;
+        int count = 0;
+        foreach (var state in _states.Values)
+            if (state.NextFrame >= oldest && ++count > 64) return false;
         writer.Write(_next);
         _limiter.SaveState(writer);
-        writer.Write(_states.Count);
+        writer.Write(count);
         foreach (var ((id, tap), state) in _states)
         {
-            writer.Write(id);
+            if (state.NextFrame < oldest) continue;
+            if (ordinals == null) writer.Write(id);
+            else writer.Write(ordinals[id]);
             writer.Write(tap);
             writer.Write(state.NextFrame);
             writer.Write(state.Tracks);
@@ -75,9 +79,10 @@ public sealed class MixRenderer(int sampleRate)
             writer.Write(state.Settings.Filter);
             effects.SaveState(writer);
         }
+        return true;
     }
 
-    internal void LoadState(BinaryReader reader, long next)
+    internal void LoadState(BinaryReader reader, long next, string[]? ids = null)
     {
         _next = reader.ReadInt64();
         if (_next != next) throw new InvalidDataException("Invalid mixer position.");
@@ -86,8 +91,19 @@ public sealed class MixRenderer(int sampleRate)
         if (count is < 0 or > 64) throw new InvalidDataException("Invalid mixer history.");
         for (int n = 0; n < count; n++)
         {
-            var key = (reader.ReadString(), reader.ReadInt32());
+            string id;
+            if (ids == null) id = reader.ReadString();
+            else
+            {
+                int slot = reader.ReadInt32();
+                if ((uint)slot >= ids.Length) throw new InvalidDataException("Invalid checkpoint clip.");
+                id = ids[slot];
+            }
+            int tap = reader.ReadInt32();
             var state = new ClipState { NextFrame = reader.ReadInt64(), Tracks = reader.ReadInt32() };
+            if (tap is < 0 or > 3 || state.Tracks is < 1 or > 3 * Clip.TracksPerChip ||
+                state.NextFrame < next - 3L * sampleRate || state.NextFrame > next + Limiter.Delay)
+                throw new InvalidDataException("Invalid checkpoint voice history.");
             for (int i = 0; i < 3 * Clip.TracksPerChip; i++) state.Gains[i] = reader.ReadSingle();
             state.Grain = reader.ReadInt64();
             state.Offset = reader.ReadDouble();
@@ -98,23 +114,8 @@ public sealed class MixRenderer(int sampleRate)
                 state.Effects = new ClipEffects(sampleRate);
                 state.Effects.LoadState(reader);
             }
-            _states.Add(key, state);
+            _states.Add((id, tap), state);
         }
-    }
-
-    // Export checkpoints contain mutable DSP history but no plan, audio or mapped files.
-    // Normal playback never takes a copy. Echoes read at most 3 * 0.8 seconds behind.
-    internal MixRenderer? Checkpoint()
-    {
-        var copy = new MixRenderer(sampleRate) { _next = _next };
-        _limiter.CopyTo(copy._limiter);
-        foreach (var (key, state) in _states)
-        {
-            if (state.NextFrame < _next - 3L * sampleRate) continue;
-            if (copy._states.Count >= 64) return null;
-            copy._states.Add(key, state.Copy());
-        }
-        return copy;
     }
 
     internal void Invalidate()
@@ -163,8 +164,9 @@ public sealed class MixRenderer(int sampleRate)
             for (int tap = 0; tap <= repeats; tap++)
                 AddTap(clip, tap, frame, target);
         }
-        for (int i = 0; i < target.Length; i++)
-            target[i] = (float)(target[i] * plan.Gain);
+        if (plan.Gain != 1)
+            for (int i = 0; i < target.Length; i++)
+                target[i] = (float)(target[i] * plan.Gain);
     }
 
     // Read each echo at its own source time. Seeking into a tail or wrapping
@@ -243,6 +245,26 @@ public sealed class MixRenderer(int sampleRate)
             state.Settings = settings;
         }
 
+        // Most blocks lie entirely outside the short ramps. Their gain is
+        // constant, so add a vector of stereo samples at once. The endpoint
+        // checks deliberately use the same time arithmetic as the ramps.
+        double first = (double)frame / sampleRate;
+        if (first - clip.Clip.Start >= EdgeSeconds &&
+            clip.End - (double)(frame + count - 1) / sampleRate >= EdgeSeconds &&
+            (tap == 0 || first - clip.EchoFrom >= 0.04))
+        {
+            float scale = tap switch { 0 => 1, 1 => 0.42f, 2 => 0.21f, _ => 0.105f };
+            int done = 0;
+            if (Vector.IsHardwareAccelerated)
+            {
+                var src = MemoryMarshal.Cast<float, Vector<float>>(mixed);
+                var dst = MemoryMarshal.Cast<float, Vector<float>>(target[..mixed.Length]);
+                for (int i = 0; i < src.Length; i++) dst[i] += src[i] * scale;
+                done = src.Length * Vector<float>.Count;
+            }
+            for (int i = done; i < mixed.Length; i++) target[i] += mixed[i] * scale;
+            return count;
+        }
         for (int i = 0; i < count; i++)
         {
             double fromStart = (double)(frame + i) / sampleRate - clip.Clip.Start, toEnd = clip.End - (double)(frame + i) / sampleRate;

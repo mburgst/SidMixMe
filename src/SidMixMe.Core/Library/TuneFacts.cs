@@ -29,6 +29,7 @@ public sealed class TuneFacts : IDisposable
         _cache.Clear();
         _restore = false;
         _songs.Clear();
+        Interlocked.Increment(ref _revision);
         _wake.Set();
     }
     private volatile bool _restore = true;
@@ -42,7 +43,14 @@ public sealed class TuneFacts : IDisposable
     private volatile Request[] _wanted = [];
     private Request? _selected;
 
+    private long _revision;
+    internal long Revision => Interlocked.Read(ref _revision);
     public event Action<string>? Found;
+    private void Notify(string file)
+    {
+        Interlocked.Increment(ref _revision);
+        Found?.Invoke(file);
+    }
     public Func<string, int, double?>? SavedBpm { get; set; }
     internal LibraryScan Scanner { get; }
     internal volatile bool BrowserBusy;
@@ -151,6 +159,7 @@ public sealed class TuneFacts : IDisposable
             first is not null || gridSource is not null ? Partial : null));
         async Task<TuneAnalysis> FindGrid()
         {
+            bool ParallelGrid() => _stems.Profile is RenderProfile.Balanced or RenderProfile.Performance;
             scanned?.Invoke();
             if (provisional is not null && scan > 30) first = new(TaskCreationOptions.RunContinuationsAsynchronously);
             if (length > scan) gridSource = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -159,7 +168,7 @@ public sealed class TuneFacts : IDisposable
             if (first is not null && await Task.WhenAny(first.Task, recording.Value).ConfigureAwait(false) == first.Task)
             {
                 _stop.Token.ThrowIfCancellationRequested();
-                var rough = TuneAnalysis.Of(first.Task.Result) with { ContentId = hash };
+                var rough = TuneAnalysis.Of(first.Task.Result, _stop.Token, ParallelGrid()) with { ContentId = hash };
                 first = null;
                 provisional!(rough);
             }
@@ -172,7 +181,7 @@ public sealed class TuneFacts : IDisposable
             gridSource = null;
             _stop.Token.ThrowIfCancellationRequested();
             long until = source.StartCycle + (long)Math.Round(scan * source.CpuHz);
-            return TuneAnalysis.Of(source.With(source.Writes, Math.Min(until, source.EndCycle)));
+            return TuneAnalysis.Of(source.With(source.Writes, Math.Min(until, source.EndCycle)), _stop.Token, ParallelGrid());
         }
 
         async Task<TuneAnalysis> FindFull()
@@ -202,7 +211,7 @@ public sealed class TuneFacts : IDisposable
             if (index.Known.GetValueOrDefault(song) != fact)
             {
                 index.Known[song] = fact;
-                Found?.Invoke(file);
+                Notify(file);
             }
         }
         return Publish();
@@ -214,7 +223,7 @@ public sealed class TuneFacts : IDisposable
         catch (OperationCanceledException) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException)
         {
-            if (_songs.TryRemove(file, out _)) Found?.Invoke(file);
+            if (_songs.TryRemove(file, out _)) Notify(file);
         }
     }
 
@@ -232,12 +241,12 @@ public sealed class TuneFacts : IDisposable
                 if (item.Seconds == Math.Min(_length(data, item.Song), TuneAnalysis.GridSeconds))
                     songs.Known[item.Song] = (new(item.Grid.Bpm, item.Grid.Key), item.Grid.GridEnergy);
             if (songs.Known.IsEmpty || !_restore) return;
-            if (_songs.TryAdd(entry.File, songs)) Found?.Invoke(entry.File);
+            if (_songs.TryAdd(entry.File, songs)) Notify(entry.File);
             else if (_songs.TryGetValue(entry.File, out var existing) && existing.Content == hash)
             {
                 bool changed = false;
                 foreach (var pair in songs.Known) changed |= existing.Known.TryAdd(pair.Key, pair.Value);
-                if (changed) Found?.Invoke(entry.File);
+                if (changed) Notify(entry.File);
             }
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or ArgumentException) { }

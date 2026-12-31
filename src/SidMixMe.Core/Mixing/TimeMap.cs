@@ -11,6 +11,7 @@ public sealed class TimeMap
     private readonly record struct Segment(double Arranged, double Heard, double Tempo, double Slope);
     private readonly Segment[] _segments;
     private readonly int _last;
+    private int _byHeard, _byArranged;
 
     public TimeMap(double speed, Curve tempo)
     {
@@ -65,9 +66,24 @@ public sealed class TimeMap
 
     private Segment Find(double value, bool heard)
     {
-        int i = _last;
-        while (i > 0 && (heard ? _segments[i].Heard : _segments[i].Arranged) > value)
-            i--;
-        return _segments[i];
+        if (_last == 0) return _segments[0];
+        ref int cursor = ref (heard ? ref _byHeard : ref _byArranged);
+        int i = cursor;
+        double At(int index) => heard ? _segments[index].Heard : _segments[index].Arranged;
+        // Check the bracket even when UI and audio are reading the same map.
+        if (At(i) <= value)
+        {
+            if (i == _last || At(i + 1) > value) return _segments[i];
+            if (i + 1 == _last || At(i + 2) > value) return _segments[cursor = i + 1];
+        }
+        int lo = 0, hi = _last;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo + 1) >> 1);
+            if (At(mid) > value) hi = mid - 1;
+            else lo = mid;
+        }
+        cursor = lo;
+        return _segments[lo];
     }
 }

@@ -49,7 +49,7 @@ public static class MixExport
         return [.. mix.Clips.Where(c => Math.Ceiling(c.Start * Player.SampleRate) < end)];
     }
 
-    private static async Task<(MixPlan Plan, ClipSound[] Sounds, ExportReuse Reuse)> Prepare(
+    private static async Task<(MixPlan Plan, ClipSound[] Sounds, Dictionary<string, string> Sources)> Prepare(
         Mix mix, StemService stems, MixRange? range, Action<double> progress, CancellationToken cancel, AudioExportJob? job = null)
     {
         var required = Required(mix, range);
@@ -66,7 +66,7 @@ public static class MixExport
         int index = 0;
         var plan = MixPlan.Create(mix, c => index < required.Length && c == required[index]
             ? sounds[index++] : new ClipSound(null, true, true, 1, null));
-        return (plan, sounds, new ExportReuse(stems, plan, identities));
+        return (plan, sounds, identities);
     }
 
     public static Task ToFile(Mix mix, StemService stems, string path, Action<string, double>? progress, CancellationToken cancel) =>
@@ -79,7 +79,8 @@ public static class MixExport
     public static Task<(MasterReport Report, MixPlan Plan)> Check(Mix mix, StemService stems, Action<string, double>? progress, CancellationToken cancel, MixRange? range = null) =>
         Task.Run(async () =>
         {
-            var (plan, _, reuse) = await Prepare(mix, stems, range, done => progress?.Invoke("Rendering voices", 0.6 * done), cancel).ConfigureAwait(false);
+            var (plan, _, sources) = await Prepare(mix, stems, range, done => progress?.Invoke("Rendering voices", 0.6 * done), cancel).ConfigureAwait(false);
+            var reuse = new ExportReuse(stems, plan, sources);
             return (reuse.Measure(plan, range, done => progress?.Invoke("Checking levels", 0.6 + 0.4 * done), cancel), plan);
         }, cancel);
 
@@ -106,7 +107,7 @@ public static class MixExport
         if (string.IsNullOrWhiteSpace(tags.Title)) tags = tags with { Title = Path.GetFileNameWithoutExtension(path) };
         var order = mix.Clips.Select((clip, index) => (clip, index)).OrderBy(t => t.clip.Start).ToArray();
         progress?.Invoke("Rendering voices", 0);
-        var (plan, sounds, reuse) = await Prepare(mix, stems, options.Range, done =>
+        var (plan, sounds, sources) = await Prepare(mix, stems, options.Range, done =>
         {
             Checkpoint();
             progress?.Invoke("Rendering voices", 0.4 * done);
@@ -125,7 +126,9 @@ public static class MixExport
             bool reportMaster = options.Report && part == 0;
             if (outputs.Length == 0 && !reportMaster) { elapsed += audio.Length; return null; }
             MasterReport? report = null;
-            var memo = audio == plan ? reuse : null;
+            // A standalone tune uses a fresh timeline origin and its own meter.
+            // Its report remains reusable across mix variants and application restarts.
+            var memo = part == 0 || options.TargetLufs.HasValue ? new ExportReuse(stems, audio, sources) : null;
             double analysis = 0;
             float gain = 1;
             void Update(string stage, double share)
@@ -137,8 +140,7 @@ public static class MixExport
             {
                 analysis = 0.4;
                 void Measuring(double done) => Update("Measuring " + what, done * analysis);
-                report = memo?.Measure(audio, options.Range, Measuring, cancel)
-                    ?? MasterCheck.Measure(audio, Measuring, cancel, options.Range);
+                report = memo!.Measure(audio, options.Range, Measuring, cancel, checkpoints: part == 0);
                 if (options.TargetLufs is double target) gain = (float)Math.Pow(10, report.GainDb(target) / 20);
             }
             if (outputs.Length == 0) { elapsed += audio.Length; return report; }
@@ -151,7 +153,7 @@ public static class MixExport
                 Update("Restoring " + what, analysis);
             }
             var lengths = Encode(audio, outputs, metadata, options.Tags is not null || options.Separate, gain, window,
-                share => Update("Writing " + what, analysis + share * (1 - analysis)), Checkpoint, memo, recovery);
+                share => Update("Writing " + what, analysis + share * (1 - analysis)), Checkpoint, part == 0 ? memo : null, recovery);
             if (job is not null && recovery is { Disabled: true }) job.RecoveryLimited = true;
             Update("Verifying " + what, 1);
             foreach (var (index, file) in outputs.Index())

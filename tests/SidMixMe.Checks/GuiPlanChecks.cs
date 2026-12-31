@@ -5,6 +5,43 @@ using SidMixMe.Mixing;
 
 internal static partial class GuiChecks
 {
+    private static void VoiceRoleFeatures(MixDocument document)
+    {
+        document.Select(document.Mix.Clips[0]);
+        Wait(0.1);
+        string before = document.Snapshot;
+        Press("RoleButton");
+        var dialog = Dialog("Voice roles");
+        ComboBox Pick(string name) => dialog.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == name);
+        var section = Pick("RoleSection");
+        Check("sections are available in the role editor", WaitFor(() => section.ItemCount > 1, 60));
+        section.SelectedIndex = 1;
+        var bass = Pick("RouteBass");
+        bass.SelectedIndex = 3;
+        section.SelectedIndex = 0;
+        Check("role overrides apply to a single section", bass.SelectedIndex == 0);
+        section.SelectedIndex = 1;
+        Check("role editor remembers the override", bass.SelectedIndex == 3);
+        Activate(dialog, "Reset section");
+        Check("reset returns to the detected role", bass.SelectedIndex == 0);
+        bass.SelectedIndex = 3;
+        Pick("SoloRole").SelectedIndex = 1;
+        Picture("511-voice-roles", dialog);
+        if (!_setlist)
+        {
+            Activate(dialog, "Hear section");
+            Check("audition the section before committing", WaitFor(() => document.Monitor.IsLooping, 15));
+            Activate(dialog, "Stop");
+        }
+        Check("role preview leaves the project unchanged", document.Snapshot == before);
+        Activate(dialog, "Apply");
+        Check("apply the correction together with bass solo",
+            document.Mix.Clips[0].RoleMap is { Solo: VoiceRole.Bass } updated &&
+            updated.Regions[1].Number(VoiceRole.Bass) == 2);
+        document.Undo();
+        Check("one undo restores all voice roles", document.Snapshot == before);
+    }
+
     private static void PlanFeatures(MixDocument document)
     {
         Window Proposal()
@@ -61,6 +98,7 @@ internal static partial class GuiChecks
         Check("grid and linked entry restore with one undo", document.Mix.Clips[0].FirstBeat == oldBeat && !document.Mix.Clips[0].GridByHand);
         Check("undo also restores derived timeline analysis for smart transitions",
             WaitFor(() => document.Mix.Clips.All(c => c.Analysis is not null), 120));
+        VoiceRoleFeatures(document);
         GuideFeatures(document);
         Check("the sort command becomes available", WaitFor(() => Named<Button>("SortButton").IsEnabled, 120));
         long revision = document.Revision;

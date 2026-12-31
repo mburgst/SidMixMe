@@ -6,6 +6,11 @@ on:
     paths-ignore: ['**.md', 'docs/**']
   pull_request:
   workflow_dispatch:
+    inputs:
+      benchmark:
+        description: Compare synthetic PCM and performance against 0.5.9 and 0.5.10
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -15,6 +20,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  compare:
+    if: github.event_name == 'workflow_dispatch' && inputs.benchmark
+    name: Audio and library comparison
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: ./.github/actions/native
+      - name: Compare three releases with one set of native libraries
+        run: bash .github/compare.sh
   check:
     name: ${{ matrix.os }}
     strategy:

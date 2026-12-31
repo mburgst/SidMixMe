@@ -43,6 +43,9 @@ internal sealed partial class Settings
     public int MostSeconds { get; set; } = 180;
     public bool FittingFirst { get; set; }
     public string LastSearch { get; set; } = "";
+    public int BrowserPage { get; set; }
+    public string? BrowserFile { get; set; }
+    public int BrowserSong { get; set; }
     public SidMixMe.Library.ScanRequest? BackgroundScan { get; set; }
     public LibraryCriteria Library { get; set; } = new();
     public List<string> Favourites { get; set; } = [];

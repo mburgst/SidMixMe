@@ -235,7 +235,7 @@ internal sealed partial class MainWindow
                     $"Browser index    {Size(totals.Index)}\n" +
                     $"Detailed analyses    {Size(totals.Details)}\n" +
                     $"Loudness reports    {Size(totals.LevelBytes)} on disk  ·  {totals.Levels} in RAM\n" +
-                    $"Mixer checkpoints    {totals.Points} in RAM\n" +
+                    $"Mixer checkpoints    {Size(totals.PointBytes)} on disk  ·  {totals.Points} in RAM\n" +
                     $"Export recovery    {Size(totals.Recovery)}  ·  managed by the queue";
                 status.Text = remove.HasValue ? "Finished. Active files may remain. New work can repopulate the cache."
                     : "Projects, playlists, manual grids, cue points and queued work are preserved. Missing results are regenerated on demand.";

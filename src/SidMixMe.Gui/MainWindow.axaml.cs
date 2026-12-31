@@ -63,7 +63,7 @@ internal sealed partial class MainWindow : Window
         Timeline.SizeChanged += (_, _) => ShowScroll();
         Timeline.SeekRequested += Seek;
         Timeline.MenuRequested += ShowMenu;
-        _browser.Grown += () => Dispatcher.UIThread.Post(() => Search(false, _page));
+        _browser.Grown += () => Dispatcher.UIThread.Post(() => Search(false, _restoreBrowser ? _settings.BrowserPage : _page));
 
         WireTools();
         WireProjects();
@@ -84,8 +84,14 @@ internal sealed partial class MainWindow : Window
         {
             // The window answers although other programs, or our own renderings, keep the computer busy.
             Thread.CurrentThread.Priority = ThreadPriority.AboveNormal;
-            _browser.Load();
-            Search();
+            Dispatcher.UIThread.Post(() =>
+            {
+                if (_closing) return;
+                _browser.Load();
+                Search(false, _restoreBrowser ? _settings.BrowserPage : 0);
+                if (_settings.BackgroundScan is { Valid: true } scan)
+                    _document.Facts.Scanner.Start(scan);
+            }, DispatcherPriority.Background);
             ShowState();
             _tick.Start();
             Timeline.SetMode(EditMode.Move);
@@ -109,6 +115,13 @@ internal sealed partial class MainWindow : Window
             ClearRecovery();
             _export?.Cancel();
             _audioQueue?.Dispose();
+            _activeQuery?.Cancel();
+            if (!_restoreBrowser)
+            {
+                _settings.BrowserPage = _page;
+                _settings.BrowserFile = (TuneList.SelectedItem as TuneItem)?.File;
+                _settings.BrowserSong = (TuneList.SelectedItem as TuneItem)?.Song ?? 0;
+            }
             _browser.Dispose();
             _document.Dispose();
             _settings.Save();
@@ -296,6 +309,7 @@ internal sealed partial class MainWindow : Window
         Action? always = e.Key switch
         {
             Key.K when control && !shift && !alt => ShowCommands,
+            Key.U when control && shift && !alt => () => EditVoiceRoles(_document.Selected, _cursor),
             Key.V when control && shift && !alt => ShowVariants,
             Key.R when control && shift && !alt => () => RecordMoves(_document.Selected, _cursor),
             Key.S when control && !alt => () => _ = Save(shift),
@@ -317,6 +331,7 @@ internal sealed partial class MainWindow : Window
             Key.L when control && !alt => LoopRange,
             Key.OemComma when control && !alt => () => JumpMarker(-1),
             Key.OemPeriod when control && !alt => () => JumpMarker(1),
+            Key.M when control && alt && !shift => () => _ = MakeMix(quick: true),
             Key.M when control && !alt => () => _ = MakeMix(),
             Key.Escape when Timeline.CancelDrag() => () => Say("Put back."),
             Key.Escape when !Timeline.IsFocused => () => Timeline.Focus(),
@@ -502,6 +517,7 @@ internal sealed partial class MainWindow : Window
             Item("Cue here, or remove it", () => _document.ToggleCue(clip, at, snap), "C", group: edit);
             Item("A bar begins here", () => _document.SetBar(clip, at, snap), "B", clip.Bpm is not null, edit);
             Item("Automation patterns…", ShowPatterns(clip, at), "Ctrl+Shift+A");
+            Item("Voice roles…", () => EditVoiceRoles(clip, at), "Ctrl+Shift+U", group: edit);
             Item("Record automation…", () => RecordMoves(clip, at), "Ctrl+Shift+R",
                 !Blend.Protected(_document.Mix).Contains(clip), edit);
             var blend = Group("Transition");
@@ -554,15 +570,22 @@ internal sealed partial class MainWindow : Window
 
     private void WireBrowser()
     {
-        PreviousHits.Click += (_, _) => Search(false, Math.Max(0, _page - 1));
-        NextHits.Click += (_, _) => Search(false, _page + 1);
+        PreviousHits.Click += (_, _) => Search(false, Math.Max(0, _page - 1), paging: true);
+        NextHits.Click += (_, _) => Search(false, _page + 1, paging: true);
         MoreFacts.Click += (_, _) => Search(false, _page, more: true);
         LibraryScanButton.Click += (_, _) => ShowLibraryScan();
-        if (_settings.BackgroundScan is { Valid: true } scan)
-            _document.Facts.Scanner.Start(scan);
         _typing.Tick += (_, _) => { _typing.Stop(); Search(); };
         SearchBox.Text = _settings.LastSearch;
-        SearchBox.TextChanged += (_, _) => { _settings.LastSearch = SearchBox.Text ?? ""; _typing.Stop(); _typing.Start(); };
+        SearchBox.TextChanged += (_, _) =>
+        {
+            string query = SearchBox.Text ?? "";
+            if (_settings.LastSearch == query) return;
+            _settings.LastSearch = query;
+            _restoreBrowser = false;
+            _activeQuery?.Cancel();
+            _typing.Stop();
+            _typing.Start();
+        };
         FilterButton.Click += (_, _) => ShowFilters();
         // Before the text box, which uses the key for itself.
         SearchBox.AddHandler(KeyDownEvent, (_, e) =>
@@ -669,9 +692,15 @@ internal sealed partial class MainWindow : Window
 
     private int _page, _finding;
     private readonly HashSet<(string File, int Song)> _attempted = [];
-    private void Search() => Search(false, 0);
+    private bool _restoreBrowser = true;
+    private CancellationTokenSource? _activeQuery;
+    private void Search()
+    {
+        _restoreBrowser = false;
+        Search(false, 0);
+    }
 
-    private async void Search(bool refresh, int page, bool more = false)
+    private async void Search(bool refresh, int page, bool more = false, bool paging = false)
     {
         if (_closing) return;
         if (_finding != 0 && refresh)
@@ -679,6 +708,10 @@ internal sealed partial class MainWindow : Window
             _factsGrown = true;
             return;
         }
+        if (paging || more) _restoreBrowser = false;
+        _activeQuery?.Cancel();
+        using var source = _activeQuery = new CancellationTokenSource();
+        var token = source.Token;
         int turn = _finding = ++_search;
         string query = SearchBox.Text ?? "";
         try
@@ -688,8 +721,8 @@ internal sealed partial class MainWindow : Window
             var criteria = request.Criteria;
             FilterButton.Content = criteria.View switch { 1 => "Stars", 2 => "Recent", 3 => "Crate", _ => criteria.HasFilter ? "Filter •" : "Filter" };
             FilterButton.Classes.Set("accent", criteria.View != 0 || criteria.HasFilter);
-            (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query, request));
-            if (turn != _search || _closing)
+            (List<TuneItem> items, string status) = await Task.Run(() => _browser.Find(query, request, cancel: token, paging: paging), token);
+            if (token.IsCancellationRequested || turn != _search || _closing)
                 return;
             EmptyLibrary.IsVisible = criteria.View == 0 && _settings.HvscFolder is null && _settings.Folders.Count == 0;
             SearchStatus.Text = EmptyLibrary.IsVisible ? "0 tunes" : status;
@@ -734,13 +767,33 @@ internal sealed partial class MainWindow : Window
                 if (walking && items.Count > 0)
                     FocusMarked();
             }
+            if (_restoreBrowser && !_browser.IsBusy)
+            {
+                _restoreBrowser = false;
+                if (_settings.BrowserFile is { } file && TuneList.SelectedItem is null)
+                {
+                    int selected = items.FindIndex(i => i.File == file && i.Song == _settings.BrowserSong);
+                    if (selected < 0) selected = items.FindIndex(i => i.File == file);
+                    if (selected >= 0)
+                    {
+                        TuneList.SelectedIndex = selected;
+                        TuneList.ScrollIntoView(selected);
+                    }
+                }
+            }
         }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
+            if (token.IsCancellationRequested || turn != _search || _closing) return;
             EmptyLibrary.IsVisible = false;
             SearchStatus.Text = e.Message;
         }
-        finally { if (_finding == turn) _finding = 0; }
+        finally
+        {
+            if (_activeQuery == source) _activeQuery = null;
+            if (_finding == turn) _finding = 0;
+        }
     }
 
     private const int MaxAnalysed = LibrarySearch.BatchSize;
@@ -1023,6 +1076,7 @@ internal sealed partial class MainWindow : Window
         DoubleButton.Click += (_, _) => OnClip(c => { if (c.Bpm <= Beats.MaxBpm / 2) _document.SetGrid(c, c.Bpm.Value * 2, c.FirstBeat); });
         GridButton.Click += (_, _) => OnClip(EditGrid);
         SoundButton.Click += (_, _) => OnClip(ShowSound);
+        RoleButton.Click += (_, _) => EditVoiceRoles(_document.Selected, _cursor);
         DuplicateButton.Click += (_, _) => OnClip(_document.Duplicate);
         RemoveButton.Click += (_, _) => OnClip(_document.Remove);
         SongBox.ValueChanged += (_, _) => OnClip(c =>
@@ -1170,6 +1224,7 @@ internal sealed partial class MainWindow : Window
         FilterText.Text = TimelineView.FilterText(clip.Filter);
         KeepPitchBox.IsChecked = clip.KeepPitch;
         SoundText.Text = clip.Sound?.Reduced is not { } sound ? "" : sound.Engine == SoundEngine.SidLite ? "SIDLite" : "own settings";
+        RoleButton.Content = clip.RoleMap is { Edited: true } ? "Roles •" : "Roles…";
         MatchButton.IsEnabled = !clip.ProtectTempo && clip.Bpm is not null && _document.Leader(clip) is not null;
         Clip? before = _document.Previous(clip);
         BlendButton.IsEnabled = before is not null;

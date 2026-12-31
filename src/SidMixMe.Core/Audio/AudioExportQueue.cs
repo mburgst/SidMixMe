@@ -345,6 +345,26 @@ internal sealed class AudioExportQueue : IDisposable
         return Add(full, snapshot, options, original, paused);
     }
 
+    // Never use an existing file as the authorised output for an unattended batch.
+    // The job verifies it is still absent immediately before publication.
+    internal IReadOnlyList<AudioExportJob> QueueVariants(IReadOnlyList<MixVariant> selected, string folder, string extension, bool paused = false)
+    {
+        if (extension is not (".wav" or ".flac" or ".mp3") || selected.Any(v => v.State.Clips.Count == 0))
+            throw new ArgumentException("Choose an audio format and variants with a timeline.");
+        var planned = new List<(string Path, string Snapshot)>();
+        var taken = _jobs.Where(j => j.Status.Pending).Select(j => j.Path).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var variant in selected)
+        {
+            string safe = string.Concat(variant.Name.Select(c => c < 32 || "<>:\"/\\|?*".Contains(c) ? '_' : c)).Trim(' ', '.');
+            string stem = Path.Combine(Path.GetFullPath(folder), "SidMixMe - " + (safe.Length > 0 ? safe : "Variant"));
+            string path = stem + extension;
+            for (int n = 2; File.Exists(path) || Directory.Exists(path) || !taken.Add(path); n++)
+                path = $"{stem} ({n}){extension}";
+            planned.Add((path, variant.State.ToJson()));
+        }
+        return [.. planned.Select(v => Add(v.Path, v.Snapshot, new(), null, paused))];
+    }
+
     internal AudioExportJob Enqueue(string path, string snapshot, AudioExportOptions options, bool paused = false) =>
         Add(Path.GetFullPath(path), snapshot, options, ExportFiles.Stamp.Read(path, hash: true), paused);
 

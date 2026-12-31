@@ -44,6 +44,15 @@ internal static partial class GuiChecks
                     document.Mix.Variants is [{ Name: "Radio edit" }] &&
                     Settings.Load().FavouriteCommands.Contains("Mix variants") &&
                     Settings.Load().RecentCommands.FirstOrDefault() == "Mix variants");
+                Part<TextBox>(versions, "VariantName").Text = "Extended";
+                Activate(versions, "Duplicate");
+                Part<TextBox>(versions, "VariantName").Text = "Club edit";
+                Activate(versions, "Rename");
+                Check("duplicate and rename keep two independent versions",
+                    document.Mix.Variants is [{ Name: "Radio edit" }, { Name: "Club edit" }] &&
+                    !ReferenceEquals(document.Mix.Variants[0].State, document.Mix.Variants[1].State));
+                Check("variant comparison and queue fit", Inside(Part<ComboBox>(versions, "VariantEdge"), versions)
+                    && Inside(Part<ComboBox>(versions, "VariantFormat"), versions));
                 Picture("510-variants", versions);
                 if (!_setlist)
                 {
@@ -54,13 +63,27 @@ internal static partial class GuiChecks
             }
             Activate(versions, "Close");
             Wait(0.1);
-            if (w == 960) document.Undo();
+            if (w == 960) { document.Undo(); document.Undo(); document.Undo(); }
             Check("closing the comparison preserves the working mix", before == document.Snapshot);
             document.Select(document.Mix.Clips.First(c => c.Id == clip.Id));
             timeline.Focus();
             Key(PhysicalKey.R, both);
             var recording = Dialog("Record automation");
             var slider = Part<Slider>(recording, "TakeValue");
+            var graph = Part<TakeCurveView>(recording, "TakeGraph");
+            var begin = Part<NumericUpDown>(recording, "TakeFrom");
+            var end = Part<NumericUpDown>(recording, "TakeTo");
+            Check($"punch times, graph and group transformations fit at {w} × {h}",
+                Inside(graph, recording) && Inside(begin, recording) && Inside(end, recording) &&
+                Inside(Part<Button>(recording, "TakeWiden"), recording) &&
+                Inside(Part<CheckBox>(recording, "TakeSmooth"), recording) &&
+                Inside(Part<Button>(recording, "TakeKeep"), recording));
+            double width = graph.Visible.To - graph.Visible.From;
+            begin.Value = (decimal)(graph.Visible.From + width * 0.25);
+            end.Value = (decimal)(graph.Visible.From + width * 0.75);
+            Check("keyboard-accessible punch selection changes only the private draft",
+                Math.Abs(graph.Selection.To - graph.Selection.From - width / 2) < 0.01 && document.Snapshot == before);
+            Activate(recording, "All");
             Check("recorder fits the working area and exposes individual SID voices", Inside(slider, recording) &&
                 Part<ComboBox>(recording, "TakeLane").ItemCount >= 9);
             if (w != 960) { Activate(recording, "Cancel"); continue; }
@@ -75,6 +98,38 @@ internal static partial class GuiChecks
             slider.Value = 65;
             Wait(0.2);
             Activate(recording, "Stop");
+            Curve rawTake = graph.Draft.Copy();
+            Activate(recording, "A · Original");
+            Check("original curve can be auditioned before editing", WaitFor(() => document.Monitor.IsLooping, 30));
+            Activate(recording, "B · Take");
+            var smoothing = Part<CheckBox>(recording, "TakeSmooth");
+            var quantise = Part<CheckBox>(recording, "TakeSnap");
+            smoothing.IsChecked = quantise.IsChecked = true;
+            Wait(0.2);
+            Check("B follows smoothing and quantisation before Apply",
+                document.Monitor.IsLooping && before == document.Snapshot &&
+                graph.Draft.Points.SequenceEqual(graph.Selection.Process(clip, rawTake, true, true).Points));
+            Picture("511-take", recording);
+            smoothing.IsChecked = quantise.IsChecked = false;
+            Activate(recording, "Stop");
+            Check("disabling draft processing restores every raw point", graph.Draft.Points.SequenceEqual(rawTake.Points) &&
+                WaitFor(() => !document.Monitor.IsLooping, 5));
+            if (width > 3)
+            {
+                begin.Value = (decimal)(graph.Visible.From + width * 0.25);
+                end.Value = (decimal)(graph.Visible.From + width * 0.75);
+                double centre = (graph.Selection.From + graph.Selection.To) / 2;
+                slider.Value = -25;
+                Activate(recording, "Record");
+                Check("a second pass can punch into the take", WaitFor(() => document.Monitor.IsLooping, 30));
+                Wait(0.1);
+                Activate(recording, "Stop");
+                Check("punch retains both sides of the recorded draft",
+                    graph.Draft.At(centre) == -0.25 &&
+                    graph.Draft.At(graph.Visible.From) == rawTake.At(graph.Visible.From) &&
+                    graph.Draft.At(graph.Visible.To) == rawTake.At(graph.Visible.To) && document.Snapshot == before);
+                Activate(recording, "All");
+            }
             Activate(recording, "Apply");
             Wait(0.1);
             Check("a live recording becomes an editable filter curve", document.Mix.Clips.First(c => c.Id == clip.Id)

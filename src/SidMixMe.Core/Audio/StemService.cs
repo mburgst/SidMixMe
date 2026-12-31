@@ -669,7 +669,8 @@ public sealed class StemService : IDisposable
 
     private static string Shape(Clip clip) => JsonSerializer.Serialize(new
     {
-        clip.Speed, clip.Tempo.Points, clip.Loop, Loops = clip.Tracks.Select(t => t.Loop)
+        clip.Speed, Points = PlaybackShape.Points(clip.Tempo), clip.Loop,
+        Loops = clip.Tracks.Select(t => PlaybackShape.Loop(t.Loop))
     });
 
     /// <summary>What .NET prepares when it is used for the first time takes a tenth of a second.</summary>

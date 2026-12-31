@@ -16,6 +16,7 @@ public sealed record TuneSection(double From, double To, double? Bpm, double Fir
     public SectionKind Kind { get; init; }
     public double? RepeatOf { get; init; }
     public double StructureConfidence { get; init; }
+    [JsonInclude] internal VoiceEvidence? VoiceEvidence { get; init; }
 
     // Signed displacement from the closest beat. A tempo change also
     // changes phase, so the editor reports both independently.
@@ -48,7 +49,7 @@ public sealed record TuneSections(TuneSection[] Items)
                 || item.Key is { } key && !MusicKey.Fits(key, key)
                 || !Enum.IsDefined(item.Kind) || item.StructureConfidence is < 0 or > 1
                 || item.RepeatOf is double repeat && (repeat < 0 || repeat >= item.From)
-                || item.Bpm is < Beats.MinBpm or > Beats.MaxBpm
+                || item.Bpm is < Beats.MinBpm or > Beats.MaxBpm || item.VoiceEvidence is { Valid: false }
                 || item.Roles is { Bass: < 1 or > 9 } or { Melody: < 1 or > 9 } or { Drums: < 1 or > 9 })
                 return false;
             end = item.To;
@@ -104,6 +105,7 @@ public sealed partial record TuneAnalysis
         var played = new double[n];
         var pitch = new double[n];
         var chroma = new double[12];
+        var arps = new ArpeggioEvidence[n];
         var onsets = new List<double>();
         var parts = new List<TuneSection>();
         var patterns = new Dictionary<string, double>();
@@ -117,6 +119,7 @@ public sealed partial record TuneAnalysis
                 played[i] += weight;
                 double note = 69 + 12 * Math.Log2(frequency[i] * recording.CpuHz / (1 << 24) / 440);
                 pitch[i] += weight * note;
+                arps[i].Note(since[i], weight, note);
                 chroma[((int)Math.Round(note - tuning) % 12 + 12) % 12] += weight;
             }
             since[i] = Math.Max(0, now);
@@ -129,6 +132,7 @@ public sealed partial record TuneAnalysis
             Array.Clear(played);
             Array.Clear(pitch);
             Array.Clear(chroma);
+            Array.Clear(arps);
             Array.Clear(noise);
             Array.Clear(strikes);
             onsets.Clear();
@@ -166,7 +170,7 @@ public sealed partial record TuneAnalysis
             if (onsets.Count > 512)
                 onsets = [.. Enumerable.Range(0, 512).Select(i => onsets[(int)(i * (onsets.Count - 1L) / 511)])];
             var (tempo, beat, confidence) = attacks >= 8 && onsets[^1] - onsets[0] >= (to - from) / 2
-                ? Grid(onsets, 8) : (null, 0d, 0d);
+                ? Grid(onsets, 8, cancel) : (null, 0d, 0d);
             VoiceRoles? roles = strikes.Sum() > 0 || played.Sum() > 0.01 ? DetectRoles(noise, strikes, played, pitch) : null;
             double rate = Math.Min(1, strikes.Sum() / ((to - from) * 4 * n));
             double activity = Math.Min(1, played.Sum() / ((to - from) * n));
@@ -197,6 +201,7 @@ public sealed partial record TuneAnalysis
             parts.Add(new TuneSection(from, to, tempo, tempo.HasValue ? beat + latency : from, confidence, roles)
             {
                 Energy = intensity, Loudness = lufs, RepeatOf = repeated,
+                VoiceEvidence = roles is null ? null : VoiceEvidence.Measure(roles, noise, strikes, played, pitch, arps),
                 Key = chroma.Count(v => v >= 0.1) >= 3 ? FindKey(chroma) : null,
                 LeadActivity = roles == null || bassOnly ? 0 : Occupied(roles.Melody),
                 BassActivity = roles != null && (bassOnly || roles.Bass != roles.Melody) ? Occupied(roles.Bass) : 0

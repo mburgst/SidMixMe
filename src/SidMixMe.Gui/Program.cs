@@ -7,11 +7,14 @@ namespace SidMixMe.Gui;
 
 internal static class Program
 {
+    internal static Task<Settings>? Startup { get; private set; }
+
     [STAThread]
     public static int Main(string[] args)
     {
         if (args is ["--export", { } mix, { } wav])
             return Export(mix, wav);
+        Startup = Task.Run(Settings.Load);
         LinuxFonts.BindHarfBuzz();
         return BuildAvaloniaApp().StartWithClassicDesktopLifetime(args);
     }

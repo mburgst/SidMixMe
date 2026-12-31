@@ -1,4 +1,6 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
@@ -35,31 +37,62 @@ internal sealed class ClipEffects(int sampleRate)
     private const double BlendEnd = 0.04;        // up to here the filter fades in
     private const double SwitchSeconds = 0.02;   // for switching the equaliser on and off
 
-    /// <summary>State-variable filter (Zavalishin's): stable while its frequency moves.</summary>
+    private readonly struct Coefficients
+    {
+        internal readonly double A1, A2, A3, Damping;
+
+        internal Coefficients(double g, double damping)
+        {
+            Damping = damping;
+            A1 = 1 / (1 + g * (g + damping));
+            A2 = g * A1;
+            A3 = g * A2;
+        }
+    }
+
+    /// <summary>State-variable filter (Zavalishin's). One independent channel
+    /// per lane keeps the scalar order of every feedback calculation.</summary>
     private struct Section
     {
-        private double _a, _b;
+        private Vector128<double> _a, _b;
 
-        public (double Low, double Band, double High) Next(double input, double g, double damping)
+        [MethodImpl(MethodImplOptions.AggressiveInlining)]
+        public (Vector128<double> Low, Vector128<double> Band, Vector128<double> High) Next(
+            Vector128<double> input, in Coefficients c)
         {
-            double a1 = 1 / (1 + g * (g + damping)), a2 = g * a1, a3 = g * a2;
-            double rest = input - _b;
-            double band = a1 * _a + a2 * rest, low = _b + a2 * _a + a3 * rest;
-            (_a, _b) = (2 * band - _a, 2 * low - _b);
-            return (low, band, input - damping * band - low);
+            var rest = input - _b;
+            var band = _a * c.A1 + rest * c.A2;
+            var low = _b + _a * c.A2 + rest * c.A3;
+            _a = band * 2 - _a;
+            _b = low * 2 - _b;
+            return (low, band, input - band * c.Damping - low);
         }
 
         /// <summary>What dies away would end in numbers so small that they are slow.</summary>
         public void Settle()
         {
-            if (Math.Abs(_a) < 1e-15) _a = 0;
-            if (Math.Abs(_b) < 1e-15) _b = 0;
+            var threshold = Vector128.Create(1e-15);
+            _a = Vector128.AndNot(_a, Vector128.LessThan(Vector128.Abs(_a), threshold));
+            _b = Vector128.AndNot(_b, Vector128.LessThan(Vector128.Abs(_b), threshold));
+        }
+
+        public readonly void Write(BinaryWriter writer, int channel)
+        {
+            writer.Write(_a[channel]);
+            writer.Write(_b[channel]);
+        }
+
+        public void Read(BinaryReader reader, int channel)
+        {
+            _a = _a.WithElement(channel, reader.ReadDouble());
+            _b = _b.WithElement(channel, reader.ReadDouble());
         }
     }
 
     private const int SplitSections = 7, Sections = SplitSections + 2;
-    private readonly Section[] _sections = new Section[2 * Sections];
-    private readonly double _g1 = Math.Tan(Math.PI * LowSplit / sampleRate), _g2 = Math.Tan(Math.PI * HighSplit / sampleRate);
+    private readonly Section[] _sections = new Section[Sections];
+    private readonly Coefficients _low = new(Math.Tan(Math.PI * LowSplit / sampleRate), Butterworth);
+    private readonly Coefficients _high = new(Math.Tan(Math.PI * HighSplit / sampleRate), Butterworth);
     private double _equaliser = -1;
     private int _side;
 
@@ -67,21 +100,17 @@ internal sealed class ClipEffects(int sampleRate)
     {
         writer.Write(_equaliser);
         writer.Write(_side);
-        writer.Write(MemoryMarshal.AsBytes(_sections.AsSpan()));
+        // Keep the checkpoint format channel-major, independent of SIMD layout.
+        for (int channel = 0; channel < 2; channel++)
+            foreach (var section in _sections) section.Write(writer, channel);
     }
 
     internal void LoadState(BinaryReader reader)
     {
         _equaliser = reader.ReadDouble();
         _side = reader.ReadInt32();
-        reader.BaseStream.ReadExactly(MemoryMarshal.AsBytes(_sections.AsSpan()));
-    }
-
-    internal ClipEffects Copy()
-    {
-        var result = new ClipEffects(sampleRate) { _equaliser = _equaliser, _side = _side };
-        _sections.CopyTo(result._sections, 0);
-        return result;
+        for (int channel = 0; channel < 2; channel++)
+            foreach (ref var section in _sections.AsSpan()) section.Read(reader, channel);
     }
 
     public void Reset()
@@ -98,75 +127,79 @@ internal sealed class ClipEffects(int sampleRate)
     /// <param name="usesEqualiser">Anywhere in the clip: switching it within one would be heard.</param>
     public void Process(Span<float> stereo, EffectSettings from, EffectSettings to, bool usesEqualiser)
     {
-        int count = stereo.Length / 2;
+        var frames = MemoryMarshal.Cast<float, Vector64<float>>(stereo);
         double wanted = usesEqualiser ? 1 : 0;
         // -1: the first block, nothing to fade from.
         if (_equaliser < 0)
             _equaliser = wanted;
         if (_equaliser > 0 || wanted > 0)
-            Equalise(stereo, count, from, to, wanted);
+            Equalise(frames, from, to, wanted);
 
         int side = Math.Sign(from.Filter != 0 ? from.Filter : to.Filter);
         if (side == 0)
             return;
         if (side != _side)
         {
-            for (int channel = 0; channel < 2; channel++)
-                _sections.AsSpan(channel * Sections + SplitSections, 2).Clear();
+            _sections.AsSpan(SplitSections).Clear();
             _side = side;
         }
-        Filter(stereo, count, side, from.Filter, to.Filter);
+        Filter(frames, side, from.Filter, to.Filter);
     }
 
-    private void Equalise(Span<float> stereo, int count, EffectSettings from, EffectSettings to, double wanted)
+    private void Equalise(Span<Vector64<float>> frames, EffectSettings from, EffectSettings to, double wanted)
     {
         double step = Math.Sign(wanted - _equaliser) / (SwitchSeconds * sampleRate);
         double start = _equaliser;
-        for (int channel = 0; channel < 2; channel++)
+        bool moving = from.Bass != to.Bass || from.Mid != to.Mid || from.Treble != to.Treble;
+        Span<Section> s = _sections.AsSpan(0, SplitSections);
+        for (int i = 0; i < frames.Length; i++)
         {
-            Span<Section> s = _sections.AsSpan(channel * Sections, SplitSections);
-            for (int i = 0; i < count; i++)
-            {
-                double input = stereo[i * 2 + channel], share = (double)i / count;
-                var split = s[0].Next(input, _g1, Butterworth);
-                double low = s[1].Next(split.Low, _g1, Butterworth).Low;
-                double upper = s[2].Next(split.High, _g1, Butterworth).High;
-                split = s[3].Next(upper, _g2, Butterworth);
-                double mid = s[4].Next(split.Low, _g2, Butterworth).Low;
-                double high = s[5].Next(split.High, _g2, Butterworth).High;
-                // The second split turns the phase of the upper bands; the bass must turn with them.
-                double turned = low - 2 * Butterworth * s[6].Next(low, _g2, Butterworth).Band;
-                double output = turned * (from.Bass + (to.Bass - from.Bass) * share)
-                    + mid * (from.Mid + (to.Mid - from.Mid) * share)
-                    + high * (from.Treble + (to.Treble - from.Treble) * share);
-                double amount = Math.Clamp(start + step * i, 0, 1);
-                stereo[i * 2 + channel] = (float)(input + (output - input) * amount);
-            }
-            foreach (ref Section section in s) section.Settle();
+            var input = Vector128.WidenLower(frames[i].ToVector128());
+            var split = s[0].Next(input, _low);
+            var low = s[1].Next(split.Low, _low).Low;
+            var upper = s[2].Next(split.High, _low).High;
+            split = s[3].Next(upper, _high);
+            var mid = s[4].Next(split.Low, _high).Low;
+            var high = s[5].Next(split.High, _high).High;
+            // The second split turns the phase of the upper bands; the bass must turn with them.
+            var turned = low - s[6].Next(low, _high).Band * (2 * Butterworth);
+            double share = moving ? (double)i / frames.Length : 0;
+            var output = turned * (from.Bass + (to.Bass - from.Bass) * share)
+                + mid * (from.Mid + (to.Mid - from.Mid) * share)
+                + high * (from.Treble + (to.Treble - from.Treble) * share);
+            double amount = step == 0 ? start : Math.Clamp(start + step * i, 0, 1);
+            frames[i] = Vector128.Narrow(input + (output - input) * amount, Vector128<double>.Zero).GetLower();
         }
-        _equaliser = Math.Clamp(start + step * count, 0, 1);
+        foreach (ref Section section in s) section.Settle();
+        _equaliser = Math.Clamp(start + step * frames.Length, 0, 1);
     }
 
-    private void Filter(Span<float> stereo, int count, int side, double from, double to)
+    private void Filter(Span<Vector64<float>> frames, int side, double from, double to)
     {
-        double g = Math.Tan(Math.PI * CutOff(from) / sampleRate), gEnd = Math.Tan(Math.PI * CutOff(to) / sampleRate);
-        double blend = Math.Min(1, Math.Abs(from) / BlendEnd), blendEnd = Math.Min(1, Math.Abs(to) / BlendEnd);
         // At the very middle the cut-off of the other side would be taken.
-        if (from == 0) g = Math.Tan(Math.PI * CutOff(side * 1e-9) / sampleRate);
-        if (to == 0) gEnd = Math.Tan(Math.PI * CutOff(side * 1e-9) / sampleRate);
-        for (int channel = 0; channel < 2; channel++)
+        double g = Math.Tan(Math.PI * CutOff(from == 0 ? side * 1e-9 : from) / sampleRate);
+        double gEnd = from == to ? g : Math.Tan(Math.PI * CutOff(to == 0 ? side * 1e-9 : to) / sampleRate);
+        double blend = Math.Min(1, Math.Abs(from) / BlendEnd), blendEnd = Math.Min(1, Math.Abs(to) / BlendEnd);
+        var a = new Coefficients(g, FirstDamping);
+        var b = new Coefficients(g, SecondDamping);
+        Span<Section> s = _sections.AsSpan(SplitSections);
+        for (int i = 0; i < frames.Length; i++)
         {
-            Span<Section> s = _sections.AsSpan(channel * Sections + SplitSections, 2);
-            for (int i = 0; i < count; i++)
+            double amount = blend;
+            if (from != to)
             {
-                double share = (double)i / count, input = stereo[i * 2 + channel];
+                double share = (double)i / frames.Length;
                 double now = g + (gEnd - g) * share;
-                var first = s[0].Next(input, now, FirstDamping);
-                var second = s[1].Next(side < 0 ? first.Low : first.High, now, SecondDamping);
-                double output = side < 0 ? second.Low : second.High;
-                stereo[i * 2 + channel] = (float)(input + (output - input) * (blend + (blendEnd - blend) * share));
+                a = new(now, FirstDamping);
+                b = new(now, SecondDamping);
+                amount = blend + (blendEnd - blend) * share;
             }
-            foreach (ref Section section in s) section.Settle();
+            var input = Vector128.WidenLower(frames[i].ToVector128());
+            var first = s[0].Next(input, a);
+            var second = s[1].Next(side < 0 ? first.Low : first.High, b);
+            var output = side < 0 ? second.Low : second.High;
+            frames[i] = Vector128.Narrow(input + (output - input) * amount, Vector128<double>.Zero).GetLower();
         }
+        foreach (ref Section section in s) section.Settle();
     }
 }

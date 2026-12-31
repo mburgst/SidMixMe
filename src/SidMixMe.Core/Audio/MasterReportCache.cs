@@ -10,7 +10,9 @@ namespace SidMixMe.Audio;
 /// A corrupt or incompatible entry always falls back to the full stereo scan.</summary>
 internal static class MasterReportCache
 {
-    private const int Limit = 64, MaxBytes = 2 * 1024 * 1024;
+    // Keep reports for a full 250-song set and its separate tracks, while
+    // bounding the combined size even for recordings with many warnings.
+    private const int Limit = 512, MaxBytes = 2 * 1024 * 1024, Budget = 16 * 1024 * 1024;
     private static readonly JsonSerializerOptions Format = new()
     {
         NumberHandling = JsonNumberHandling.AllowNamedFloatingPointLiterals // silence has a -infinity peak
@@ -74,7 +76,13 @@ internal static class MasterReportCache
             SHA256.HashData(data[32..], data[..32]);
             using (var file = File.Open(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None)) file.Write(data);
             File.Move(temp, name, overwrite: true);
-            foreach (var file in Files().OrderByDescending(f => f.LastWriteTimeUtc).Skip(Limit)) file.Delete();
+            long total = 0;
+            int count = 0;
+            foreach (var file in Files().OrderByDescending(f => f.LastWriteTimeUtc))
+            {
+                total += file.Length;
+                if (++count > Limit || total > Budget) file.Delete();
+            }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { }
         finally

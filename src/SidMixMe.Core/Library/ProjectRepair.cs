@@ -163,6 +163,7 @@ internal static class ProjectRepair
                     // This is a confirmed different file, not just a moved one.
                     // Keep the user's grid and automation, refresh measured facts.
                     clip.Analysis = null;
+                    clip.ClearRoles();
                     if (!clip.GridByHand) (clip.Bpm, clip.FirstBeat) = (null, 0);
                     (clip.Key, clip.Tuning) = (null, 0);
                     clip.Author = found.Header.Author;

@@ -11,7 +11,7 @@ internal static class OverlapFit
 {
     private static double Activity(Clip clip, int? number, double at)
     {
-        if (clip.Mute || number is not int voice) return 0;
+        if (clip.Mute || number is not int voice || voice <= 0) return 0;
         int index = voice - 1 + (voice - 1) / 3;
         double gain = clip.Gain * clip.Volume.At(at) * VoiceFade.Gain(clip, index, at);
         if (index < clip.Tracks.Count)
@@ -74,10 +74,12 @@ internal static class OverlapFit
             if (left.At(u) is not { } x || right.At(v) is not { } y) continue;
             found++;
             double ra = ta.TempoAt(p), rb = tb.TempoAt(q);
-            double lead = Math.Min(x.LeadActivity * Activity(a, x.Roles?.Melody, p),
-                y.LeadActivity * Activity(b, y.Roles?.Melody, q));
-            double low = Math.Min(x.BassActivity * Activity(a, x.Roles?.Bass, p) * a.Bass.At(p),
-                y.BassActivity * Activity(b, y.Roles?.Bass, q) * b.Bass.At(q));
+            int? Role(Clip clip, double source, VoiceRole role, int? fallback) => clip.RoleMap is { } map
+                ? map.Regions[map.IndexAt(source)].Number(role) : fallback;
+            double lead = Math.Min(x.LeadActivity * Activity(a, Role(a, u, VoiceRole.Melody, x.Roles?.Melody), p),
+                y.LeadActivity * Activity(b, Role(b, v, VoiceRole.Melody, y.Roles?.Melody), q));
+            double low = Math.Min(x.BassActivity * Activity(a, Role(a, u, VoiceRole.Bass, x.Roles?.Bass), p) * a.Bass.At(p),
+                y.BassActivity * Activity(b, Role(b, v, VoiceRole.Bass, y.Roles?.Bass), q) * b.Bass.At(q));
             leads += lead;
             bass += low;
             energy += Math.Abs((x.Energy - y.Energy) ?? 0);

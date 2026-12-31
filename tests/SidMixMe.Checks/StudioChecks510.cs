@@ -4,6 +4,8 @@ internal static class StudioChecks510
 {
     internal static void Run(Action<string, bool> check)
     {
+        CurveChecks511.Run(check);
+        ResamplerChecks511.Run(check);
         Clip original = new() { Bpm = 120, Length = 20, Out = 20, Tracks = [new(), new(), new(), new()] };
         original.Volume.Points = [new(0, 0), new(10, 1)];
         var touch = new LiveTake(original, PatternLane.Volume, -1, RecordMode.Touch, 1, 8);

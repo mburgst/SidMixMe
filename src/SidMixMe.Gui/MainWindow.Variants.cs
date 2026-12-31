@@ -3,6 +3,7 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Layout;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
 
@@ -35,9 +36,13 @@ internal sealed partial class MainWindow
     {
         if (_document.IsEditing) return;
         using var session = new DraftLoop(_document);
-        var dialog = PanelWindow("Mix variants", 588);
-        var list = new ListBox { Name = "Variants", Height = 122 };
-        var name = new TextBox { Name = "VariantName", MaxLength = 64, Width = 260, PlaceholderText = "Name the current arrangement" };
+        var dialog = PanelWindow("Mix variants", 652);
+        var list = new ListBox { Name = "Variants", Height = 109, SelectionMode = SelectionMode.Multiple };
+        var name = new TextBox { Name = "VariantName", MaxLength = 64, Width = 218, PlaceholderText = "Enter a new name" };
+        var rename = new Button { Content = "Rename" };
+        var duplicate = new Button { Content = "Duplicate" };
+        var edge = new ComboBox { Name = "VariantEdge", Width = 396, PlaceholderText = "No shared, editable transition" };
+        var take = new Button { Content = "Use transition" };
         var save = new Button { Content = "Save current", IsEnabled = _document.Mix.Tunes.Any() };
         var replace = new Button { Content = "Replace" };
         var remove = new Button { Content = "Delete" };
@@ -46,11 +51,13 @@ internal sealed partial class MainWindow
         var stop = new Button { Content = "Stop" };
         var entire = new CheckBox { Content = "Full duration" };
         var open = new Button { Content = "Open" };
-        var export = new Button { Content = "Open & export…" };
+        var export = new Button { Content = "Queue export…" };
+        var format = new ComboBox { Name = "VariantFormat", ItemsSource = new[] { "WAV", "FLAC", "MP3" }, SelectedIndex = 0, Width = 105 };
         var hint = new TextBlock { TextWrapping = TextWrapping.Wrap, MinHeight = 38 };
         var status = new TextBlock { Text = "", TextTrimming = TextTrimming.CharacterEllipsis };
         session.Status = s => status.Text = s;
-        MixVariant? Selected() => list.SelectedItem as MixVariant;
+        MixVariant[] Chosen() => [.. list.SelectedItems!.OfType<MixVariant>()];
+        MixVariant? Selected() => Chosen() is [var single] ? single : null;
         Button? confirm = null;
         static StackPanel Row(params Control[] controls)
         {
@@ -63,17 +70,27 @@ internal sealed partial class MainWindow
             session.Stop();
             confirm = null;
             var saved = Selected();
-            open.IsEnabled = remove.IsEnabled = saved != null;
+            open.IsEnabled = remove.IsEnabled = rename.IsEnabled = duplicate.IsEnabled = saved != null;
             replace.IsEnabled = saved != null && save.IsEnabled;
-            b.IsEnabled = export.IsEnabled = saved?.State.Clips.Count > 0;
+            b.IsEnabled = saved?.State.Clips.Count > 0;
             a.IsEnabled = _document.Mix.Clips.Count > 0;
-            hint.Text = saved is null ? "Name and save a variant, then save the project to keep it." :
-                $"Current {TimelineView.Clock(AutoMix.Duration(_document.Mix.Clips), true)} · variant {TimelineView.Clock(AutoMix.Duration(saved.State.Clips), true)}" +
-                $" · {saved.State.Setlist.Count} in setlist · {saved.State.Markers.Count} markers. Open replaces the working mix in one undo step.";
-            status.Text = "Compare at the playhead. Matching tunes follow the same source position.";
+            var chosen = Chosen();
+            export.IsEnabled = chosen.Length > 0 && chosen.All(s => s.State.Clips.Count > 0);
+            export.Content = chosen.Length > 1 ? $"Queue {chosen.Length} exports…" : "Queue export…";
+            VariantComparison? diff = saved == null ? null : VariantComparison.Between(_document.Mix, saved.State);
+            edge.ItemsSource = diff?.Choices ?? [];
+            edge.SelectedIndex = edge.ItemCount > 0 ? Math.Max(0, Array.FindIndex(diff!.Choices, c => c.Changed)) : -1;
+            take.IsEnabled = edge.ItemCount > 0;
+            static string Length(Mix m) => TimelineView.Clock(AutoMix.Duration(m.Clips), true);
+            hint.Text = saved is null ? chosen.Length == 0 ? "Name and save a variant, then save the project to keep it." :
+                $"{chosen.Length} selected for export. Select just one to compare, rename or open it." :
+                $"Current {Length(_document.Mix)} → variant {Length(saved.State)}   ·   tunes +{diff!.Added} / −{diff.Removed}, {diff.Moved} moved\n" +
+                $"{diff.TempoChanges} tempo changes   ·   {diff.DifferentEdges} different transitions   ·   • changed pair";
+            status.Text = "Compare at the playhead. Hold Ctrl or Shift to select several exports.";
         }
         void Reload(int index)
         {
+            list.SelectedItems!.Clear();
             list.ItemsSource = _document.Mix.Variants?.ToArray() ?? [];
             list.SelectedIndex = Math.Min(index, list.ItemCount - 1);
             Changed();
@@ -102,6 +119,34 @@ internal sealed partial class MainWindow
             e.Handled = true;
         };
         save.Click += (_, _) => SaveCurrent();
+        void NameSelected(bool copy)
+        {
+            if (Selected() is not { } entry) return;
+            string key = name.Text?.Trim() ?? "";
+            var all = _document.Mix.Variants!;
+            if (key.Length == 0 || all.Any(v => (copy || v != entry) && v.Name.Equals(key, StringComparison.OrdinalIgnoreCase)))
+            { status.Text = "Enter a unique name first."; name.Focus(); return; }
+            int index = all.IndexOf(entry);
+            _document.Edit(() =>
+            {
+                if (copy) all.Add(new(key, entry.State.WorkingCopy()));
+                else all[index] = entry with { Name = key };
+            }, copy ? "Duplicate mix variant" : "Rename mix variant");
+            name.Text = "";
+            Reload(copy ? all.Count - 1 : index);
+        }
+        rename.Click += (_, _) => NameSelected(false);
+        duplicate.Click += (_, _) => NameSelected(true);
+        edge.SelectionChanged += (_, _) => confirm = null;
+        take.Click += (_, _) =>
+        {
+            if (edge.SelectedItem is not VariantEdge choice || !Confirm(take)) return;
+            session.Stop();
+            string? result = null;
+            _document.Edit(() => result = choice.Apply(_document.Mix), "Use variant transition");
+            Changed();
+            status.Text = result ?? "This transition does not fit the editable space. Check trims and locks.";
+        };
         replace.Click += (_, _) =>
         {
             if (Selected() is not { } entry || !Confirm(replace)) return;
@@ -155,31 +200,46 @@ internal sealed partial class MainWindow
             else return;
             e.Handled = true;
         };
-        bool exportAfter = false;
-        void OpenSelected(bool queue)
+        void OpenSelected()
         {
             if (Selected() is not { } v) return;
             session.Stop();
             _document.UseVariant(v);
             _cursor = 0;
             Timeline.ZoomToFit();
-            exportAfter = queue;
             dialog.Close();
         }
-        open.Click += (_, _) => OpenSelected(false);
-        export.Click += (_, _) => OpenSelected(true);
+        open.Click += (_, _) => OpenSelected();
+        export.Click += async (_, _) =>
+        {
+            var chosen = Chosen();
+            if (chosen.Length == 0 || format.SelectedItem is not string type) return;
+            session.Stop();
+            export.IsEnabled = false;
+            try
+            {
+                var folders = await dialog.StorageProvider.OpenFolderPickerAsync(new() { Title = $"Export {chosen.Length} variants as {type}" });
+                if (folders.FirstOrDefault()?.TryGetLocalPath() is not string folder || !dialog.IsVisible) return;
+                foreach (var job in AudioQueue.QueueVariants(chosen, folder, "." + type.ToLowerInvariant())) NotifyExport(job);
+                dialog.Close();
+                ShowQueue();
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or InvalidOperationException)
+            { status.Text = ex.Message; }
+            finally { export.IsEnabled = true; }
+        };
         Reload(0);
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
             Margin = new Thickness(14), Spacing = 8, Children =
             {
-                new TextBlock { Text = "Variants are kept inside this project. Save the project after editing.", TextWrapping = TextWrapping.Wrap },
-                Row(name, save, replace, remove), list, hint, Row(a, b, stop, entire), status,
-                DialogButtons(dialog, "Close", export, open)
+                new TextBlock { Text = "Save your project to keep variants. Export leaves the working mix open.", TextWrapping = TextWrapping.Wrap },
+                Row(name, save, rename, duplicate), list, hint, Row(edge, take),
+                Row(a, b, stop, entire), status, Row(format, export, replace, remove),
+                DialogButtons(dialog, "Close", open)
             }
         }};
         await dialog.ShowDialog(this);
         session.Stop();
-        if (exportAfter) await Export();
     }
 }

@@ -7,6 +7,16 @@ internal sealed class LiveTake(Clip original, PatternLane lane, int track, Recor
 {
     private readonly List<List<CurvePoint>> _strokes = [];
     private bool _down;
+    private List<CurvePoint>? _preview, _active;
+    private int _offset, _kept;
+    private double _until;
+
+    internal static (double Min, double Max, double Neutral) Bounds(PatternLane lane) => lane switch
+    {
+        PatternLane.Filter => (-1, 1, 0),
+        PatternLane.Tempo => (0.5, 2, 1),
+        _ => (0, 2, 1)
+    };
 
     internal static Curve Target(Clip clip, PatternLane lane, int track) => lane switch
     {
@@ -25,8 +35,8 @@ internal sealed class LiveTake(Clip original, PatternLane lane, int track, Recor
     {
         if (!double.IsFinite(at) || !double.IsFinite(value)) return;
         at = Math.Clamp(at, from, to);
-        value = Math.Clamp(value, lane == PatternLane.Filter ? -1 : lane == PatternLane.Tempo ? 0.5 : 0,
-            lane == PatternLane.Filter ? 1 : 2);
+        var limits = Bounds(lane);
+        value = Math.Clamp(value, limits.Min, limits.Max);
         if (!Started || !_down && mode == RecordMode.Touch) _strokes.Add([]);
         var points = _strokes[^1];
         if (!_down && points.Count > 0 && at > points[^1].At + 0.01)
@@ -34,18 +44,44 @@ internal sealed class LiveTake(Clip original, PatternLane lane, int track, Recor
         _down = true;
         if (points.Count > 0 && at <= points[^1].At + 0.001)
             points[^1] = new(points[^1].At, value);
-        else if (points.Count >= 2 && points[^2].Value == value && points[^1].Value == value)
+        else if (points.Count >= 2 && ExtendsLine(points[^2], points[^1], at, value))
             points[^1] = new(at, value);
         else
             points.Add(new(at, value));
     }
 
+    private static bool ExtendsLine(CurvePoint a, CurvePoint b, double at, double value)
+    {
+        double expected = a.Value + (value - a.Value) * (b.At - a.At) / (at - a.At);
+        return Math.Abs(expected - b.Value) < 1e-12;
+    }
+
     internal void Lift() => _down = false;
 
-    // Apply to a fresh copy. Repeated monitor updates never build on a previous preview.
+    // The monitor owns one private mutable preview. Published audio plans copy
+    // this list, so editing its tail cannot change the active playback plan.
+    // Everything except the most recent point is immutable during a stroke.
+    private bool ContinuePreview(Curve target, double until)
+    {
+        var points = target.Points;
+        if (_active is null || _active != _strokes[^1] || points != _preview || until != _until ||
+            _active[^1].At > until) return false;
+        int next = _offset + _kept - 1;
+        points.RemoveRange(next, target.UpperBound(until) - next);
+        for (int i = _kept - 1; i < _active.Count; ++i)
+            points.Insert(next++, _active[i]);
+        if (_active[^1].At < until) points.Insert(next, new(until, _active[^1].Value));
+        _kept = _active.Count;
+        return true;
+    }
+
+    // A final render always starts from the original, including untouched gaps.
     internal void Render(Clip destination, double until, bool snap, bool smooth, bool monitor = false)
     {
-        double neutral = lane == PatternLane.Filter ? 0 : 1;
+        var target = Target(destination, lane, track);
+        bool held = monitor && !snap && !smooth && Started && (_down || mode != RecordMode.Touch);
+        if (held && ContinuePreview(target, until)) return;
+        double neutral = Bounds(lane).Neutral;
         var curve = Target(original, lane, track).Copy();
         double Grid(double at) => Math.Clamp(snap ? Beats.Snap(original, at) : at, from, to);
         foreach (var stroke in _strokes)
@@ -66,17 +102,27 @@ internal sealed class LiveTake(Clip original, PatternLane lane, int track, Recor
             double start = line.First().Key, end = line.Last().Key;
             double left = Math.Max(0, start - 0.005), right = end + 0.005;
             double before = curve.At(left, neutral), after = curve.At(right, neutral);
-            int begin = curve.Points.FindIndex(p => p.At >= left);
-            if (begin < 0) begin = curve.Points.Count;
-            int count = 0;
-            while (begin + count < curve.Points.Count && curve.Points[begin + count].At <= right) count++;
-            curve.Points.RemoveRange(begin, count);
+            int begin = curve.UpperBound(Math.BitDecrement(start)), next = curve.UpperBound(end);
+            // Existing nodes within 5 ms make their own guard. Punching a
+            // selection must never erase adjacent transients.
+            bool addLeft = left < start && (begin == 0 || curve.Points[begin - 1].At < left);
+            bool addRight = next == curve.Points.Count || curve.Points[next].At > right;
+            curve.Points.RemoveRange(begin, next - begin);
             var replacement = new List<CurvePoint>(line.Count + 2);
-            if (left < start) replacement.Add(new(left, before));
+            if (addLeft) replacement.Add(new(left, before));
             foreach (var (time, value) in line) replacement.Add(new(time, value));
-            replacement.Add(new(right, after));
+            if (addRight) replacement.Add(new(right, after));
             curve.Points.InsertRange(begin, replacement);
         }
-        Target(destination, lane, track).Points = curve.Points;
+        target.Points = curve.Points;
+        _active = null;
+        if (held && until >= _strokes[^1][^1].At && until <= to)
+        {
+            _active = _strokes[^1];
+            _preview = curve.Points;
+            _offset = curve.UpperBound(_active[0].At) - 1;
+            _kept = _active.Count;
+            _until = until;
+        }
     }
 }

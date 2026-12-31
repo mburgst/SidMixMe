@@ -103,7 +103,7 @@ public sealed class TuneIndex
 
     /// <summary>One ranking across the collection and all personal folders.
     /// Only try spelling suggestions if the query itself found nothing anywhere.</summary>
-    internal sealed class Matches(string query, int max, Func<FoundTune, string?, bool>? include = null)
+    internal sealed class Matches(string query, int max, Func<FoundTune, string?, bool>? include = null, CancellationToken cancel = default)
     {
         private readonly (List<Term> Terms, int From, int To) _query = Parse(query);
 
@@ -118,10 +118,11 @@ public sealed class TuneIndex
 
         public void AddPaths(HvscPathList paths, string root)
         {
-            (List<string> shown, int total) = paths.Find(query, include is null ? max : int.MaxValue);
+            (List<string> shown, int total) = paths.Find(query, include is null ? max : int.MaxValue, cancel);
             if (include is null) Total += total;
             foreach (string path in shown)
             {
+                cancel.ThrowIfCancellationRequested();
                 var tune = new FoundTune(path, "", "", "");
                 if (include is not null)
                 {
@@ -149,6 +150,7 @@ public sealed class TuneIndex
 
         public void Search(TuneIndex index, string? root = null, bool guess = false)
         {
+            cancel.ThrowIfCancellationRequested();
             (List<Term> terms, int from, int to) = _query;
             if (guess)
             {
@@ -162,6 +164,7 @@ public sealed class TuneIndex
                 {
                     foreach (FoundTune tune in index._tunes)
                     {
+                        cancel.ThrowIfCancellationRequested();
                         if (!include(tune, root)) continue;
                         Total++;
                         Add(tune, root, 0);
@@ -170,7 +173,10 @@ public sealed class TuneIndex
                 }
                 Total += index.Count;
                 for (int i = 0; i < Math.Min(index.Count, max); i++)
+                {
+                    if ((i & 255) == 0) cancel.ThrowIfCancellationRequested();
                     Add(index._tunes[i], root, 0);
+                }
                 return;
             }
 
@@ -181,16 +187,21 @@ public sealed class TuneIndex
                 if (index.Count < 1024)
                     Scan(0, index.Count);
                 else
-                    Parallel.ForEach(Partitioner.Create(0, index.Count), part => Scan(part.Item1, part.Item2));
+                    Parallel.ForEach(Partitioner.Create(0, index.Count),
+                        new ParallelOptions { CancellationToken = cancel, MaxDegreeOfParallelism = 8 }, part => Scan(part.Item1, part.Item2));
 
                 void Scan(int start, int end)
                 {
                     for (int i = start; i < end; i++)
+                    {
+                        if ((i & 255) == 0) cancel.ThrowIfCancellationRequested();
                         found[i] = (byte)index.RankOf(i, terms, from, to);
+                    }
                 }
 
                 for (int i = 0; i < index.Count; i++)
                 {
+                    if ((i & 255) == 0) cancel.ThrowIfCancellationRequested();
                     int rank = found[i];
                     if (rank == Fields)
                         continue;

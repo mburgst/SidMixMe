@@ -6,6 +6,7 @@ internal static class AudioChecks
 {
     public static void Run(Action<string, bool> check, string folder)
     {
+        EffectChecks511.Run(check);
         const int rate = Player.SampleRate;
         // A constant input exposes dips in the overlap of two stretching windows.
         // Neither the start nor the trim lines up with a block of the audio device.

@@ -16,14 +16,36 @@ public sealed class Curve
     [JsonIgnore]
     public bool IsEmpty => Points.Count == 0;
 
+    // The cursor is only a hint. A seek, an echo tap, a point edit or another
+    // reader may have moved it. Always verify both bounds in local variables.
+    private int _next;
+
+    internal int UpperBound(double at)
+    {
+        int hi = Points.Count;
+        if (hi == 0 || !(Points[0].At <= at)) return 0;
+        if (Points[^1].At <= at) return hi;
+        int next = _next;
+        if ((uint)next < (uint)hi && next > 0 && Points[next - 1].At <= at)
+        {
+            if (Points[next].At > at) return next;
+            if (next + 1 < hi && Points[next + 1].At > at) return _next = next + 1;
+        }
+        int lo = 1;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (Points[mid].At <= at) lo = mid + 1;
+            else hi = mid;
+        }
+        return _next = lo;
+    }
+
     public double At(double position, double whenEmpty = 1)
     {
         if (Points.Count == 0)
             return whenEmpty;
-        // No closure here: the audio thread comes by for every block.
-        int next = 0;
-        while (next < Points.Count && Points[next].At <= position)
-            next++;
+        int next = UpperBound(position);
         if (next == 0)
             return Points[0].Value;
         if (next == Points.Count)
@@ -35,8 +57,7 @@ public sealed class Curve
     public CurvePoint Add(double at, double value)
     {
         var point = new CurvePoint(at, value);
-        int index = Points.FindIndex(p => p.At > at);
-        Points.Insert(index < 0 ? Points.Count : index, point);
+        Points.Insert(UpperBound(at), point);
         return point;
     }
 }
@@ -95,7 +116,7 @@ public sealed class Track
 /// in it, so they stay on their note when the tempo changes. The tune time is the
 /// position in the original tune; the tune's own loop is given in it.
 /// </summary>
-public sealed class Clip
+public sealed partial class Clip
 {
     /// <summary>Four for each chip: voices 1 to 3 and the rest, which holds the samples.</summary>
     public const int TracksPerChip = 4;
@@ -379,10 +400,11 @@ public sealed partial class Mix
                 || clip.LevelDb is < -60 or > 12 || !double.IsFinite(clip.LevelDb)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1 || loop.CrossfadeMs is < 0 or > 20)
                 || clip.Sound is { IsValid: false }
+                || clip.RoleMap is { } map && !map.Valid(clip)
                 || clip.FadeIn?.Timed is { IsValid: false } || clip.FadeOut?.Timed is { IsValid: false }
                 || clip.Transition is { IsValid: false }
                 || clip.FadeIn?.Automatic is { IsValid: false }
-                || clip.FadeIn?.Voice is { IsValid: false } || clip.FadeOut?.Voice is { IsValid: false }
+                || clip.FadeIn?.Voice?.Valid(clip) == false || clip.FadeOut?.Voice?.Valid(clip) == false
                 || clip.Curves.Concat(clip.Tracks.Select(t => t.Volume)).Any(c => c.Points.Exists(InvalidPoint))
                 || clip.FadeIn?.Tempo?.Was.Exists(InvalidPoint) == true || clip.FadeOut?.Tempo?.Was.Exists(InvalidPoint) == true
                 || clip.Tracks.Any(t => t.Loop is { } l && (!(l.To - l.From > 0.001) || l.CrossfadeMs is < 0 or > 20)))

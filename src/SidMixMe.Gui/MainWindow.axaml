@@ -145,6 +145,7 @@
           <TextBlock x:Name="WelcomeHint" Foreground="#CBD1DC" HorizontalAlignment="Center" Text="Add SID files or double-click tunes in the browser to start your setlist." />
           <StackPanel Orientation="Horizontal" HorizontalAlignment="Center" Spacing="8" Margin="0,5,0,0">
             <Button x:Name="StartMixButton" Classes="accent" Content="Make the mix" IsVisible="False" />
+            <Button x:Name="QuickMixButton" Content="Quick Mix" IsVisible="False" ToolTip.Tip="Start with the available beat estimates. Optimize later to use detailed analysis and the duration target (Ctrl+Alt+M)." />
             <Button x:Name="PickButton" Classes="accent" Content="Add SID files…" />
             <Button x:Name="StartFoldersButton" Content="Choose folders…" />
             <Button x:Name="ExamplesButton" Content="Example mixes…" ToolTip.Tip="Try a ready-made mix with your HVSC" />
@@ -391,7 +392,8 @@
                   </StackPanel>
                   <StackPanel Orientation="Horizontal" Spacing="6">
                     <Button x:Name="SoundButton" Classes="tool" Content="Chip sound…" ToolTip.Tip="The emulation: reSIDfp or SIDLite, 6581 or 8580, filter and more (E)" />
-                    <TextBlock x:Name="SoundText" Classes="soft" VerticalAlignment="Center" />
+                    <Button x:Name="RoleButton" Classes="tool" Content="Roles…" ToolTip.Tip="Follow bass, drums, melody and arpeggios across sections (Ctrl+Shift+U)" />
+                    <TextBlock x:Name="SoundText" Classes="soft" VerticalAlignment="Center" MaxWidth="92" TextTrimming="CharacterEllipsis" />
                   </StackPanel>
                 </WrapPanel>
                 <StackPanel x:Name="VoiceRows" Spacing="0" />

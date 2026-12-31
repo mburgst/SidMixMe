@@ -70,6 +70,7 @@ internal static class ExportChecks59
             catch (InvalidDataException) { rejected = true; }
             check("post-write validation detects truncated audio", rejected);
         }
+        await ExportChecks511.Run(check, folder, mix, stems, full);
     }
 
     private static void CancelDuringVerification(Action<string, bool> check, string path)

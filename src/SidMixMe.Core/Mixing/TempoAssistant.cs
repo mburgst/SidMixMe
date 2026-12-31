@@ -3,11 +3,12 @@ namespace SidMixMe.Mixing;
 /// <summary>What the timeline is playing, including a local grid change and the next automation point.</summary>
 public sealed record TempoReading(double? Original, double? Base, double? Current, double? Target, double Factor, string Cause)
 {
-    public static TempoReading At(Clip clip, double arranged)
+    public static TempoReading At(Clip clip, double arranged) => At(clip, arranged, new TimeMap(clip.Speed, clip.Tempo));
+
+    internal static TempoReading At(Clip clip, double arranged, TimeMap playback)
     {
         double at = Math.Clamp(arranged, clip.In, clip.Out);
         double? original = Beats.Tempo(clip, at);
-        var playback = new TimeMap(clip.Speed, clip.Tempo);
         double factor = playback.TempoAt(at);
         double to = clip.FadeIn?.Tempo is { } entry && entry.From <= at && at < entry.To ? Math.Min(entry.To, clip.Out)
             : clip.FadeOut?.Tempo is { } exit && exit.From <= at && at < exit.To ? Math.Min(exit.To, clip.Out)
