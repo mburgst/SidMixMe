@@ -9,6 +9,8 @@ public sealed partial class Mix
     // Optional on older projects. These describe the last build, never a playback instruction.
     public SetlistState? AppliedSetlist { get; set; }
     public Dictionary<string, string>? ReviewedTransitions { get; set; }
+    [System.Text.Json.Serialization.JsonInclude]
+    internal Dictionary<string, ReviewedWarning>? ReviewedAudio { get; set; }
 }
 
 /// <summary>Remember the inputs, since the timeline may have been trimmed, split or edited independently.</summary>
@@ -28,12 +30,14 @@ public sealed record SetlistChoice(int Song, double Length, int? Limit, bool Ski
     public int? TempoLimit { get; init; }
     public TempoBounds? Directional { get; init; }
     public bool? ProtectTempo { get; init; }
+    public TransitionSettings? Transition { get; init; }
     internal static string? GuideStamp(Clip c) => c.MustPlay != null ?
         JsonSerializer.Serialize(new { c.HotCues, c.GridAnchors, c.MustPlay }) : c.HotCues is null && c.GridAnchors is null ? null :
         JsonSerializer.Serialize(new { c.HotCues, c.GridAnchors });
     internal static SetlistChoice Of(Clip c) => new(c.Song, c.Length, c.MaxSeconds, c.SkipLeveling,
         c.GridByHand ? c.Bpm : null, c.GridByHand ? c.FirstBeat : 0)
-        { Guides = GuideStamp(c), TempoLimit = c.TempoLimit, Directional = c.Directional, ProtectTempo = c.ProtectTempo ? true : null };
+        { Guides = GuideStamp(c), TempoLimit = c.TempoLimit, Directional = c.Directional,
+            ProtectTempo = c.ProtectTempo ? true : null, Transition = c.Transition };
 }
 
 internal sealed record EntryLink(Clip? First, bool Moved, bool Changed, bool Locked, string? Warning)

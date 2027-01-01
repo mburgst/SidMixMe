@@ -59,14 +59,14 @@ internal static partial class GuiChecks
             var list = events.GetVisualDescendants().OfType<ListBox>().Single(c => c.Name == "DjEvents");
             Check("the musical events and voice isolation controls fit and keep the original mix untouched",
                 list.ItemCount >= 3 && Inside(list, events) && events.GetVisualDescendants().OfType<Button>()
-                    .Where(b => b.Content is string).All(b => Inside(b, events)) && document.Snapshot == origin);
+                    .Where(b => b.IsEffectivelyVisible && b.Content is string).All(b => Inside(b, events)) && document.Snapshot == origin);
             Picture("517-dj-events", events);
             var bars = events.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "DjBars");
             bars.IsChecked = true;
             Wait(0.1);
             Check("each bar has a fit and reason with compact controls at 960 x 600",
                 list.ItemCount == winner.Beats / 4 && Inside(bars, events) &&
-                events.GetVisualDescendants().OfType<Button>().Where(b => b.Content is string)
+                events.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible && b.Content is string)
                     .All(b => Inside(b, events)) && document.Snapshot == origin);
             Picture("518-dj-bars", events);
             var ruler = events.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "DjEventRuler");
@@ -74,6 +74,56 @@ internal static partial class GuiChecks
             events.MouseDown(point, MouseButton.Left);
             events.MouseUp(point, MouseButton.Left);
             Check("the second half of the first bar selects that bar", list.SelectedIndex == 0);
+            Activate(events, "Stop");
+            // Make the same melody sound on both decks. The first and last
+            // bars must keep their absolute positions when rows are filtered.
+            var outCurve = winner.Left.Tracks[2].Volume;
+            var inCurve = winner.Right.Tracks[2].Volume;
+            var entry = winner.Entry;
+            bars.IsChecked = false;
+            winner.Left.Tracks[2].Volume = new();
+            winner.Right.Tracks[2].Volume = new();
+            winner.Right.FadeIn = entry with { Dj = winner.Choice with { Guide = 3 } };
+            bars.IsChecked = true;
+            var filter = events.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "DjConflicts");
+            filter.IsChecked = true;
+            Wait(0.1);
+            var conflicts = winner.Bars().Where(r => r.Conflict).ToArray();
+            int start = list.SelectedIndex;
+            events.KeyPressQwerty(PhysicalKey.F3, RawInputModifiers.None);
+            events.KeyReleaseQwerty(PhysicalKey.F3, RawInputModifiers.None);
+            Check("F3 steps through conflicts in source order at 960 x 600",
+                conflicts.Length > 1 && list.ItemCount == conflicts.Length && Inside(filter, events) &&
+                list.SelectedIndex == (start + 1) % conflicts.Length);
+            int soft = Array.FindIndex(conflicts, winner.CanSoften);
+            Check("a masking clash can be auditioned", soft >= 0);
+            if (soft >= 0)
+            {
+                list.SelectedIndex = soft;
+                var old = winner.Mix.ToJson();
+                Activate(events, "Soften clash");
+                Wait(0.1);
+                var actions = events.GetVisualDescendants().OfType<Button>().Where(b =>
+                    b.Name is "DjBarBefore" or "DjBarAfter" or "DjBarKeep" or "DjBarDiscard").ToArray();
+                var ready = actions.Count(b => Inside(b, events)) == 4;
+                Check("a bar audition offers A/B, keep and discard without editing the timeline",
+                    ready && !list.IsEnabled && winner.Mix.ToJson() != old && document.Snapshot == origin);
+                if (ready)
+                {
+                    Picture("519-bar-ab", events);
+                    Activate(events, "Discard");
+                    Check("discard rolls back just the private bar edit", list.IsEnabled && winner.Mix.ToJson() == old);
+                    Activate(events, "Soften clash");
+                    Activate(events, "Keep bar");
+                    Check("accepting the correction keeps only the private change",
+                        winner.Mix.ToJson() != old && document.Snapshot == origin);
+                    Activate(events, "Undo bar");
+                    Check("undo remains available after keeping a correction", winner.Mix.ToJson() == old);
+                }
+            }
+            winner.Left.Tracks[2].Volume = outCurve;
+            winner.Right.Tracks[2].Volume = inCurve;
+            winner.Right.FadeIn = entry;
             Activate(events, "Close");
             Wait(0.08);
             Activate(dialog, "Check in mix…");
@@ -85,6 +135,38 @@ internal static partial class GuiChecks
                 compare.GetVisualDescendants().OfType<Button>().Where(b => b.Name is "ContextHear" or "ContextCancel")
                     .Count(b => Inside(b, compare)) == 2);
             Picture("517-dj-context", compare);
+            var gains = MainWindow.BlindGains([new(-12, -2, 0, []), new(-18, -3, 0, []), new(null, -60, 0, [])]);
+            Check("blind comparison only attenuates louder takes, leaving silence alone",
+                Math.Abs(20 * Math.Log10(gains[0]) + 6) < 1e-6 && gains[1] == 1 && gains[2] == 1);
+            var blind = compare.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "ContextBlind");
+            var checking = compare.GetVisualDescendants().OfType<Button>().Single(button => button.Name == "ContextCancel");
+            bool measured = WaitFor(() => !checking.IsEnabled, 180) && blind.IsEnabled;
+            Check("all four exact measurements can enter a blind comparison", measured && Inside(blind, compare));
+            if (measured)
+            {
+                Activate(compare, "Blind…");
+                Wait(0.1);
+                var test = compare.OwnedWindows.Single(w => w.Title?.StartsWith("Blind comparison", StringComparison.Ordinal) == true);
+                var anonymous = test.GetVisualDescendants().OfType<Button>().Where(button => button.Name?.StartsWith("BlindTake") == true).ToArray();
+                var report = test.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "BlindResults");
+                var matched = test.GetVisualDescendants().OfType<CheckBox>().Single(t => t.Name == "BlindLevel");
+                Check("blind letters and optional preview-only level matching fit without revealing identities",
+                    anonymous.Select(t => t.Content).SequenceEqual(new object[] { "A", "B", "C", "D" }) &&
+                    anonymous.All(button => Inside(button, test)) && matched.IsChecked == true && Inside(matched, test) &&
+                    string.IsNullOrEmpty(report.Text));
+                Picture("519-blind", test);
+                matched.IsChecked = false;
+                Activate(test, "B");
+                Activate(test, "Favourite & reveal");
+                Wait(0.1);
+                Check("reveal identifies every draft exactly once and preserves the main mix",
+                    report.Text?.Split('\n').Length == 4 && Inside(report, test) &&
+                    new[] { "Current", "Draft 1", "Draft 2", "Draft 3" }.All(t => report.Text?.Contains(t) == true)
+                    && document.Snapshot == origin);
+                Picture("519-reveal", test);
+                Activate(test, "Close");
+                Wait(0.08);
+            }
             Activate(compare, "Close");
             Wait(0.08);
         }

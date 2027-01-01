@@ -35,6 +35,7 @@ internal static class MonitorChecks516
             result.Targets(context, limiter).Any(t => t.ClipId == layer.Id && t.Track == 0));
         if (target != null)
         {
+            await AudioChecks519.Run(check, context, target, stems);
             string snapshot = context.ToJson();
             var test = await result.Test(context, limiter, target, stems, default);
             check("muting the sample removes its limiter event and preview leaves the document alone",

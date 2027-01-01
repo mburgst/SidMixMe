@@ -61,6 +61,9 @@ internal sealed partial class MixNavigator : Control
         scan.Click += (_, _) => RequestScan?.Invoke();
         menu.Items.Add(new Separator());
         menu.Items.Add(scan);
+        var review = new MenuItem { Header = "Guided audio check…" };
+        review.Click += (_, _) => RequestAudioReview?.Invoke();
+        menu.Items.Add(review);
         ContextMenu = menu;
     }
 

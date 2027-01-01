@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.19
+
+- See both tunes' allowed BPM ranges and compare a free, staged or short fade. Audition a bridge when no shared tempo fits.
+- Compare two setlist positions by ear, including both handovers, keys, tempo, fit and duration.
+- Step through competing voices in the bar ratings and compare individual corrections during playback.
+- Blind-test up to four measured takes in the full mix. Match listening levels and reveal the favourite.
+- Play through measured warnings, remember deliberate pauses and jumps and review corrections in context.
+- Protect both playback devices by pausing background work during critical buffer shortages and resuming in stages.
+- Prepare only the voices, effects and ducking sources still needed for a verified DJ comparison.
+- Resume interrupted DJ comparisons from saved mixer checkpoints after reopening a project.
+- Reuse the unchanged audio and meter history when testing local cuts. Keep the smallest safe half-decibel step.
+- Rate neighbouring handovers together to give the middle tune room for its bass, melody and tempo changes.
+
 ## 0.5.18
 
 - See both neighbouring transition scores and the estimated duration while moving setlist entries. Preview the best slot and hear both handovers.

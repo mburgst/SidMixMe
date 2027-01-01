@@ -1,6 +1,7 @@
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using SidMixMe.Gui;
+using SidMixMe.Mixing;
 
 internal static partial class GuiChecks
 {
@@ -13,6 +14,16 @@ internal static partial class GuiChecks
         string before = document.Snapshot;
         Press("TempoAssistantButton");
         var editor = Dialog("Tempo assistant");
+        var bands = Part<TempoBands>(editor, "TempoBands");
+        var method = Part<ComboBox>(editor, "TempoMethod");
+        Check("the tempo assistant compares only the neighbouring decks with compact alternatives",
+            bands.Match != null && Inside(bands, editor) && Inside(method, editor) && method.ItemCount == 4 &&
+            Inside(Part<Button>(editor, "TempoBridge"), editor));
+        method.SelectedIndex = 2;
+        Wait(0.1);
+        Picture("519-tempo", editor);
+        Check("changing the handover draft is isolated", document.Snapshot == before);
+        method.SelectedIndex = 0;
         CheckPreview513(editor);
         var protect = Part<CheckBox>(editor, "ProtectTempo");
         var limit = Part<ComboBox>(editor, "TempoLimit");
@@ -37,6 +48,17 @@ internal static partial class GuiChecks
             && document.Mix.Setlist[0].ProtectTempo && !Named<Slider>("SpeedSlider").IsEnabled && !Named<Slider>("DriftSlider").IsEnabled);
         document.Undo();
         Check("one undo restores the exact state before changing the tempo policy", document.Snapshot == before);
+        document.Select(document.Mix.Clips[0]);
+        Wait(0.1);
+        Press("TempoAssistantButton");
+        editor = Dialog("Tempo assistant");
+        Part<ComboBox>(editor, "TempoMethod").SelectedIndex = 3;
+        Activate(editor, "Apply");
+        Check("one click adopts the auditioned one-bar fade",
+            document.Mix.Decks.OrderBy(c => c.Start).Skip(1).First().Transition is
+                { Bars: 1, Tempo: TransitionTempo.Keep, Shape: TransitionShape.Linear });
+        document.Undo();
+        Check("one undo restores the entire mix after replacing the fade", document.Snapshot == before);
 
         Press("RangeButton");
         var markers = Dialog("Markers & range");

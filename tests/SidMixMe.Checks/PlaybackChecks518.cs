@@ -44,16 +44,30 @@ internal static partial class DeviceChecks
         if (!started) return;
 
         using var running = new ManualResetEventSlim();
+        using var comparing = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+        // Let the comparison prepare its stems before occupying a worker.
+        // Even a single-core runner must be able to reach this barrier.
+        var draft = new Mix { Clips = [mix.Clips[0].Copy()], Gain = 1.0519 };
+        var take = new MixExport.Passage(draft, new(1, 1.5));
+        var inspection = MixExport.InspectTogether([take, take], stems, (stage, _) =>
+        {
+            if (stage != "Preparing common audio") return;
+            comparing.Set();
+            release.Wait(limit.Token);
+        }, limit.Token);
+        bool prefix = comparing.Wait(30000);
         var input = new short[Player.SampleRate];
         Array.Fill(input, (short)1024);
+        int blocks = 0;
         var analysis = Task.Run(() => RenderPool.Run(1, stems.Budget, limit.Token, _ =>
         {
+            int n = Interlocked.Increment(ref blocks);
             LoudnessMeter.Measure([input], 1, limit.Token);
             running.Set();
             release.Wait(limit.Token);
-            return false;
+            return n == 1;
         }, analysis: true));
         var output = MixExport.ToFile(mix, stems, wav, (_, _) =>
         {
@@ -62,7 +76,7 @@ internal static partial class DeviceChecks
         }, limit.Token);
         try
         {
-            bool concurrent = running.Wait(15000) && Wait(() => stems.Budget.Exports > 0);
+            bool concurrent = prefix && running.Wait(15000) && Wait(() => stems.Budget.Exports > 0);
             headphones.Read(headphones.Queued + 441);
             bool arrived = Wait(() => cue.Underruns == 1);
             var events = cue.Events.Snapshot();
@@ -72,17 +86,25 @@ internal static partial class DeviceChecks
                 main.Events.Snapshot().Length == 0 && !main.BufferLow && cue.BufferLow);
         }
         finally { release.Set(); }
+        check("critical cue pressure pauses DJ rendering, export and queued analysis together",
+            Wait(() => stems.Budget.Waiting == 2 && stems.Budget.Analysing == 0) &&
+            Volatile.Read(ref blocks) == 1 && !inspection.IsCompleted && !output.IsCompleted && !analysis.IsCompleted);
         bool stable = true;
-        for (int i = 1; i <= 24 && stable; i++)
+        bool reduced = false;
+        for (int i = 1; i <= 24; i++)
         {
-            Interlocked.Add(ref tick, 10);
+            // Advance the hold clock separately from the sample clock.
+            Interlocked.Add(ref tick, 150);
+            if (i == 9) reduced = stems.Budget.Pressure == 1;
+            if (!stable) continue;
             speakers.Read(441);
             headphones.Read(441);
             stable = Wait(() => main.Clock.Frame == i * 441 && speakers.Queued >= lead && headphones.Queued >= lead);
         }
-        Task.WhenAll(output, analysis).GetAwaiter().GetResult();
-        check("parallel export and analysis finish with an uninterrupted main clock",
-            stable && main.Underruns == 0 && cue.Underruns == 1 && stems.Budget.Exports == 0 &&
+        Task.WhenAll(output, analysis, inspection).GetAwaiter().GetResult();
+        check("parallel export and analysis finish with an uninterrupted main clock and both exact DJ reports",
+            stable && reduced && stems.Budget.Pressure == 0 && stems.Budget.Waiting == 0 &&
+            inspection.Result.Length == 2 && blocks == 2 && main.Underruns == 0 && cue.Underruns == 1 && stems.Budget.Exports == 0 &&
             new FileInfo(wav).Length > 44);
         main.Stop();
         cue.Stop();

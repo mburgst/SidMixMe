@@ -347,6 +347,81 @@ internal static class DjFigureChecks
         var preview = pickup.Tracks[1].Volume;
         check("open a short melodic pickup, leave room and bring the backing in later",
             tease.HintVoice == 2 && preview.At(4.5) > 0.3 && preview.At(7) == 0 && preview.At(17) > 0.8);
+        // A late accompaniment used to leave the teaser unanswered for
+        // eight bars. Give each shape its turn, including the silent option.
+        (DjTrial Trial, Curve Fader) PreviewWith(DjUsage usage, bool skip = false)
+        {
+            var donor = Tune("previous set");
+            donor.FadeIn = new(0, 16) { Dj = new("Mashup", "Shared", 0.5, 0) { Usage = usage } };
+            var target = Tune("pickup and answer");
+            target.Analysis = target.Analysis! with { Roles = roles, Sections = duo.Analysis.Sections };
+            for (int j = 1; j < 16; j++) target.Analysis.Patterns!.Cells[j * 3 + 1] = Line(0, 4, 7, 4);
+            var choice = new DjTrial("Mashup", DjTempo.Shared, 0)
+                { Texture = DjTexture.Space, BassTarget = 0.75, SkipPickup = skip };
+            DjMix.Perform(donor, target, 64, 96, 0, 32, 16, true, choice, out _);
+            return (choice, target.Tracks[1].Volume);
+        }
+        var previewShapes = new[] { new DjUsage(0, 8, 8, 8, 0), new(8, 0, 8, 8, 0),
+            new(8, 8, 0, 8, 0), new(8, 8, 8, 0, 0) }.Select(u => PreviewWith(u)).ToArray();
+        check("whole-set pickup history leaves four different lengths and rhythms available",
+            previewShapes.Select(p => p.Trial.Pickup).SequenceEqual(
+                [DjPickup.Half, DjPickup.Bar, DjPickup.TwoBars, DjPickup.Split]) &&
+            PreviewWith(default, true).Trial.Pickup == DjPickup.None);
+        check("a distant accompaniment gets an answer within eight beats",
+            previewShapes.All(p =>
+            {
+                var moves = p.Fader.Points.Where(x => x.Value > 0.3).ToArray();
+                return moves.Length >= 4 && moves[2].At - moves[1].At is > 0.2 and < 4.1;
+            }));
+        var noReturnTake = new DjTrial("Mashup", DjTempo.Shared, 0)
+            { Texture = DjTexture.Replace, BassTarget = 0.5, SkipReturn = true };
+        var noReturnDonor = Tune("same source");
+        var noReturnHost = Tune("same groove");
+        noReturnHost.Analysis = busy.Analysis;
+        DjMix.Perform(noReturnDonor, noReturnHost, 64, 96, 0, 32, 16, true, noReturnTake, out var off);
+        check("the control for a bass return keeps the donor loops and exchange",
+            off == null && !noReturnTake.Trade && noReturnTake.Swap == replace.Swap &&
+            noReturnDonor.Tracks.Select(t => t.Loop).SequenceEqual(original.Tracks.Select(t => t.Loop)));
+        var repeatDonor = Tune("avoid the same return");
+        var repeatHost = Tune("same rhythm");
+        repeatHost.Analysis = busy.Analysis;
+        repeatDonor.FadeIn = new(0, 16) { Dj = new("Mashup", "Shared", 0.5, 0)
+            { Usage = default(DjUsage).Add(replace) } };
+        var secondReturn = Plan(DjTexture.Replace);
+        DjMix.Perform(repeatDonor, repeatHost, 64, 96, 0, 32, 16, true, secondReturn, out var changed);
+        check("a repeated bass gesture can move to another compatible loop phase",
+            changed != null && changed != exchange && secondReturn.ReturnBeats is 2 or 4 or 8);
+        var delayed = Tune("carry snare through a tempo change");
+        delayed.Analysis = pair.Analysis;
+        var bridge = new DjTrial("Drum Bridge", DjTempo.After, 0)
+            { Texture = DjTexture.Space, WideTempo = true, BassTarget = 0.5, SkipReturn = true };
+        DjMix.Perform(delayed, Tune("pulse"), 64, 96, 0, 32, 16, true, bridge, out _);
+        check("retain complementary snare hits until two steady bars on a large tempo change",
+            delayed.Tracks[0].Volume.At(82.5) > 0.4 && delayed.Tracks[0].Volume.At(95.9) == 0);
+        var echo = Tune("answer after change");
+        var yielding = Tune("yield between phrases");
+        for (int j = 0; j < 16; j++) yielding.Analysis!.Patterns!.Cells[j * 3 + 2] = Line(0, 4, 7, 4);
+        DjMix.Perform(echo, yielding, 64, 96, 0, 32, 16, true, Plan(DjTexture.Space), out _);
+        check("a pitched answer follows the clear downbeat within two bars",
+            Enumerable.Range(4, 5).Any(i => echo.Tracks[2].Volume.At(80.1 + i * 0.5) > 0.4 &&
+                echo.Tracks[2].Volume.At(80.6 + i * 0.5) > 0.4));
+        check("give the old response a real gap before the lead comes back",
+            yielding.Tracks[2].Volume.Points.Any(p => p.Value == 0 && p.At > 1 &&
+                echo.Tracks[2].Volume.At(64.05 + p.At) > 0.4) && yielding.Tracks[2].Volume.At(32) == 1);
+        var liftHost = Tune("lift");
+        liftHost.Analysis = duo.Analysis;
+        var lift = Plan(DjTexture.Lift);
+        DjMix.Perform(Tune("floor"), liftHost, 64, 96, 0, 32, 16, true, lift, out _);
+        check("expose the hook on the drop before reopening the competing upper part",
+            lift.BreakBeats == 2 && liftHost.Tracks[2].Volume.At(15.6) == 0 &&
+            liftHost.Tracks[2].Volume.At(16) == 1 && liftHost.Tracks[1].Volume.At(16) == 0 &&
+            liftHost.Tracks[1].Volume.At(17) > 0.5);
+        var growing = Pattern(1);
+        for (int j = 0; j < 4; j++) growing.Cells[3 * j + 2] = default;
+        check("look past an eight-bar blend for a sustained ensemble entry, excluding a brief spike",
+            DjMix.Growth(growing, 0, 16) > DjMix.Growth(growing, 4, 16) &&
+            DjMix.Growth(growing, 0, 7) == 0 && DjMix.Growth(growing, 63, 16) == 0);
+
         var under = Tune("quiet phrases");
         var shade = Plan(DjTexture.Space);
         DjMix.Perform(under, Tune("lead in front"), 64, 96, 0, 32, 16, true, shade, out _);

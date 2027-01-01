@@ -4,7 +4,7 @@ using SidMixMe.Sid;
 namespace SidMixMe.Mixing;
 
 internal enum DjTempo { Glide, Before, After, Shared }
-internal enum DjTexture { Open, Layered, Counter, Drop, Space, Cycle, Pulse, Solo, Rebuild, Stop, Replace, Ensemble }
+internal enum DjTexture { Open, Layered, Counter, Drop, Space, Cycle, Pulse, Solo, Rebuild, Stop, Replace, Ensemble, Lift }
 
 internal sealed record DjDecision(string Style, string Tempo, double? BassAt, int Previews)
 {
@@ -27,12 +27,15 @@ internal sealed record DjDecision(string Style, string Tempo, double? BassAt, in
     public DjShape? Shape { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DjShape? Earlier { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    public DjUsage Usage { get; init; }
 }
 
 internal sealed class DjTrial(string style, DjTempo tempo, double score)
 {
     internal string Style { get; } = style;
     internal DjTempo Tempo { get; set; } = tempo;
+    internal double InitialScore { get; } = score;
     internal double Score { get; set; } = score;
     internal double Swap { get; set; } = 0.5;
     internal int OutBassTrack { get; set; }
@@ -45,11 +48,17 @@ internal sealed class DjTrial(string style, DjTempo tempo, double score)
     internal double? BassTarget { get; init; }
     internal bool Trade { get; set; }
     internal int HintVoice { get; set; }
+    internal DjPickup Pickup { get; set; }
+    internal bool SkipPickup { get; init; }
+    internal bool SkipReturn { get; init; }
+    internal bool WideTempo { get; init; }
+    internal int ReturnDelay { get; set; }
+    internal int ReturnBeats { get; set; }
     internal int? BassSource { get; init; }
     internal List<(int Track, double From, double To)>? Backing { get; set; }
     internal DjShape? Shape { get; set; }
     internal bool Reserve => Texture is DjTexture.Space or DjTexture.Cycle or DjTexture.Pulse or
-        DjTexture.Solo or DjTexture.Rebuild or DjTexture.Stop or DjTexture.Replace;
+        DjTexture.Solo or DjTexture.Rebuild or DjTexture.Stop or DjTexture.Replace or DjTexture.Lift;
     internal string? BreakKind => BreakBeats == 0 ? null : Texture switch
     {
         DjTexture.Solo => "Solo", DjTexture.Stop => "Stop", DjTexture.Rebuild => "Build", _ => "Drums"
@@ -328,6 +337,18 @@ internal static partial class DjMix
             var cell = b.Cell(incoming, t);
             double score = Math.Min(cell.Hits, 6) * 0.07 - Math.Abs(t - target) * 1.8;
             if (trial.BassTarget.HasValue && Math.Abs(i - target * bars) > 0.51) continue;
+            if (trial.WideTempo)
+            {
+                // A lone first kick gives little support during a large tempo change.
+                int anchored = 0;
+                for (int j = 0; j < Math.Min(8, (bars - i) * 4); j++)
+                {
+                    double at = t + j * 0.25 / bars;
+                    if (((b.Mask(incoming, at, 0.25 / bars) |
+                        b.Mask(b.Roles.Drums, at, 0.25 / bars)) & 1) != 0) anchored++;
+                }
+                score += 0.08 * anchored - 3.2 * Math.Max(0, 0.5 - t);
+            }
             if ((b.Attacks(incoming, t) & 1) != 0) score += 0.38;
             if ((b.Attacks(b.Roles.Drums, t) & 1) != 0) score += 0.24;
             if (b.Notes(incoming, t) == 0 && b.Attacks(incoming, t) == 0) score -= 0.55;
@@ -349,7 +370,7 @@ internal static partial class DjMix
         trial.Swap = (double)change / bars;
         int attacks = b.Mask(incoming, trial.Swap, 0.25 / bars);
         trial.BassSeconds = (attacks & 1) != 0 ? 0.095 : attacks != 0 ? 0.125 : 0.17;
-        if (!swapBass || bars < 8 || trial.Style == Break && trial.Texture != DjTexture.Replace ||
+        if (trial.SkipReturn || !swapBass || bars < 8 || trial.Style == Break && trial.Texture != DjTexture.Replace ||
             a.Clip.Tracks[TrackIndex(bass)].Loop is not { Dj: true } loop ||
             a.Clip.Bass.Curve.Points.Any(p => p.At >= a.From) ||
             b.Clip.Bass.Curve.Points.Any(p => p.At <= b.At(1))) return null;
@@ -480,6 +501,38 @@ internal static partial class DjMix
             else if (limit > 2 && (i >= count - 2 || trial.Style == Cuts)) limit = 2;
             if (i == count - 2 && trial.Style == Cuts) limit = 1;
         }
+        // Reserve a complete pitched reply in the first two bars after
+        // the change. Respect the free downbeat and the incoming hook.
+        if (bars >= 8 && v != a.Roles.Bass && v != a.Roles.Drums)
+        {
+            double first = trial.Swap + (trial.Reserve ? 4 : 1) * beat;
+            bool Early(Answer r) => r.From >= first - 1e-6 && r.From <= trial.Swap + 8.01 * beat &&
+                r.To < 1 - 1.99 * beat && r.To - r.From >= 1.99 * beat && r.Fit > 0.2 &&
+                (trial.Landmark is not double hook || r.To <= hook || r.From >= hook + 4 * beat) &&
+                a.Notes(v, r.From) != 0 && a.Notes(v, r.From + beat) != 0;
+            bool FitsSequence(Answer r)
+            {
+                double length = r.To - r.From;
+                if (length > 4.01 * beat) return false;
+                foreach (var other in selected)
+                {
+                    if (other.To <= r.From - beat && other.To - other.From + 1e-6 < length) return false;
+                    if (other.From >= r.To + beat && other.To - other.From > length + 1e-6) return false;
+                }
+                return true;
+            }
+            if (!selected.Any(Early))
+            {
+                var response = options.Where(Early).Where(FitsSequence).OrderByDescending(r => r.Fit +
+                    (r.To - r.From >= 3.99 * beat ? 0.18 : 0) - (r.From - first)).FirstOrDefault();
+                if (response.Fit > 0)
+                {
+                    selected.RemoveAll(r => r.From < response.To + beat && r.To > response.From - beat);
+                    selected.Add(response);
+                    selected.Sort((x, y) => x.From.CompareTo(y.From));
+                }
+            }
+        }
         if (trial.Style == Calls && selected.Count < 2) trial.Score -= 0.6;
         return selected;
     }
@@ -547,6 +600,11 @@ internal static partial class DjMix
         if (!Loops(a, b, bars, trial)) return false;
         trade = Exchange(a, b, bars, trial, swapBass);
         trial.Trade = trade != null;
+        if (trade is { } backAt)
+        {
+            trial.ReturnDelay = (int)Math.Round((backAt.From - trial.Swap) * bars * 4);
+            trial.ReturnBeats = (int)Math.Round((backAt.To - backAt.From) * bars * 4);
+        }
         trial.OutBassTrack = TrackIndex(a.Roles.Bass);
         trial.InBassTrack = TrackIndex(b.Roles.Bass);
         double swap = trial.Swap, beat = 0.25 / bars;
@@ -575,6 +633,13 @@ internal static partial class DjMix
                 drumsAt = swap;
             }
             else tail = Math.Min(tail, swap + 4 * beat);
+        }
+        double kitEntry = drumsAt;
+        if (trial.WideTempo && bars >= 8 && (drum != a.Roles.Bass || free))
+        {
+            double bridge = BridgeUntil(a, b, drum, bars, swap);
+            if (drum == a.Roles.Bass) tail = Math.Max(tail, bridge);
+            else drumsAt = Math.Max(drumsAt, bridge);
         }
         double release = drum == a.Roles.Bass ? tail : drumsAt;
         Answer? cycle = trial.Texture is DjTexture.Cycle or DjTexture.Pulse &&
@@ -607,7 +672,9 @@ internal static partial class DjMix
             }
             else if (v == drum)
             {
-                exit.Switch(fader, drumsAt, 1, 0);
+                if (drumsAt > kitEntry)
+                    exit.Line(fader, (kitEntry, 1), (kitEntry + beat, 0.6), (drumsAt - beat, 0.43), (drumsAt, 0));
+                else exit.Switch(fader, drumsAt, 1, 0);
                 if (trial.Reserve) continue;
                 if (v == other)
                 {
@@ -661,13 +728,18 @@ internal static partial class DjMix
                 foreach (var (voice, r) in dialogue)
                 {
                     double level = Duck(a, voice, b, r, beat, trial.Style == Calls);
+                    if (CanYield(a, voice, b, r, beat, trial))
+                    {
+                        level = 0;
+                        trial.Score += 0.045;
+                    }
                     if (level >= 0.99) continue;
                     entry.Switch(fader, r.From, 1, level);
                     entry.Switch(fader, r.To, level, 1);
                 }
             }
             else if (v == b.Roles.Drums)
-                entry.Line(fader, (drumsAt - 2 * beat, 0), (drumsAt - beat, 0.32), (drumsAt, 1));
+                entry.Line(fader, (kitEntry - 2 * beat, 0), (kitEntry - beat, 0.32), (kitEntry, 1));
             else if (trial.Texture == DjTexture.Layered || v == 0)
                 entry.Line(fader, (0, 0), (leadAt, trial.Style == Break ? 0.1 : 0.48), (Math.Max(leadAt + beat, swap), 1));
             else
@@ -696,7 +768,12 @@ internal static partial class DjMix
             else trial.Score += Math.Min(4, heard) * 0.035;
         }
         trial.Score -= Collisions(a, b, bars) + Arrangement(a, b, trial, bars);
-        if (trade != null) trial.Score += 0.24;
+        trial.Score += Continuity(a, b, bars, trial);
+        if (trade != null)
+        {
+            bool repeated = old.FadeIn?.Dj?.Usage.Used(trial.ReturnDelay, trial.ReturnBeats) == true;
+            trial.Score += repeated ? -0.22 : 0.14;
+        }
         trial.Shape = ShapeOf(a, b, trial, bars);
         trial.Score -= trial.Shape.Value.Repetition(old.FadeIn?.Dj);
         return true;

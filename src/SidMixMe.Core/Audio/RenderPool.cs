@@ -9,10 +9,38 @@ internal sealed class RenderBudget
     private volatile bool _playing, _pressure;
     internal volatile int Active, Analysing; // one writer at a time under RenderPool's lock
     private volatile Player? _main, _cue;
-    private int _exports;
+    private int _exports, _waiting;
     internal long Revision;
     internal int Exports => Volatile.Read(ref _exports);
+    internal int Waiting => Volatile.Read(ref _waiting);
     internal int Pressure => Math.Max(_main?.Pressure ?? 0, _cue?.Pressure ?? 0);
+
+    // Called only between blocks of background DSP or encoding. The two
+    // playback producers refill their rings independently of these tasks.
+    // On recovery observe the producer's hold period at reduced throughput.
+    internal void YieldForPlayback(CancellationToken token, ref long nextYield)
+    {
+        int pressure = Pressure;
+        if (pressure == 0) return;
+        if (pressure >= 2)
+        {
+            Interlocked.Increment(ref _waiting);
+            try
+            {
+                do
+                {
+                    token.ThrowIfCancellationRequested();
+                    Thread.Sleep(10);
+                } while ((pressure = Pressure) >= 2);
+            }
+            finally { Interlocked.Decrement(ref _waiting); }
+        }
+        if (pressure == 1 && Environment.TickCount64 >= nextYield)
+        {
+            nextYield = Environment.TickCount64 + 12;
+            Thread.Sleep(2);
+        }
+    }
 
     // Poll the producers directly from the pool. A busy GUI must not delay
     // the response to a draining ring on either device.
@@ -77,10 +105,11 @@ internal static class RenderPool
     private static int _threads, _busy, _preferred;
     internal static readonly RenderBudget Default = new();
 
-    private sealed class Batch(RenderBudget budget, Func<int, bool> step, int count, bool analysis)
+    private sealed class Batch(RenderBudget budget, Func<int, bool> step, int count, bool analysis, CancellationToken cancel)
     {
         public readonly RenderBudget Budget = budget;
         public readonly bool Analysis = analysis;
+        public readonly CancellationToken Cancel = cancel;
         public readonly Func<int, bool> Step = step;
         public int Remaining = count;
         public Exception? Error;
@@ -89,7 +118,7 @@ internal static class RenderPool
     public static void Run(int count, RenderBudget budget, CancellationToken cancel, Func<int, bool> step, bool analysis = false)
     {
         cancel.ThrowIfCancellationRequested();
-        var batch = new Batch(budget, step, count, analysis);
+        var batch = new Batch(budget, step, count, analysis, cancel);
         lock (Gate)
         {
             int demand = Math.Min(Maximum, Math.Min(Environment.ProcessorCount, count + Queue.Count + _busy));
@@ -131,7 +160,10 @@ internal static class RenderPool
         {
             work = Queue.Dequeue();
             var budget = work.Batch.Budget;
-            if (budget.Active < budget.Limit && (!playbackOnly || !work.Batch.Analysis && budget.Playing))
+            // Never park a worker holding the last free slot. Keep stem
+            // renders (including live previews) eligible during critical load.
+            if (budget.Active < budget.Limit && (!playbackOnly || !work.Batch.Analysis && budget.Playing) &&
+                (!work.Batch.Analysis || budget.Pressure < 2 || work.Batch.Cancel.IsCancellationRequested))
             {
                 budget.Active++;
                 if (work.Batch.Analysis) budget.Analysing++;
@@ -150,11 +182,13 @@ internal static class RenderPool
         {
             (Batch Batch, int Track) work;
             lock (Gate)
-                while (!Take(out work)) Monitor.Wait(Gate);
+                // Pressure can clear without a new job or a signal from
+                // another worker. Do not involve the real-time audio thread.
+                while (!Take(out work)) Monitor.Wait(Gate, Queue.Count == 0 ? Timeout.Infinite : 25);
             Batch batch = work.Batch;
             bool more = false;
             Exception? error = null;
-            try { more = batch.Step(work.Track); }
+            try { more = !batch.Cancel.IsCancellationRequested && batch.Step(work.Track); }
             catch (Exception e) { error = e; }
             lock (Gate)
             {

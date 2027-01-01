@@ -68,18 +68,30 @@ internal static partial class DjMix
             Math.Round(a.Clip.Semitones - b.Clip.Semitones)) > 0.1) return null;
         BassReturn? best = null;
         double merit = 0;
-        for (int i = change + 2; i <= bars - 2; i++)
+        int swap = 4 * change;
+        var history = a.Clip.FadeIn?.Dj?.Usage ?? default;
+        for (int i = swap + 4; i <= bars * 4 - 6; i++)
+        foreach (int length in new[] { 4, 2, 8 })
         {
-            double t = (double)i / bars;
+            // Leave room for the first filtered snare bar and its release
+            // before a shared oscillator can switch back to full bass.
+            if (i + length > bars * 4 - 4 || i == swap + 4 &&
+                (bass == a.Roles.Drums || a.Roles.Drums == a.Roles.Melody) &&
+                a.Mask(bass, swap * beat, beat, true) != 0) continue;
+            double t = i * beat, stop = (i + length) * beat;
             double phase = (t - (loop.From - a.From) / a.Span) / cycle;
             if (phase < 0.99 || Math.Abs(phase - Math.Round(phase)) > 0.02 ||
-                a.At(t + 4 * beat) > loop.Until + 1e-6 || b.Part(t) == DjPart.Refrain) continue;
-            int heard = 0, pitched = 0;
+                a.At(stop) > loop.Until + 1e-6 || b.Part(t) == DjPart.Refrain) continue;
+            int heard = 0, pitched = 0, movement = 0, fills = 0;
             double fit = 0;
             bool clash = false;
-            for (int k = 0; k < 4; k++)
+            for (int k = 0; k < length; k++)
             {
                 double at = t + (k + 0.5) * beat;
+                if (b.Part(at) == DjPart.Refrain) { clash = true; break; }
+                if (k > 0 && a.Notes(bass, at) != a.Notes(bass, at - beat)) movement++;
+                if ((a.Mask(bass, t + k * beat, beat, true) &
+                    ~b.Mask(b.Roles.Drums, t + k * beat, beat)) != 0) fills++;
                 if (a.Notes(bass, at) == 0) continue;
                 heard++;
                 for (int v = 1; v <= b.Grid.Voices; v++)
@@ -93,11 +105,16 @@ internal static partial class DjMix
                 }
             }
             // Avoid losing a combined kick at either boundary.
-            if (clash || heard < 2 || pitched < 1 || fit / pitched < 0.35 ||
-                a.Mask(bass, t, beat) == 0 || b.Mask(incoming, t + 4 * beat, beat) == 0 ||
+            if (clash || heard < Math.Max(2, length / 2) || pitched < 1 || fit / pitched < 0.35 ||
+                a.Mask(bass, t, beat) == 0 || b.Mask(incoming, stop, beat) == 0 ||
                 incoming == b.Roles.Drums && a.Mask(bass, t, beat, true) == 0) continue;
-            double score = fit / pitched + (i == change + 2 ? 0.2 : 0);
-            if (score > merit) (merit, best) = (score, new(t, t + 4 * beat));
+            bool boundary = b.Part(stop) != b.Part(stop - beat) ||
+                b.Notes(incoming, stop - beat) != b.Notes(incoming, stop);
+            double score = fit / pitched + 0.22 * fills / length +
+                (boundary ? 0.15 : 0) + ((b.Mask(incoming, stop, beat) & 1) != 0 ? 0.12 : 0) +
+                (i % 4 == 0 ? 0.08 : 0) + (length == 4 ? 0.07 : length == 8 && movement >= 4 ? 0.14 : 0) -
+                (history.Used(i - swap, length) ? 0.35 : 0);
+            if (score > merit) (merit, best) = (score, new(t, stop));
         }
         return best;
     }

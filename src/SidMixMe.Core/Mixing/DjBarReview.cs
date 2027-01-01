@@ -3,6 +3,7 @@ namespace SidMixMe.Mixing;
 internal sealed record DjBar(int Number, int Score, int Beat, int Outgoing, int Incoming,
     double Masking, double Rhythm, double Activity, double Change, string Reason)
 {
+    internal bool Conflict { get; init; }
     internal string Label => $"Bar {Number}   ·   {Score}/100   ·   {Reason}   ·   Activity {Activity:P0}";
 }
 
@@ -92,7 +93,10 @@ internal static partial class DjMix
                 : intentional ? "Planned break"
                 : cliff > 0.28 ? "Abrupt activity change" : "Clear handover";
             result[bar] = new(bar + 1, (int)Math.Clamp(Math.Round(100 - cost), 0, 100), beat,
-                worst >= 0.24 ? conflict : 0, guide, worst, rhythm, activity[bar + 1], change, reason);
+                worst >= 0.24 ? conflict : 0, guide, worst, rhythm, activity[bar + 1], change, reason)
+            {
+                Conflict = worst >= 0.24 || rhythm > 0.14 || missing > 0 || !intentional && cliff > 0.28
+            };
         }
         return result;
     }

@@ -184,6 +184,7 @@ internal sealed partial class MainWindow : Window
         RangeButton.Click += (_, _) => ShowRanges();
         Navigator.ScrollTo += seconds => Timeline.OffsetX = seconds;
         Navigator.RequestScan += MeasureNavigator;
+        Navigator.RequestAudioReview += GuidedAudioCheck;
         Navigator.LoopIssue += LoopMeasuredIssue;
         Navigator.JumpTo += seconds => { Seek(seconds); Timeline.Focus(); };
         Navigator.Chosen += clip =>

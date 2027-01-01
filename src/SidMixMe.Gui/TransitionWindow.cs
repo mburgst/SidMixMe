@@ -96,14 +96,14 @@ internal sealed partial class TransitionWindow : Window
         _head = new Border { Background = Brushes.White, Width = 1, HorizontalAlignment = HorizontalAlignment.Left,
             IsVisible = false, IsHitTestVisible = false, RenderTransform = _position };
         _shape.ItemsSource = Enum.GetValues<TransitionShape>().Select(ShapeName).ToArray();
-        _tempo.ItemsSource = new[] { "Beat match", "Keep speeds", "Original 1×" };
+        _tempo.ItemsSource = new[] { "Beat match", "Keep speeds", "Original 1×", "Staged" };
         _summary.FontWeight = FontWeight.SemiBold;
         _times.Foreground = Brush.Parse(Colours.Soft);
         _notice.FontSize = 12;
         _length.Width = 58;
         _length.HorizontalAlignment = HorizontalAlignment.Right;
         ToolTip.SetTip(_bars, "Requested bars. A short tune or a tempo limit may require a shorter overlap.");
-        ToolTip.SetTip(_tempo, "Match beats within the project limit, keep current speeds, or play the overlap at original speed.");
+        ToolTip.SetTip(_tempo, "Match beats, keep speeds, use original speed, or move towards the closest allowed tempos on either side of the fade.");
         ToolTip.SetTip(_shape, "Mixer brings the new tune up first. Smooth uses equal power. Echo Out adds three beat-spaced repeats.");
         ToolTip.SetTip(_play, "Repeat this transition with four seconds either side. Space toggles playback.");
         ToolTip.SetTip(_a, "Hear the transition as it was when this editor opened.");

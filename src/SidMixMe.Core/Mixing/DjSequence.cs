@@ -50,7 +50,8 @@ internal static partial class DjMix
     // Score the entire chain before the expensive auditions. Only the preceding
     // two styles affect a continuation. Merge states with identical histories,
     // preserving the best path. At eight styles this bounds the width at 64.
-    internal static Dictionary<string, string> Sequence(IReadOnlyList<Clip> order, BlendOptions options)
+    internal static Dictionary<string, string> Sequence(IReadOnlyList<Clip> order, BlendOptions options,
+        Dictionary<string, Match[]>? exits = null)
     {
         Dictionary<string, string> result = [];
         Step[] paths = [new(null, null, "", 0, null)];
@@ -58,8 +59,11 @@ internal static partial class DjMix
         {
             options.Cancel.ThrowIfCancellationRequested();
             Clip a = order[i - 1], b = order[i];
+            List<Match>? offers = exits != null && options.Style == null && !options.KeepCurves &&
+                options.Review == null && Automatic(a) && Automatic(b) &&
+                (i + 1 >= order.Count || !order[i + 1].LockTransition) ? [] : null;
             if (a.Locked || b.Locked || b.LockTransition || b.Transition != null ||
-                !Measured(a) || !Measured(b) || FindPhrases(a, b, options) is not { } pair)
+                !Measured(a) || !Measured(b) || FindPhrases(a, b, options, offers) is not { } pair)
             {
                 var best = paths.MaxBy(p => p.Value)!;
                 paths = [new(b.FadeIn?.Dj?.Style, best.Style, b.Id, best.Value, best)];
@@ -68,6 +72,7 @@ internal static partial class DjMix
 
             var choices = Variants(a, b, pair, options.SwapBass).Where(t => options.SwapBass || t.Style != Bass).ToArray();
             if (choices.Length == 0) continue;
+            if (offers != null) exits![a.Id] = Shortlist(pair, offers);
             double left = EnergyGoal.Activity(a, a.Out) ?? 0.5;
             double right = EnergyGoal.Activity(b, b.Out) ?? left;
             double goal = options.Energy?.At(i / (double)order.Count) ??

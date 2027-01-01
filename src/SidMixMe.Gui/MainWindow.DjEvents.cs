@@ -17,7 +17,7 @@ internal sealed partial class MainWindow
         using var session = new DraftLoop(_document);
         using var pending = new CancellationTokenSource();
         var token = pending.Token;
-        var list = new ListBox { Name = "DjEvents", Height = 122 };
+        var list = new ListBox { Name = "DjEvents", Height = 112 };
         var ruler = new DjEventRuler { Height = 36, Name = "DjEventRuler" };
         var play = new Button { Content = "Hear event", Name = "DjHearEvent" };
         var solo = new Button { Content = "Isolate voices", Name = "DjIsolate" };
@@ -28,17 +28,39 @@ internal sealed partial class MainWindow
             Text = "Compare the generated take with this edit. Preview mutes are excluded." };
         var grades = new StackPanel { Name = "DjGrades", Spacing = 3 };
         var bars = new CheckBox { Content = "Bar ratings", Name = "DjBars" };
+        var conflicts = new CheckBox { Content = "Conflicts only", Name = "DjConflicts" };
+        var prev = new Button { Content = "‹ Previous", Name = "DjPrevConflict" };
+        var next = new Button { Content = "Next conflict ›", Name = "DjNextConflict" };
+        ToolTip.SetTip(prev, "Previous conflict (Shift+F3)");
+        ToolTip.SetTip(next, "Next conflict (F3)");
+        var move = Row(conflicts, prev, next);
+        var title = new TextBlock { Text = $"{take.Choice.Style}   ·   {take.Beats / 4} bars   ·   Click a marker to listen",
+            FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+        var a = new Button { Content = "A · Before", Name = "DjBarBefore" };
+        var b = new Button { Content = "B · Softer", Name = "DjBarAfter" };
+        var keep = new Button { Content = "Keep bar", Name = "DjBarKeep", Classes = { "accent" } };
+        var discard = new Button { Content = "Discard", Name = "DjBarDiscard" };
+        var ab = Row(a, b, keep, discard);
+        ab.IsVisible = false;
+        Action? restore = null;
+        Mix? before = null;
         var soften = new Button { Content = "Soften clash", Name = "DjSoften", IsEnabled = false };
         var undo = new Button { Content = "Undo bar", Name = "DjUndoBar", IsEnabled = false };
         ToolTip.SetTip(soften, "Reduce a competing outgoing melody only in this bar. Kept parts stay untouched. Apply in the editor to save.");
         var edits = new Stack<(int Bar, Action Revert)>();
         DjMoment[] moments = [];
         DjBar[] ratings = [];
+        int[] visible = [];
+        int Selection() => (uint)list.SelectedIndex < visible.Length ? visible[list.SelectedIndex] : -1;
         void Enable()
         {
-            soften.IsEnabled = score.IsEnabled && bars.IsChecked == true &&
-                (uint)list.SelectedIndex < ratings.Length && take.CanSoften(ratings[list.SelectedIndex]);
-            undo.IsEnabled = score.IsEnabled && edits.Count > 0;
+            bool editing = restore != null;
+            int index = Selection();
+            soften.IsEnabled = !editing && score.IsEnabled && index >= 0 && take.CanSoften(ratings[index]);
+            undo.IsEnabled = !editing && score.IsEnabled && edits.Count > 0;
+            next.IsEnabled = prev.IsEnabled = visible.Any(i => i != index && ratings[i].Conflict);
+            list.IsEnabled = ruler.IsEnabled = bars.IsEnabled = move.IsEnabled = !editing;
+            ab.IsVisible = editing;
         }
         double When(DjMoment e) => MixDocument.PlaceOf(take.Left, take.Exit.From + e.Fraction * (take.Exit.To - take.Exit.From));
         var review = ReviewRange(new TransitionInfo(take.Left, take.Right, TransitionKind.Manual, null), 2, 2);
@@ -85,7 +107,7 @@ internal sealed partial class MainWindow
             catch (Exception ex) { if (!token.IsCancellationRequested) measured.Text = ex.GetBaseException().Message; }
             finally { if (!token.IsCancellationRequested) { score.IsEnabled = true; Enable(); } }
         }
-        void Hear(bool isolated)
+        void Hear(bool isolated, Mix? original = null)
         {
             if ((uint)list.SelectedIndex >= moments.Length) return;
             var moment = moments[list.SelectedIndex];
@@ -93,21 +115,25 @@ internal sealed partial class MainWindow
             double from = Math.Max(review.From, t - 1.5), to = Math.Min(review.To, t + 2.5);
             if (bars.IsChecked == true)
             {
-                double end = When(moment with { Fraction = (list.SelectedIndex + 1.0) / moments.Length });
+                double end = When(moment with { Fraction = (Selection() + 1.0) / ratings.Length });
                 (from, to) = (Math.Max(review.From, t - 0.4), Math.Min(review.To, end + 0.4));
             }
-            session.Compare(isolated ? take.Isolated(moment) : take.Mix, from, to, take.Right, false);
-            status.Text = (isolated ? $"Isolated {moment.Voices}" : "Full mix") + $"   ·   {TimelineView.Clock(t, true)}";
+            session.Compare(original ?? (isolated ? take.Isolated(moment) : take.Mix), from, to, take.Right, false);
+            status.Text = (restore != null ? original != null ? "A · Before" : "B · Softer" :
+                isolated ? $"Isolated {moment.Voices}" : "Full mix") + $"   ·   {TimelineView.Clock(t, true)}";
         }
         session.Status = text => { if (!session.Active) status.Text = text; };
         void Fill(int selected = -1)
         {
-            session.Stop();
+            bool playing = session.Active;
             list.SelectedIndex = -1;
             bool byBar = bars.IsChecked == true;
+            title.IsVisible = !byBar;
+            move.IsVisible = byBar;
             ratings = byBar ? take.Bars() : [];
-            moments = byBar ? [.. ratings.Select(b => new DjMoment((b.Number - 1.0) / ratings.Length,
-                b.Label, b.Outgoing, b.Incoming))] : take.Events();
+            visible = [.. Enumerable.Range(0, ratings.Length).Where(i => conflicts.IsChecked != true || ratings[i].Conflict)];
+            moments = byBar ? [.. visible.Select(i => new DjMoment((double)i / ratings.Length,
+                ratings[i].Label, ratings[i].Outgoing, ratings[i].Incoming))] : take.Events();
             ruler.Items = moments;
             ruler.Ratings = ratings;
             list.ItemsSource = moments.Select(e =>
@@ -119,18 +145,31 @@ internal sealed partial class MainWindow
             play.Content = byBar ? "Hear bar" : "Hear event";
             play.IsEnabled = moments.Length > 0;
             solo.IsEnabled = false;
-            status.Text = byBar ? "Lowest fit selected first. Soften clash edits the draft only." : "";
+            status.Text = byBar ? "F3 jumps to a conflict. Shift+F3 goes back." : "";
             if (moments.Length > 0)
             {
-                list.SelectedIndex = selected >= 0 ? Math.Min(selected, moments.Length - 1) :
-                    byBar ? Array.IndexOf(ratings, ratings.MinBy(b => b.Score)) : 0;
+                int row = Array.IndexOf(visible, selected);
+                if (row < 0 && selected >= 0) row = Array.FindIndex(visible, i => i > selected);
+                list.SelectedIndex = row >= 0 ? row : byBar ? Array.IndexOf(visible, visible.MinBy(i => ratings[i].Score)) : 0;
                 list.ScrollIntoView(list.SelectedIndex);
+            }
+            else
+            {
+                if (playing) session.Stop();
+                status.Text = ratings.Length > 0 ? "No conflicts. Clear the filter to see every bar." : "No ratings available.";
             }
             Enable();
             ruler.InvalidateVisual();
         }
         ruler.Bars = take.Beats / 4;
-        ruler.Choose = index => { list.SelectedIndex = index; list.ScrollIntoView(index); Hear(false); };
+        ruler.Choose = index =>
+        {
+            int row = bars.IsChecked == true ? Array.IndexOf(visible, index) : index;
+            if (row < 0) return;
+            list.SelectedIndex = row;
+            list.ScrollIntoView(row);
+            Hear(false);
+        };
         list.SelectionChanged += (_, _) =>
         {
             ruler.Selected = list.SelectedIndex;
@@ -141,7 +180,7 @@ internal sealed partial class MainWindow
             solo.IsEnabled = m.Incoming > 0 || m.Outgoing > 0;
             if (bars.IsChecked == true)
             {
-                var bar = ratings[list.SelectedIndex];
+                var bar = ratings[Selection()];
                 status.Text = $"Activity change {bar.Change:+0%;-0%;0%}   ·   {bar.Reason}" +
                     (bar.Outgoing > 0 && !take.CanSoften(bar) ? "   ·   Kept part" : "");
             }
@@ -149,19 +188,60 @@ internal sealed partial class MainWindow
         };
         Fill();
         bars.IsCheckedChanged += (_, _) => Fill();
+        conflicts.IsCheckedChanged += (_, _) => Fill(Selection());
+        void Jump(int direction)
+        {
+            for (int step = 1; step <= visible.Length; step++)
+            {
+                int row = (list.SelectedIndex + visible.Length + direction * step) % visible.Length;
+                if (!ratings[visible[row]].Conflict) continue;
+                list.SelectedIndex = row;
+                list.ScrollIntoView(row);
+                break;
+            }
+        }
+        next.Click += (_, _) => Jump(1);
+        prev.Click += (_, _) => Jump(-1);
+        dialog.KeyDown += (_, e) =>
+        {
+            if (e.Key != Key.F3 || bars.IsChecked != true || restore != null) return;
+            Jump(e.KeyModifiers.HasFlag(KeyModifiers.Shift) ? -1 : 1);
+            e.Handled = true;
+        };
+        var actions = Row(play, solo, score, soften, undo);
+        void Decide(bool accept)
+        {
+            if (restore == null) return;
+            int index = Selection();
+            if (accept) edits.Push((index, restore));
+            else restore();
+            before = null;
+            restore = null;
+            actions.IsVisible = true;
+            Fill(index);
+            Rate();
+            measured.Text = accept ? "Kept in the draft. Apply in the editor to save." : "Bar correction discarded.";
+        }
+        keep.Click += (_, _) => Decide(true);
+        discard.Click += (_, _) => Decide(false);
+        a.Click += (_, _) => Hear(false, before);
+        b.Click += (_, _) => Hear(false);
         soften.Click += (_, _) =>
         {
-            int index = list.SelectedIndex;
-            if (take.Soften(index) is not { } revert)
+            int index = Selection();
+            var old = take.Left.Copy();
+            restore = take.Soften(index);
+            if (restore == null)
             {
                 status.Text = "No safe improvement for this bar. The draft is unchanged.";
                 return;
             }
-            edits.Push((index, revert));
-            int previous = ratings[index].Score;
-            Fill(index);
-            Rate();
-            measured.Text = $"Bar {index + 1} fit {previous} → {ratings[index].Score}/100. Hear the draft and re-evaluate the stereo signal.";
+            before = new Mix { Gain = take.Mix.Gain, Clips = [.. take.Mix.Clips.Select(c => c == take.Left ? old : c)] };
+            int improved = take.Bars()[index].Score;
+            actions.IsVisible = false;
+            Enable();
+            measured.Text = $"Bar {index + 1} fit {ratings[index].Score} → {improved}/100. Compare A and B. Closing discards this trial.";
+            if (session.Active) Hear(false);
         };
         undo.Click += (_, _) =>
         {
@@ -184,14 +264,13 @@ internal sealed partial class MainWindow
             Margin = new Thickness(14), Spacing = 7,
             Children =
             {
-                Row(bars, new TextBlock { Text = $"{take.Choice.Style}   ·   {take.Beats / 4} bars   ·   Click a marker to listen",
-                    FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }),
-                ruler, list, Row(play, solo, stop, score, soften, undo), status, grades,
+                Row(bars, move, title),
+                ruler, list, Row(actions, ab, stop), status, grades,
                 new TextBlock { Text = "Estimates use beat patterns and faders. The stereo test measures both decks.", FontSize = 12, Foreground = Brush.Parse(Colours.Soft) },
                 measured, DialogButtons(dialog, "Close")
             }
         };
-        dialog.Closed += (_, _) => { pending.Cancel(); session.Stop(); };
+        dialog.Closed += (_, _) => { pending.Cancel(); session.Stop(); restore?.Invoke(); };
         var shown = dialog.ShowDialog(owner);
         if (evaluate) await ListenAndRate();
         await shown;

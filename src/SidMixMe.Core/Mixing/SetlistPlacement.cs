@@ -10,7 +10,23 @@ internal sealed class SetlistPlacement
     {
         internal int Fit => Math.Min(Entry ?? 100, Exit ?? 100);
     }
-    internal sealed record Trial(Mix Mix, Clip? Entry, Clip? Exit, TransitionRating? In, TransitionRating? Out, double Seconds);
+    internal sealed record Trial(Mix Mix, TransitionInfo? Incoming, TransitionInfo? Outgoing,
+        TransitionRating? In, TransitionRating? Out, double Seconds)
+    {
+        internal Clip? Entry => Incoming?.To;
+        internal Clip? Exit => Outgoing?.To;
+        internal (Clip? Left, Clip? Right, TransitionRating? Score) Edge(bool exit) =>
+            exit ? (Outgoing?.From, Exit, Out) : (Incoming?.From, Entry, In);
+
+        internal string Summary(bool exit)
+        {
+            var (a, b, score) = Edge(exit);
+            string label = exit ? "Out" : "In";
+            if (a == null || b == null || score == null) return $"{label}   ·   No neighbour";
+            static string Bpm(double? value) => value?.ToString("0.#") ?? "—";
+            return $"{label} {score.Score}/100   ·   {Bpm(a.Bpm)} → {Bpm(b.Bpm)} BPM   ·   {MusicKey.OfClip(a) ?? "—"} → {MusicKey.OfClip(b) ?? "—"}";
+        }
+    }
 
     private readonly Clip[] _original, _rest, _block;
     private readonly AutoMixOptions _options;
@@ -117,7 +133,7 @@ internal sealed class SetlistPlacement
         var pairs = Blend.Transitions(mix);
         TransitionInfo? incoming = pairs.FirstOrDefault(p => p.To.SourceId == First.Id);
         TransitionInfo? outgoing = pairs.FirstOrDefault(p => p.From.SourceId == Last.Id);
-        return new(mix, incoming?.To, outgoing?.To,
+        return new(mix, incoming, outgoing,
             incoming == null ? null : AutoMix.Rate(incoming, _options),
             outgoing == null ? null : AutoMix.Rate(outgoing, _options), AutoMix.Duration(mix.Clips));
     }

@@ -153,6 +153,12 @@ internal static class SetlistChecks515
         check("both outside handovers of the preview refer to the correct occurrences",
             between.Entry?.SourceId == centre.Id && between.Exit?.SourceId == next.Id && between.Seconds > 0 &&
             Math.Abs(between.Seconds - AutoMix.Estimate(move.Order(1), new()).Seconds) < 1e-6);
+        var other = move.Preview(0, default);
+        check("comparison preserves independent planned decks, keys, rates and both join ratings",
+            between.Edge(false).Left?.SourceId == first.Id && between.Edge(true).Left?.SourceId == last.Id &&
+            other.Entry == null && other.Exit?.SourceId == first.Id &&
+            other.Summary(false).Contains("No neighbour") && between.Summary(false).Contains("120 → 120 BPM") &&
+            between.Summary(true).Contains("/100") && !ReferenceEquals(other.Exit, between.Exit));
         var many = Enumerable.Range(0, 1000).Select(i => Deck($"Row {i}", 0)).ToArray();
         var positions = new SetlistPlacement(many, new HashSet<string> { many[800].Id }, new());
         check("all 1000 insertion slots map to stable drop boundaries",

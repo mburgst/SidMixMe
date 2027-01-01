@@ -4,6 +4,33 @@ internal static class DjReviewChecks518
 {
     internal static void Run(Action<string, bool> check, AutoMixOptions profile, Clip[] clips)
     {
+        var triplet = clips[..3].Select(c => c.Copy()).ToArray();
+        var route = DjMix.WithSequence(triplet, profile.Blend);
+        var links = route.Exits!;
+        check("both transitions provide candidate exits for the middle tune", links.Count == 2 &&
+            links.ContainsKey(triplet[0].Id) && links.ContainsKey(triplet[1].Id));
+        var middle = triplet[1];
+        if (links.TryGetValue(triplet[0].Id, out var firstPair))
+        {
+            var trial = DjMix.Ranked(triplet[0], middle, route, firstPair[0]).First();
+            triplet[0].FadeOut = new(24, 32);
+            middle.FadeIn = new(0, 8);
+            double planned = DjMix.Lookahead(triplet[0], middle, route, trial);
+            middle.FadeIn = new(16, 32);
+            check("an entry leaving no usable exit to the third tune loses to an earlier one",
+                planned < DjMix.Lookahead(triplet[0], middle, route, trial));
+            middle.FadeIn = null;
+        }
+        double Cost(double leave, double bassIn = 0.5, double bassOut = 0.5, double fall = 0) =>
+            DjMix.MiddleCost(middle, new(0, 8), bassIn, 0.1, leave, leave + 8, bassOut, fall, 3);
+        check("middle tune gets room for its lead and bass without an immediate tempo reversal",
+            Cost(16) == 0 && Cost(8) > Cost(16) && Cost(8, 0.95, 0.05) > Cost(8) && Cost(16, fall: -0.1) > Cost(16));
+        middle.LockTransition = true;
+        check("a locked middle transition interrupts lookahead", DjMix.WithSequence(triplet, profile.Blend).Exits?.Count == 0);
+        middle.LockTransition = false;
+        middle.Transition = new(4, TransitionShape.Mixer, TransitionTempo.Match, true);
+        check("a manual middle transition interrupts lookahead", DjMix.WithSequence(triplet, profile.Blend).Exits?.Count == 0);
+
         var mix = new Mix { Clips = [clips[0].Copy(), clips[1].Copy()], Options = profile };
         mix.Clips[1].Start = 32;
         mix.Clips[1].Lane = 1;
@@ -46,7 +73,7 @@ internal static class DjReviewChecks518
         var bars = first.Bars();
         int weak = Array.FindIndex(bars, b => b.Outgoing == 3 && b.Score < 95);
         check("per-bar scoring names the competing lead and beat", bars.Length == first.Beats / 4 &&
-            weak >= 0 && bars[weak].Beat is >= 1 and <= 4 && bars[weak].Reason.Contains("Out V3"));
+            weak >= 0 && bars[weak].Conflict && bars[weak].Beat is >= 1 and <= 4 && bars[weak].Reason.Contains("Out V3"));
         if (weak < 0) return;
         first.Keep(false, 2, true);
         check("a protected melody cannot be softened by bar review", first.Soften(weak) == null);

@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.18**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.19**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -322,6 +322,12 @@ the proposed arrangement in the background. Use **Hear entry** and **Hear exit**
 to check both sides of the group. **Move** changes the setlist. A regular drop
 still moves the selection immediately.
 
+Choose **Set A** and **Set B** to compare two slots. Each row shows the
+handover ratings, BPM, key and duration change. Compare both entrances
+with **A in** and **B in**, then the exits with **A out** and **B out**.
+Use **Match level** for listening only. **Use A** or **Use B** applies
+the saved position. **Move** applies the highlighted slot.
+
 The dot beside each tune rates the transition **into** it. Green means a good fit,
 amber means some adjustment, red means a difficult transition and grey means analysis
 is still running. Hover over the row to see why. The setlist heading shows the total
@@ -445,6 +451,16 @@ The lighter background marks the measured interval for a range check.
 **Measure whole mix…** rechecks the entire project. You can also find it
 with Ctrl+K. Editing the mix invalidates the displayed warnings.
 
+For a complete listening pass, choose **Guided audio check…** on the
+strip or in Ctrl+K. **Play through** advances after each audible pass.
+**Loop** repeats the current section. Long passages use overlapping sections
+of up to twelve seconds. **Skip** leaves the warning pending. Choose
+**Mark checked** or **Intentional** to record a decision in the project.
+Clear **Hide reviewed** to reopen one. Changed audio through the warning
+and its listening window can reopen it. Export still reports the warning.
+**Diagnose…** lets you hear a proposed correction. Applying it makes one
+undoable change and starts a fresh measurement.
+
 On a 1024 × 768 desktop the window leaves room for the taskbar or dock. Drag the divider
 below the tempo controls to give the timeline or the lists more room.
 
@@ -497,6 +513,15 @@ target at the playhead. You can set a different automatic limit for this
 tune or protect its original speed. **Reset automatic** keeps your own
 tempo edits. For instance, if a 94 BPM intro is followed by 120 BPM,
 protect the faster tune and use a free fade when the tempos cannot meet.
+
+Choose the incoming or outgoing fade. The chart compares both BPM bands.
+White ticks show the source rates. Green marks shared tempos and red a
+gap. For example, 94 and 120 BPM with a 10% limit leave 4.6 BPM between
+103.4 and 108. Compare a free fade at original speed, **Staged tempo**
+toward the closest allowed rates or a one-bar fade using **A · Current**
+and **B · Edited**. **Find bridge…** opens two-sided auditions for an
+eligible linked pair without committing the proposal. Setlist edits take
+effect on the timeline when you build or update the mix.
 
 Click a coloured voice section on the timeline to inspect its role and
 confidence. Use **Remember corrections** to apply your changes to future
@@ -599,8 +624,10 @@ In the DJ editor, select a bass exchange or a voice and choose **Keep part**
 to protect its timing, loop and automation while regenerating the rest of
 the handover. **Release parts** clears these choices. In **Events…** use
 **Bar ratings** to find a crowded beat and compare activity around it.
+Choose **Conflicts only** or use F3 and Shift+F3 to step between clashes.
 **Soften clash** adjusts a competing voice for that bar where possible.
-Listen to the result and use **Undo bar** to back out the adjustment.
+Compare **A · Before** and **B · Softer** during the loop, then choose
+**Keep bar** or **Discard**. **Undo bar** takes back a kept correction.
 
 **Check in mix…** renders the current handover and up to three drafts.
 Switch takes at the same musical position and check warnings by ear.
@@ -611,6 +638,24 @@ For a fast first listen, **Hear entry** plays a **Quick cue** with up to
 one second of lead-in. Earlier effects can still sound different in this
 short preview. The full checks restore the complete signal history.
 Each take becomes available as soon as its measurement finishes.
+
+Choose **Blind…** when at least two measured takes are ready. The current
+mix and available drafts appear in random order as A to D. **Match level**
+affects only playback. Select a letter, then **Favourite & reveal** to
+see the styles and ratings. **Select draft** returns to the editor without
+changing the timeline.
+
+A long shared lead-in saves mixer checkpoints about every 24 seconds.
+After an interruption start the comparison again. SidMixMe verifies the
+sources and resumes from a compatible checkpoint, preparing only the
+remaining voices, echo tails and inputs needed for ducking. A change to
+earlier audio or a corrupt checkpoint can require a longer replay. Clear
+these states under **Manage cache…** with the other mixer checkpoints.
+
+For three consecutive tunes with automatic handovers, the planner also
+weighs the next transition. It favours room for the middle tune's melody,
+a sustained bass phrase and a natural tempo change. Manual or locked
+transitions keep their settings.
 
 The planner compares pairs of oscillators across all chips, including
 combinations of percussion, bass and pitched backing. Loops can start and
@@ -624,13 +669,19 @@ can leave the old tune earlier to make room. It compares the opening,
 middle and ending of a phrase. Longer overlaps get more credit when the
 last bars bring a variation or a change of section. Earlier entries can
 stay in the running when a quieter pickup leads into a strong hook.
+The planner also looks ahead over eight to sixteen source bars across
+the whole ensemble. It keeps a developing entry in contention when the
+extra voices build up and stay active beyond a short overlap.
 
 A pitched voice can enter at the cue over the old rhythm. The other
 parts can wait for a rest, the end of the opening phrase or the bass
 change. There is no three-voice limit. The planner weighs clashes using
 register, harmony, relative levels and coincident attacks. On longer
-overlaps another pitched part can briefly enter for two or four beats,
-drop out and return with the full accompaniment.
+overlaps another pitched part can play two, four or eight beats, or
+two short phrases separated by a pause. The planner can leave it out.
+If the accompaniment is still distant it looks for a responding figure
+within two bars. The score for establishing the new tune depends on
+eight consecutive beats with at least two active parts.
 
 Up to two outgoing voices can take turns answering the incoming line.
 Longer answers can shrink from eight beats to four and then two. A final
@@ -642,17 +693,24 @@ pitch contours and attack patterns in a call and its reply, including
 contrary motion. Quieter replies can taper away between accents. The
 planner also tests pairs of voices on shared cycles of 3, 4, 6, 8 or
 12 source beats when both voices show evidence of the same period.
+After the bass exchange it looks for a pitched answer in the next two
+bars. The new guide can leave a gap for it at a phrase boundary and
+return on a fresh attack. A guide that also carries the drums stays open.
 
 With **Swap bass**, the planner can compare different handover beats
 while keeping the source cues, style, loops and tempo plan. The low EQ
 change takes 95 to 170 ms and finishes on the chosen beat. If the old bass
 oscillator also plays drums, its upper frequencies can continue over the
 new bass. A return can fill a rest or replace a matching pedal. The planner
-can also try a one-bar replacement over an active bass when the old loop
+can also try a two-, four- or eight-beat replacement over an active bass when the old loop
 fits the other pitched voices and the incoming rhythm can restart. Both
 bass faders and both low EQ curves switch together for the return.
 The search tries different source bars and handover beats for this
 exchange. Old percussion can fill gaps between new hits after the swap.
+Each proposed return competes with the same cue, tempo and loop sources
+without that return. On large tempo changes an outgoing percussion loop
+can carry the rhythm for up to four more bars while the incoming pulse
+settles. A shared bass and drum oscillator needs its low EQ closed.
 
 Each style can change tempo before the overlap, after it, on both sides
 of a shared tempo, or gradually through it. For compatible three-against-four
@@ -669,6 +727,10 @@ The audio check distinguishes these planned breaks from an accidental
 loss of bass and checks the energy of the following beat. While building
 a set, the planner compares the previous two transitions for similar
 breaks, bass timing, entry voices, overlap after the swap and contrast.
+It also remembers pickup lengths and bass return timings across the set.
+At a drop it can reopen the hook first and restore competing upper parts
+on their next attacks. The audio score checks that the lift in the upper
+frequencies lasts beyond the first transient.
 
 Each stereo preview includes up to two bars on either side of the
 overlap. The planner checks for a recognisable opening, a passage
@@ -1063,6 +1125,9 @@ checks the full warning and up to three seconds on each side. It stops
 at the first safe cut that resolves the warning. Review partial improvements
 by ear. For longer passages step through the listening windows. **Apply level**
 makes one undoable edit. Locked sources and unsafe proposals stay protected.
+For local corrections the mixer and meters can reuse the unchanged
+start of the test window. The four most recent small reports within the
+same inspection can be reused after verifying the sources and settings.
 
 When rechecking after an edit, the master scan can resume from a verified
 point before the change. It restores the mixer, limiter and meters together,
@@ -1222,8 +1287,9 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   queue depth before refill and concurrent work. **Go to** returns to a
   position in the unchanged timeline. Counts describe device playback,
   independent of the exported file. As either buffer drains, SidMixMe
-  reduces render concurrency and yields during exports. Manual buffer
-  settings stay in effect.
+  reduces render concurrency. At critical pressure background export and
+  DJ processing pause between blocks. New analysis steps wait for the buffer
+  to recover. Work resumes gradually. Manual buffer settings stay in effect.
 - **Headphones.** In the same panel, choose a second output under
   **Headphones** and set its volume. Start the mix, then **Listen** to a
   browser song, compare transitions or audition a bridge. The mix keeps
@@ -1342,7 +1408,7 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.16, 0.5.17 and the chosen revision on the same Linux runner.
+to time 0.5.17, 0.5.18 and the chosen revision on the same Linux runner.
 The six runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports

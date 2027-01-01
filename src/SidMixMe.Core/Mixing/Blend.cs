@@ -46,6 +46,7 @@ public sealed record BlendOptions(int Bars = 8, bool SwapBass = true, MixTempo T
     internal EnergyGoal? Energy { get; init; }
     internal string? Style { get; init; }
     internal IReadOnlyDictionary<string, string>? Route { get; init; }
+    internal IReadOnlyDictionary<string, DjMix.Match[]>? Exits { get; init; }
 }
 
 /// <summary>
@@ -144,7 +145,7 @@ public static partial class Blend
         if (order.Any(c => c.Locked || c.LockTransition))
         {
             if (options.DjMix && order.Count >= 3)
-                options = options with { Route = DjMix.Sequence(order, options) };
+                options = DjMix.WithSequence(order, options);
             int changed = 0;
             for (int i = 1; i < order.Count; i++)
             {
@@ -161,7 +162,7 @@ public static partial class Blend
             SetSpeed(clip, options, median);
         }
         if (options.DjMix && order.Count >= 3)
-            options = options with { Route = DjMix.Sequence(order, options) };
+            options = DjMix.WithSequence(order, options);
         // In a complete rebuild we place each tune from its predecessor. No need
         // to snapshot two clips and shift every later tune for each transition.
         var laneEnds = new Dictionary<int, double>();
@@ -515,6 +516,19 @@ public static partial class Blend
             entry = OriginalTempo(next, length, outgoing: false);
             bar = length / options.Bars;
         }
+        else if (!options.KeepCurves && next.Transition?.Tempo == TransitionTempo.Staged &&
+            TempoMatch.Between(old, next, options.MaxTempoPercent) is { } bands)
+        {
+            var rates = bands.Speeds();
+            double overlap = Math.Min(bar * (bands.Shared ? options.Bars : 1),
+                Math.Min((old.Out - old.In) / rates.Exit, (next.Out - mixIn) / rates.Entry) / 2);
+            if (mixOut is double leave) overlap = Math.Min(overlap, (old.Out - leave) / rates.Exit);
+            if (overlap < 0.5) return null;
+            double begin = mixOut ?? old.Out - overlap * rates.Exit;
+            exit = Stage(old, begin, mixOut == null ? old.Out : begin + overlap * rates.Exit, rates.Exit, true);
+            entry = Stage(next, mixIn, mixIn + overlap * rates.Entry, rates.Entry, false);
+            bar = overlap / options.Bars;
+        }
         TimeMap oldTime = new(old.Speed, old.Tempo), nextTime = new(next.Speed, next.Tempo);
         double oldEnd = oldTime.ToHeard(old.Out), nextIn = nextTime.ToHeard(mixIn);
         double seconds = Math.Min(options.Bars * bar, Math.Min(oldEnd - oldTime.ToHeard(old.In), nextTime.ToHeard(next.Out) - nextIn) / 2);
@@ -531,7 +545,11 @@ public static partial class Blend
         if (mixOut is double boundary)
             seconds = Math.Min(seconds, oldEnd - oldTime.ToHeard(boundary));
         if (seconds < 0.5 - Near)
+        {
+            TakeBack(old.Tempo, exit);
+            TakeBack(next.Tempo, entry);
             return null;
+        }
         double start = mixOut ?? oldTime.ToArranged(oldEnd - seconds);
         double end = mixOut.HasValue ? oldTime.ToArranged(oldTime.ToHeard(start) + seconds) : old.Out;
         next.In = mixIn;
@@ -546,7 +564,10 @@ public static partial class Blend
         old.FadeOut = old.FadeOut! with { Timed = timed, Tempo = exit, WasOut = wasOut };
         next.FadeIn = next.FadeIn! with { Timed = timed, Tempo = entry, WasIn = wasIn != next.In ? wasIn : null };
         if (cause == FadeCause.ByChoice)
+        {
+            if (!original && (exit != null || entry != null)) return $"{seconds:0.##} s with staged tempo";
             return $"{seconds:0.##} s at {(original ? "original" : "current")} speeds";
+        }
         return $"{seconds:0.#} s, only faded: {Reason(old, next, timed)}";
     }
 

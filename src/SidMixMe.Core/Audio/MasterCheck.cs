@@ -57,20 +57,29 @@ internal sealed partial class MasterCheck
     internal int HistorySize => _energies.Count * sizeof(double) + _issues.Count * 160 + 2048;
 
     public static MasterReport Measure(MixPlan plan, Action<double>? progress, CancellationToken token, MixRange? range = null,
-        ExportReuse? reuse = null, bool store = true)
+        ExportReuse? reuse = null, bool store = true, LevelTrialPrefix? trial = null)
     {
         var window = ExportWindow.Of(plan.Length, range);
         var inspector = new MasterCheck();
         var renderer = new MixRenderer(Player.SampleRate);
         var block = new float[ExportWindow.Block * 2];
-        long begin = reuse?.Resume(window.Start, ref renderer) ?? 0;
-        if (reuse != null && window.Start == 0)
-            begin = reuse.ResumeScan(window.End, ref renderer, ref inspector);
+        long nextYield = 0;
+        long begin;
+        if (trial is { Ready: true })
+            begin = trial.Restore(renderer, out inspector);
+        else
+        {
+            begin = reuse?.Resume(window.Start, ref renderer) ?? 0;
+            if (reuse != null && window.Start == 0)
+                begin = reuse.ResumeScan(window.End, ref renderer, ref inspector);
+        }
         for (long at = begin; at < window.End; at += ExportWindow.Block)
         {
             token.ThrowIfCancellationRequested();
+            reuse?.Budget.YieldForPlayback(token, ref nextYield);
             if (store)
             {
+                trial?.Remember(at, renderer, inspector);
                 reuse?.Remember(at, window.Start, renderer);
                 if (window.Start == 0) reuse?.SaveScan(at, window.End, renderer, inspector);
             }

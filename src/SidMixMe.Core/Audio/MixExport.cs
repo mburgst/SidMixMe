@@ -55,6 +55,23 @@ public static partial class MixExport
     private static bool Ducks(Clip c, HashSet<string> hosts) =>
         c.Sample is { Layer: false, HostVoice: >= 1 and <= 9 } link && hosts.Contains(link.HostId);
 
+    // Keep every insert that constructs the remaining hosts' envelopes,
+    // including ones whose own audio ended before the checkpoint.
+    private static void SelectAfter(Clip[] required, bool solo, long start, Span<bool> selected)
+    {
+        bool Audible(Clip c) => !c.Mute && (!solo || c.Solo);
+        HashSet<string> hosts = [];
+        for (int i = 0; i < required.Length; i++)
+        {
+            Clip clip = required[i];
+            selected[i] = Audible(clip) && (start == 0 || MixPlan.LastFrameExclusive(clip) > start);
+            if (selected[i] && clip.Sample is null) hosts.Add(clip.Id);
+        }
+        if (start == 0) return;
+        for (int i = 0; i < required.Length; i++)
+            if (Audible(required[i]) && Ducks(required[i], hosts)) selected[i] = true;
+    }
+
     private static async Task<(MixPlan Plan, ClipSound[] Sounds, Dictionary<string, string> Sources, ExportReuse Reuse)> Prepare(
         Mix mix, StemService stems, MixRange? range, Action<double> progress, CancellationToken cancel,
         AudioExportJob? job = null, bool excerptOnly = false)
@@ -73,12 +90,8 @@ public static partial class MixExport
             if (!excerptOnly || range is null) return null;
             long start = reuse.Pin(ExportWindow.Of(AutoMix.Duration(mix.Clips), range).Start);
             if (start == 0) return null;
-            bool[] selected = [.. required.Select(c => Audible(c) && MixPlan.LastFrameExclusive(c) > start)];
-            // Replay every insert that constructs the remaining hosts' envelopes,
-            // including ones whose own audio ended before the checkpoint.
-            var hosts = required.Where((c, i) => selected[i] && c.Sample is null).Select(c => c.Id).ToHashSet();
-            for (int i = 0; i < required.Length; i++)
-                if (Audible(required[i]) && Ducks(required[i], hosts)) selected[i] = true;
+            bool[] selected = new bool[required.Length];
+            SelectAfter(required, solo, start, selected);
             return selected;
         }
         ClipSound[] sounds = await stems.FinalSounds(required, progress, cancel, current =>
@@ -126,14 +139,7 @@ public static partial class MixExport
         {
             cancel.ThrowIfCancellationRequested();
             wait?.Invoke();
-            int pressure = stems.Budget.Pressure;
-            if (pressure > 0 && Environment.TickCount64 >= nextYield)
-            {
-                // Yield occasionally even when an encoder is working from
-                // cached stems and bypasses the shared render workers.
-                nextYield = Environment.TickCount64 + 25;
-                Thread.Sleep(pressure == 2 ? 4 : 1);
-            }
+            stems.Budget.YieldForPlayback(cancel, ref nextYield);
         }
 
         Checkpoint();

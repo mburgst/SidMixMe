@@ -37,7 +37,9 @@ internal sealed partial class MainWindow
         ToolTip.SetTip(diagnose, "Compare this passage without a layer or voice, then audition a level correction.");
         var accept = new CheckBox { Content = "Accept the listed warnings for this export", Name = "AcceptWarnings", IsVisible = false };
         var export = new Button { Content = "Queue export", Classes = { "accent" }, IsEnabled = false, Name = "QueueReviewed" };
-        var buttons = DialogButtons(dialog, "Cancel", export);
+        var guide = new Button { Content = "Guided audio check…", Name = "ReviewGuide", IsVisible = false };
+        ToolTip.SetTip(guide, "Leave export setup and review the full mix. Saved decisions never bypass export checks.");
+        var buttons = DialogButtons(dialog, "Cancel", guide, export);
         var duration = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 12, Foreground = Brush.Parse(Colours.Soft) };
         dialog.Content = new StackPanel
         {
@@ -81,6 +83,7 @@ internal sealed partial class MainWindow
             levels.IsEnabled = !busy && !blocked && plan is null;
             mono.IsEnabled = hear.IsEnabled = !busy && timed && plan is not null;
             diagnose.IsEnabled = !busy && current != null && audioIssues.ContainsKey(current);
+            guide.IsVisible = !busy && scan != null && audioIssues.Count > 0;
             accept.IsVisible = list.Count > 0 && !blocked && !busy;
             export.IsEnabled = !busy && !blocked && (list.Count == 0 || accept.IsChecked == true);
         }
@@ -156,8 +159,10 @@ internal sealed partial class MainWindow
                 list.AddRange(report.Issues.Select(i =>
                 {
                     string context = result.Context(i.At);
+                    var decision = AudioReview.For(result, i).Status(mix!);
+                    string prefix = decision == ReviewDecision.Pending ? "" : $"{decision} · ";
                     var finding = new ExportFinding(ReviewArea.Audio,
-                        context.Length > 0 ? $"{i.Description} · {context}" : i.Description, At: i.At);
+                        prefix + (context.Length > 0 ? $"{i.Description} · {context}" : i.Description), At: i.At);
                     audioIssues[finding] = i;
                     return finding;
                 }));
@@ -194,6 +199,9 @@ internal sealed partial class MainWindow
             if (change != null && dialog.IsVisible) dialog.Close(false);
         };
 
+        bool guided = false;
+        guide.Click += (_, _) => { guided = true; dialog.Close(false); };
+
         void Go()
         {
             if (!jump.IsEnabled) return;
@@ -208,6 +216,12 @@ internal sealed partial class MainWindow
         var shown = dialog.ShowDialog<bool>(setup ?? this);
         await Scan(true);
         bool result = await shown;
+        if (guided && !_closing)
+        {
+            setup?.Close();
+            GuidedAudioCheck();
+            return false;
+        }
         if (change != null && !_closing)
         {
             setup?.Close();

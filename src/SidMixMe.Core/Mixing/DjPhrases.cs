@@ -8,9 +8,10 @@ internal static partial class DjMix
     internal sealed record Match(int Bars, double Leave, double Enter, double OutBpm, double InBpm)
     {
         internal double Merit { get; init; }
+        internal double Growth { get; init; }
         internal double? Landmark { get; init; }
     }
-    private readonly record struct Candidate(double At, double Score, ushort Notes, int Voice, double Period, double? Landmark);
+    private readonly record struct Candidate(double At, double Score, ushort Notes, int Voice, double Period, double? Landmark, double Growth);
 
     // Stay on the original downbeats. The short section scan may have picked a
     // different subdivision, so verify the gates throughout each proposed overlap.
@@ -71,7 +72,8 @@ internal static partial class DjMix
                 var leaving = Candidates(old, false, span).OrderByDescending(x => x.Score).Take(8).ToArray();
                 if (leaving.Length == 0) continue;
                 var entries = Candidates(next, true, span * ratio).ToArray();
-                var entering = entries.OrderByDescending(x => x.Score).Take(8).Concat(entries.Take(2)).Distinct();
+                var entering = entries.OrderByDescending(x => x.Score).Take(8).Concat(entries.Take(2))
+                    .Concat(entries.Where(c => c.Growth > 0).OrderByDescending(c => c.Growth).Take(2)).Distinct();
                 foreach (var right in entering)
                 foreach (var left in leaving)
                 {
@@ -83,7 +85,7 @@ internal static partial class DjMix
                     double value = left.Score + right.Score + fit + length * bars - 0.15 * Math.Max(0, span - 31) - penalty;
                     if (measured && options.Bars >= 12 && bars == 4) value -= 1.15;
                     if (offers == null && value <= score) continue;
-                    var match = new Match(bars, left.At, right.At, a, b) { Merit = value, Landmark = right.Landmark };
+                    var match = new Match(bars, left.At, right.At, a, b) { Merit = value, Landmark = right.Landmark, Growth = right.Growth };
                     offers?.Add(match);
                     if (value <= score) continue;
                     best = match;
@@ -171,6 +173,39 @@ internal static partial class DjMix
         return value;
     }
 
+    // Look ahead independently of the proposed overlap. Compare all
+    // oscillators in pairs of native bars. A pickup must have a pulse,
+    // a developing middle and a sustained destination, even after the fade.
+    internal static double Growth(DjPatterns grid, int start, int available, Clip? source = null)
+    {
+        int count = Math.Min(16, Math.Min(grid.Pulse.Length - start, available)) / 2;
+        if (start < 0 || count < 4) return 0;
+        Span<double> density = stackalloc double[8];
+        density.Clear();
+        int changes = 0;
+        for (int j = 0; j < count; j++)
+        for (int v = 1; v <= grid.Voices; v++)
+        {
+            if (source != null && (TrackIndex(v) >= source.Tracks.Count ||
+                source.Tracks[TrackIndex(v)] is not { Mute: false, Gain: > 0 })) continue;
+            for (int k = 0; k < 2; k++)
+            {
+                int bar = start + j * 2 + k;
+                var cell = grid.Cell(bar, v);
+                if (cell.Hits == 0 && cell.Notes == 0) continue;
+                density[j] += (0.32 + Math.Min(8, (int)cell.Hits) * 0.045 +
+                    Math.Min(4, BitOperations.PopCount(cell.Notes)) * 0.08) / 2;
+                if (j > 0 && cell.Similarity(grid.Cell(bar - 2, v)) < 0.72) changes++;
+            }
+        }
+        if (density[0] < 0.2 || changes < 2) return 0;
+        double high = 0;
+        for (int j = 1; j < count - 1; j++)
+            high = Math.Max(high, Math.Min(density[j], density[j + 1]));
+        if (high <= density[0] || density[count - 1] < high * 0.65) return 0;
+        return Math.Min(1, (high - density[0]) / high * 1.8) * Math.Min(1, changes / 6.0);
+    }
+
     private static IEnumerable<Candidate> Candidates(Clip clip, bool incoming, double span)
     {
         var grid = clip.Analysis!.Patterns!;
@@ -206,6 +241,7 @@ internal static partial class DjMix
             var lead = grid.Cell(index, roles.Melody);
             var part = clip.Analysis.Sections?.At(at + period / 2);
             double? landmark = null;
+            double growth = 0;
             double score = total / (100.0 * count) - trim / Math.Max(1, margin) * 0.55;
             if (index % 4 == 0) score += 0.35;
             if (part?.Kind is SectionKind.Intro or SectionKind.Outro or SectionKind.Break) score -= 0.75;
@@ -217,6 +253,8 @@ internal static partial class DjMix
                 {
                     // Work backwards from the figure. Prefer a pickup that puts
                     // its first attack just ahead of a possible bass exchange.
+                    growth = Growth(grid, index, (int)Math.Floor((high - at) / period), clip);
+                    score += 1.05 * growth;
                     score += Development(grid, roles.Melody, index, count) + BuildUp(grid, roles.Melody, index, count);
                     var (bar, strength) = Landmark(grid, roles.Melody, index, count);
                     if (bar >= 0 && strength >= 0.60)
@@ -269,7 +307,7 @@ internal static partial class DjMix
             }
             double cycle = incoming ? 0 : Period(clip, roles.Bass, at, at + span, period);
             yield return new(at, score, incoming ? lead.Notes : bass.Notes,
-                incoming ? roles.Melody : roles.Bass, cycle, landmark);
+                incoming ? roles.Melody : roles.Bass, cycle, landmark, growth);
         }
     }
 

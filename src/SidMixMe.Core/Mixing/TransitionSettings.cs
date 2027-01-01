@@ -7,7 +7,7 @@ namespace SidMixMe.Mixing;
 public enum TransitionShape { Mixer, Smooth, Linear, EchoOut, HardCut }
 
 [JsonConverter(typeof(JsonStringEnumConverter<TransitionTempo>))]
-public enum TransitionTempo { Match, Keep, Original }
+public enum TransitionTempo { Match, Keep, Original, Staged }
 
 [JsonConverter(typeof(JsonStringEnumConverter<VoiceTransition>))]
 public enum VoiceTransition { Off, BassFirst, DrumsOnly, MelodySwap, VoiceByVoice, Breakdown, FilterSweep }

@@ -139,7 +139,7 @@ internal static partial class DjMix
         {
             DjTexture.Stop => 1,
             DjTexture.Rebuild => 4,
-            DjTexture.Solo or DjTexture.Pulse => 2,
+            DjTexture.Solo or DjTexture.Pulse or DjTexture.Lift => 2,
             _ when trial.Style == Break => 2,
             DjTexture.Drop => 1,
             _ => 0
@@ -147,7 +147,9 @@ internal static partial class DjMix
         double end = trial.Swap, from = end - length * beat;
         if (length == 0 || from < 2 * beat) return;
         int attack = b.Mask(b.Roles.Bass, end, beat) | b.Mask(b.Roles.Drums, end, beat);
-        if (attack == 0) return;
+        bool lift = trial.Texture == DjTexture.Lift;
+        if (attack == 0 || lift && ((attack & 1) == 0 ||
+            b.Notes(b.Roles.Melody, end) == 0 || b.Mask(b.Roles.Melody, end, beat) == 0)) return;
         if (stop && ((attack & 1) == 0 || a.Span * beat > 0.55 ||
             b.Notes(b.Roles.Melody, end - 0.5 * beat) != 0 && b.Part(end) == b.Part(end - beat))) return;
         if (solo)
@@ -172,16 +174,25 @@ internal static partial class DjMix
             {
                 int v = Voice(i);
                 if (solo && !outgoing && v == deck.Roles.Melody) continue;
-                if (!stop && !solo && (v == 0 || v == deck.Roles.Bass ||
-                    v == (outgoing ? drum : deck.Roles.Drums) && v != deck.Roles.Melody)) continue;
+                if (!stop && !solo && (v == deck.Roles.Bass || !lift && v == 0 ||
+                    v == (outgoing ? drum : deck.Roles.Drums) && v != deck.Roles.Melody &&
+                    (!lift || outgoing || deck.Notes(v, from) == 0))) continue;
                 var curve = deck.Clip.Tracks[i].Volume;
                 double ramp = Math.Min(beat * 0.1, 0.018 / deck.Span);
-                double before = curve.At(deck.At(from - ramp)), after = curve.At(deck.At(end));
-                if (!solo && !stop && !Enumerable.Range(0, length)
+                // Let the hook take the downbeat alone with the rhythm.
+                // Restore other upper parts at their next attack, within a bar.
+                double resume = end;
+                if (lift && !outgoing && v > 0 && v != deck.Roles.Melody && v != deck.Roles.Drums)
+                {
+                    for (int j = 1; j <= 4 && end + j * beat < 1; j++)
+                        if (deck.Mask(v, end + j * beat, beat) != 0) { resume = end + j * beat; break; }
+                }
+                double before = curve.At(deck.At(from - ramp)), after = curve.At(deck.At(resume));
+                if (!solo && !stop && resume == end && !Enumerable.Range(0, length)
                     .Any(k => curve.At(deck.At(from + (k + 0.5) * beat)) > 0.12)) continue;
                 curve.Points.RemoveAll(p => p.Dj == side && p.At >= deck.At(from - ramp) - 1e-8 &&
-                    p.At <= deck.At(end) + 1e-8);
-                phrase.Line(curve, (from - ramp, before), (from, 0), (end - ramp, 0), (end, after));
+                    p.At <= deck.At(resume) + 1e-8);
+                phrase.Line(curve, (from - ramp, before), (from, 0), (resume - ramp, 0), (resume, after));
                 changed = true;
             }
         }

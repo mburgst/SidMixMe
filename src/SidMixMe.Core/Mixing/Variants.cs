@@ -77,6 +77,7 @@ public sealed partial class Mix
         Version = Version, Gain = Gain, Options = Options, QuickMix = QuickMix,
         AppliedSetlist = AppliedSetlist is { } applied ? applied with { Choices = new(applied.Choices) } : null,
         ReviewedTransitions = ReviewedTransitions is null ? null : new(ReviewedTransitions),
+        ReviewedAudio = ReviewedAudio is null ? null : new(ReviewedAudio),
         Clips = [.. Clips.Select(c => preview && c.Sample == null ? c : c.Copy())],
         SetlistName = SetlistName, Setlist = preview ? Setlist : [.. Setlist.Select(c => c.Copy())],
         Markers = [.. Markers], Range = Range

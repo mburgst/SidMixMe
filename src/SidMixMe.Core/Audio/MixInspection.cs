@@ -24,6 +24,8 @@ internal sealed partial record MixInspection(MixPlan Plan, MasterReport Report, 
     internal Player.PreviewSlice Capture(MixRange range, CancellationToken token)
     {
         var window = ExportWindow.Of(Plan.Length, range);
+        if (window.Start < Reuse.PinnedFrame)
+            throw new ArgumentOutOfRangeException(nameof(range), "Choose a passage inside the inspected interval.");
         if (window.End - window.Start > 12L * Player.SampleRate)
             throw new ArgumentOutOfRangeException(nameof(range), "Choose a passage of at most 12 seconds.");
         var pcm = new float[(int)(window.End - window.Start) * 2];

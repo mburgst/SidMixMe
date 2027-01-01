@@ -7,7 +7,7 @@ internal sealed partial class ExportReuse
     // Prefix keys include signal order, ducking routes, EQ, source identities
     // and limiter lookahead. As soon as one key differs, later keys diverge
     // too. Seek the last compatible block, never an approximate cue time.
-    internal static long SharePrefix(ExportReuse[] copies, MixPlan first, long until,
+    internal static long SharePrefix(ExportReuse[] copies, MixPlan[] plans, long until,
         Action<double>? progress, CancellationToken token)
     {
         if (copies.Length < 2 || copies.Any(c => c._ordinals.Count != c._ids.Length)) return 0;
@@ -23,21 +23,35 @@ internal sealed partial class ExportReuse
         }
         long split = lo * block;
         if (split == 0) return 0;
+        // A sparse take may already start *after* the common part. Only
+        // render from a take which still has the required voices in memory.
+        int source = Array.FindIndex(copies, c => c.PinnedFrame < split);
+        if (source < 0) return split;
+        origin = copies[source];
         var renderer = new MixRenderer(Player.SampleRate);
         long begin = origin.Resume(split, ref renderer);
-        if (begin == split) return split;
         var buffer = new float[block * 2];
+        long nextYield = 0;
         for (long at = begin; at < split; at += block)
         {
             token.ThrowIfCancellationRequested();
-            renderer.Render(first, at, buffer);
+            origin.Budget.YieldForPlayback(token, ref nextYield);
+            // Save only completed blocks, at the same bounded interval as
+            // exports. A cancelled comparison can reuse them after restart.
+            origin.Remember(at, split, renderer);
+            renderer.Render(plans[source], at, buffer);
             renderer.TakeMinimumGain();
             if ((at - begin) % (32 * block) == 0)
                 progress?.Invoke((double)(at - begin) / (split - begin));
         }
-        // The usual cache verifies the key again per destination and maps
-        // mixer state by ordinal. Unsupported states fall back to replay.
+        // Retain a private copy for sparse takes even if the bounded cache
+        // is cleared between preparation, measurement and listening.
         origin.Remember(split, split, renderer);
+        string identity = origin.PointKey(split);
+        if (MixerPointCache.Encode(renderer, identity, origin._ordinals) is { } data)
+            foreach (var copy in copies)
+                if (copy.PinnedFrame < split && copy.PointKey(split) == identity)
+                    copy._anchor = (split, data);
         return split;
     }
 }
@@ -91,17 +105,24 @@ public static partial class MixExport
         Dictionary<string, string> sources = [];
         bool[]? Identify(string?[] arrangements)
         {
+            var selectedVoices = new bool[arrangements.Length];
             int offset = 0;
             for (int i = 0; i < clips.Length; i++)
             {
+                token.ThrowIfCancellationRequested();
                 var mix = variants[i].Mix;
                 bool solo = mix.Clips.Any(c => c.Solo);
                 keys[i] = new ExportReuse(stems, mix.Gain,
                     [.. clips[i].Index().Where(p => !p.Item.Mute && (!solo || p.Item.Solo))
                         .Select(p => (p.Item, arrangements[offset + p.Index]))], sources);
+                // Verify all inputs and the exact signal history, including
+                // earlier audio. Only the PCM requests can be skipped.
+                var window = ExportWindow.Of(AutoMix.Duration(mix.Clips), variants[i].Range);
+                long start = keys[i].Pin(window.Start);
+                SelectAfter(clips[i], solo, start, selectedVoices.AsSpan(offset, clips[i].Length));
                 offset += clips[i].Length;
             }
-            return null;
+            return selectedVoices;
         }
         // One verification per distinct SID, one render per distinct
         // arrangement, including when several drafts use the same file.
@@ -121,7 +142,7 @@ public static partial class MixExport
             sound += required.Length;
             before = Math.Min(before, ExportWindow.Of(plans[i].Length, variants[i].Range).Start);
         }
-        ExportReuse.SharePrefix(keys, plans[0], before, p => progress?.Invoke("Preparing common audio", 0.30 + 0.30 * p), token);
+        ExportReuse.SharePrefix(keys, plans, before, p => progress?.Invoke("Preparing common audio", 0.30 + 0.30 * p), token);
         var results = new MixInspection[variants.Count];
         // Deliver the selected draft first, then the current take and the
         // remaining alternatives. Keep result indexes stable for A/B switching.

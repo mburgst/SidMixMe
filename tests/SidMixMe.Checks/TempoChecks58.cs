@@ -5,6 +5,54 @@ internal static class TempoChecks58
     public static void Run(Action<string, bool> check)
     {
         static Clip Tune(double bpm, double start = 0) => new() { Bpm = bpm, Start = start, Length = 120, Out = 120 };
+        var outgoing = Tune(94);
+        var incoming = Tune(120, 120);
+        var band = TempoMatch.Between(outgoing, incoming, 10)!.Value;
+        var speeds = band.Speeds();
+        check("94 and 120 BPM have a 4.6 BPM gap with 10 percent limits",
+            !band.Shared && Math.Abs(band.High - 103.4) < 1e-8 && Math.Abs(band.Low - 108) < 1e-8 &&
+            Math.Abs(speeds.Exit - 1.10) < 1e-8 && Math.Abs(speeds.Entry - 0.90) < 1e-8);
+        check("the assistant compares half time and double time on the same axis",
+            TempoMatch.Between(Tune(72), Tune(144), 10) is { Shared: true, Multiplier: 0.5 });
+        var staged = new TransitionSettings(4, TransitionShape.Smooth, TransitionTempo.Staged, false);
+        var handover = new Mix { Clips = [outgoing, incoming] };
+        var cap = new BlendOptions(4, MaxTempoPercent: 10);
+        check("staged tempo enters and leaves a short aligned overlap at the nearest allowed rates",
+            Blend.Edit(handover, outgoing, incoming, staged, cap) != null &&
+            outgoing.FadeOut is { Tempo: not null } ending && incoming.FadeIn is { Tempo: not null } beginning &&
+            Math.Abs(outgoing.Tempo.At(ending.From) - 1.10) < 1e-8 &&
+            Math.Abs(incoming.Tempo.At(beginning.To) - 0.90) < 1e-8 &&
+            incoming.Tempo.At(incoming.Out) == 1 && outgoing.Tempo.At(0) == 1 &&
+            Blend.Transitions(handover).Single().Kind == TransitionKind.Faded);
+        var reopened = Mix.FromJson(handover.ToJson());
+        check("staged handovers survive save and remain reversible",
+            reopened.Clips[1].Transition == staged &&
+            Blend.Edit(reopened, reopened.Clips[0], reopened.Clips[1], staged with { Tempo = TransitionTempo.Keep }, cap) != null &&
+            reopened.Clips.All(c => c.Tempo.IsEmpty));
+        outgoing = Tune(94);
+        incoming = Tune(120, 120);
+        outgoing.ProtectTempo = true;
+        incoming.Directional = new(3, 5);
+        var safe = new Mix { Clips = [outgoing, incoming] };
+        check("protected and directional tempo policies constrain each side separately",
+            Blend.Edit(safe, outgoing, incoming, staged, cap) != null && !outgoing.ChangesTempo &&
+            Math.Abs(incoming.Tempo.At(incoming.In) - 0.97) < 1e-8);
+        incoming.LockTransition = true;
+        string frozen = safe.ToJson();
+        check("a protected pair cannot be replaced with a tempo alternative",
+            Blend.Edit(safe, outgoing, incoming, staged with { Bars = 1 }, cap) == null && safe.ToJson() == frozen);
+        outgoing = Tune(94);
+        incoming = Tune(120, 120);
+        incoming.Tempo.Add(1, 0.98);
+        incoming.Tempo.Add(6, 1);
+        var points = incoming.Tempo.Points.ToArray();
+        check("staged tempo preserves a manually drawn entry",
+            Blend.Edit(new Mix { Clips = [outgoing, incoming] }, outgoing, incoming, staged, cap) != null &&
+            incoming.Tempo.Points.SequenceEqual(points));
+        var row = SetlistChoice.Of(incoming);
+        incoming.Transition = null;
+        check("a setlist handover policy changes the update identity", SetlistChoice.Of(incoming) != row);
+
         var a = Tune(94);
         var b = Tune(120, 120);
         var mix = new Mix { Clips = [a, b] };

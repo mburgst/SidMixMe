@@ -37,6 +37,8 @@ internal sealed partial class ExportReuse
     }
 
     private readonly History _history;
+    internal RenderBudget Budget { get; }
+    internal long PinnedFrame => _anchor?.Frame ?? 0;
     private readonly (long First, string Key)[] _prefixes;
     private readonly string _empty;
     private readonly string _machine;
@@ -54,6 +56,7 @@ internal sealed partial class ExportReuse
         IReadOnlyDictionary<string, string> verified)
     {
         _history = Histories.GetValue(stems, static _ => new History());
+        Budget = stems.Budget;
         _machine = stems.MachineId;
         _ids = [.. inputs.Select(p => p.Clip.Id)];
         for (int j = 0; j < _ids.Length; j++) _ordinals.TryAdd(_ids[j], j);

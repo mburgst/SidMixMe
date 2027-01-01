@@ -77,9 +77,10 @@ internal sealed partial class MainWindow
         var source = _document.Mix;
         long revision = _document.Revision;
         if (Positions(ids) is not { } positions) { Say("Choose part of the setlist to move."); return; }
-        var dialog = PanelWindow("Preview move", 692);
+        var dialog = PanelWindow("Preview move", 756);
         using var session = new DraftLoop(_document);
-        var list = new ListBox { Name = "MoveSlots", Height = 156 };
+        var compare = new PreviewSwitch(session);
+        var list = new ListBox { Name = "MoveSlots", Height = 115 };
         var best = new Button { Content = "Best position", IsEnabled = positions.Best >= 0 };
         var enter = new Button { Content = "Hear entry", IsEnabled = false };
         var leave = new Button { Content = "Hear exit", IsEnabled = false };
@@ -123,12 +124,80 @@ internal sealed partial class MainWindow
             label.Foreground = result == null ? RatingColours[1] : PositionColour(result.Score);
             ToolTip.SetTip(label, label.Text);
         }
+        static StackPanel Row(params Control[] controls)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            foreach (var item in controls) row.Children.Add(item);
+            return row;
+        }
+        var keepA = new Button { Content = "Set A", IsEnabled = false };
+        var keepB = new Button { Content = "Set B", IsEnabled = false };
+        var takes = new (SetlistPlacement.Slot Slot, SetlistPlacement.Trial Trial)?[2];
+        void ApplyPosition(int index)
+        {
+            if (!Valid()) { status.Text = "Project changed. Reopen this preview."; return; }
+            if (index < 0 || positions.Slots[index].Current) return;
+            session.Stop();
+            DropBlock(ids, positions.Boundary(index));
+            dialog.Close();
+        }
+        void ComparePosition(int side, bool outgoing)
+        {
+            if (!Valid()) { status.Text = "Project changed. Reopen this preview."; return; }
+            PreviewSwitch.Region? Region(int which)
+            {
+                if (takes[which] is not { Trial: var trial } || (outgoing ? trial.Exit : trial.Entry) is not { } target) return null;
+                var (from, to) = PreviewRange(target);
+                return new(trial.Mix, from, to, target);
+            }
+            compare.Play(side == 1, Region(0), Region(1));
+        }
+        Control Choice(int i, string letter, Button keep)
+        {
+            var title = Text($"{letter}   ·   Select a gap and press Set {letter}", Colours.Accent);
+            title.Name = "MoveChoice" + letter;
+            var incoming = Text("In   ·   —");
+            var outgoing = Text("Out   ·   —");
+            var playIn = new Button { Content = $"{letter} in", IsEnabled = false };
+            var playOut = new Button { Content = $"{letter} out", IsEnabled = false };
+            var use = new Button { Content = $"Use {letter}", IsEnabled = false };
+            playIn.Click += (_, _) => ComparePosition(i, false);
+            playOut.Click += (_, _) => ComparePosition(i, true);
+            use.Click += (_, _) => { if (takes[i] is { } choice) ApplyPosition(choice.Slot.Index); };
+            keep.Click += (_, _) =>
+            {
+                if (!Valid() || ready == null || list.SelectedItem is not SetlistPlacement.Slot slot) return;
+                session.Stop();
+                takes[i] = (slot, ready);
+                title.Text = $"{letter}  ·  #{slot.Index + 1}  ·  {MoveTime(ready.Seconds, positions.Baseline)}" +
+                    (slot.Current ? "  ·  Current" : !slot.Eligible ? "  ·  Manual" : "");
+                ToolTip.SetTip(title, slot.Eligible ? title.Text : "Manual move changes a pinned or protected row on the setlist.");
+                void Fill(TextBlock line, bool exitSide, SetlistPlacement.Trial trial)
+                {
+                    var (left, right, score) = trial.Edge(exitSide);
+                    line.Text = trial.Summary(exitSide);
+                    line.Foreground = score == null ? RatingColours[1] : PositionColour(score.Score);
+                    ToolTip.SetTip(line, score == null ? line.Text : $"{left?.Title} → {right?.Title} · {score.Reason}");
+                }
+                Fill(incoming, false, ready);
+                Fill(outgoing, true, ready);
+                playIn.IsEnabled = ready.Entry != null;
+                playOut.IsEnabled = ready.Exit != null;
+                use.IsEnabled = !slot.Current;
+            };
+            return new StackPanel { Spacing = 3, Children = { title, incoming, outgoing, Row(playIn, playOut, use) } };
+        }
+        var choices = new Grid { ColumnDefinitions = new("*,*"), ColumnSpacing = 12 };
+        choices.Children.Add(Choice(0, "A", keepA));
+        var secondChoice = Choice(1, "B", keepB);
+        Grid.SetColumn(secondChoice, 1);
+        choices.Children.Add(secondChoice);
         async void Select()
         {
             active?.Cancel();
             session.Stop();
             ready = null;
-            move.IsEnabled = enter.IsEnabled = leave.IsEnabled = false;
+            keepA.IsEnabled = keepB.IsEnabled = move.IsEnabled = enter.IsEnabled = leave.IsEnabled = false;
             if (list.SelectedItem is not SetlistPlacement.Slot slot) return;
             entry.Text = exit.Text = "";
             status.Text = slot.Eligible ? "Move updates only the setlist." : "Manual move · a pinned or protected row changes position. The timeline stays as it is.";
@@ -141,7 +210,9 @@ internal sealed partial class MainWindow
                 var trial = await Task.Run(() => positions.Preview(slot.Index, token), token);
                 if (token.IsCancellationRequested) return;
                 if (!Valid()) { status.Text = "Project changed. Reopen this preview."; return; }
+                trial.Mix.Gain = source.Gain;
                 ready = trial;
+                keepA.IsEnabled = keepB.IsEnabled = true;
                 totals.Text = $"Automatic mix   ·   {TimelineView.Clock(positions.Baseline, true)} → {MoveTime(trial.Seconds, positions.Baseline)}";
                 Side(entry, "Entry", positions.Before(slot.Index), positions.First, trial.In);
                 Side(exit, "Exit", positions.Last, positions.After(slot.Index), trial.Out);
@@ -164,22 +235,19 @@ internal sealed partial class MainWindow
         leave.Click += (_, _) => Hear(ready?.Exit);
         stop.Click += (_, _) => session.Stop();
         best.Click += (_, _) => { list.SelectedIndex = positions.Best; list.ScrollIntoView(list.SelectedIndex); };
-        move.Click += (_, _) =>
+        move.Click += (_, _) => { if (ready != null) ApplyPosition(list.SelectedIndex); };
+        dialog.Content = new ScrollViewer
         {
-            if (!Valid() || ready == null || list.SelectedIndex < 0) return;
-            session.Stop();
-            DropBlock(ids, positions.Boundary(list.SelectedIndex));
-            dialog.Close();
-        };
-        dialog.Content = new StackPanel
-        {
-            Margin = new Thickness(14), Spacing = 7, Children =
+            Content = new StackPanel
             {
-                Text(positions.Count == 1 ? positions.First.Title : $"{positions.Count} tunes   ·   {positions.First.Title} … {positions.Last.Title}"),
-                Text("Choose a gap. Quick ratings use tempo, key and level. The selected position uses the full plan.", Colours.Soft),
-                list, totals, entry, exit,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { best, enter, leave, stop } },
-                status, DialogButtons(dialog, "Cancel", move)
+                Margin = new Thickness(14), Spacing = 6, Children =
+                {
+                    Text(positions.Count == 1 ? positions.First.Title : $"{positions.Count} tunes   ·   {positions.First.Title} … {positions.Last.Title}"),
+                    Text("Choose a gap. Set A and B to compare two plans. Move uses the highlighted row.", Colours.Soft),
+                    list, totals, entry, exit,
+                    Row(best, enter, leave, keepA, keepB),
+                    choices, Row(stop, compare.Controls), status, DialogButtons(dialog, "Cancel", move)
+                }
             }
         };
         int initial = boundary.HasValue ? positions.AtBoundary(boundary.Value) : Math.Max(0, positions.Best);

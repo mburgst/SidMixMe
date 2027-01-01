@@ -370,7 +370,10 @@ internal sealed partial class MainWindow
         {
             if (draft == null || !Valid()) return;
             session.Stop();
-            ShowDjContext(dialog, source, pair.To, choices, selected);
+            ShowDjContext(dialog, source, pair.To, choices, selected, index =>
+            {
+                if (Valid() && index < choices.Count) SelectTake(index);
+            });
         };
         graph.Picked = track => voice.SelectedIndex = parts.FindIndex(p => !p.Incoming && p.Track == track);
         graph.Changed = Edited;

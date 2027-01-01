@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Audio;
@@ -33,6 +34,8 @@ internal sealed record IssueTrial(IssueTarget Target, double AdjustmentDb, MixRa
     MixInspection Muted, MixInspection Proposal, double Before, double Without, double After, LevelCut? Cut,
     bool Safe, int Attempts)
 {
+    internal bool Cached { get; init; }
+    internal long SharedFrames { get; init; }
     internal bool Local => Cut.HasValue;
     internal bool Improved => Safe && Before > 0 && (After == 0 || After < Before - 0.01);
     // The analysis always covers the complete warning and neighbours.
@@ -53,8 +56,19 @@ internal sealed record IssueTrial(IssueTarget Target, double AdjustmentDb, MixRa
     }
 }
 
+internal sealed partial class ExportReuse
+{
+    internal string TrialKey(long end) => PointKey(end);
+}
+
 internal sealed partial record MixInspection
 {
+    // Keep reports only. A revisit gets fresh source verification and new
+    // audition plans, never a set of retained PCM buffers from a prior job.
+    private sealed record Answer(string Identity, MasterIssue Issue, IssueTarget Target, LevelCut? Cut,
+        MixRange Range, double Db, int Attempts, MasterReport Original, MasterReport Muted, MasterReport Proposal);
+    private static readonly ConditionalWeakTable<MixInspection, List<Answer>> RecentTrials = new();
+
     internal IssueTarget[] Targets(Mix mix, MasterIssue issue)
     {
         var locked = Blend.Protected(mix);
@@ -122,14 +136,15 @@ internal sealed partial record MixInspection
     }
 
     internal Task<IssueTrial> Test(Mix source, MasterIssue issue, IssueTarget target, StemService stems,
-        CancellationToken token, bool local = false, IProgress<double>? progress = null) => Task.Run(async () =>
+        CancellationToken token, bool local = false, IProgress<double>? progress = null,
+        bool optimize = true) => Task.Run(async () =>
     {
         // Include the longest echo tail, the beginning of a level change
         // and the rolling detectors before and after the entire warning.
         double from = Math.Max(0, Math.Floor((issue.At - 3) * 10) / 10);
         var range = new MixRange(from, Math.Min(Plan.Length, issue.At + issue.Duration + 3));
         LevelCut? cut = local ? LocalCut(issue, target) : null;
-        var mix = new Mix { Clips = [.. source.Clips.Select(c => c.Copy())], Gain = source.Gain };
+        var mix = new Mix { Clips = [.. source.Clips], Gain = source.Gain };
         int index = mix.Clips.FindIndex(c => c.Id == target.ClipId);
         var saved = mix.Clips[index];
 
@@ -142,47 +157,90 @@ internal sealed partial record MixInspection
         var sounds = await stems.FinalSounds([.. slots.Select(i => mix.Clips[i])], null, token,
             ids => sources = ids).ConfigureAwait(false);
         bool solo = mix.Clips.Any(c => c.Solo);
-        long anchor = ExportWindow.Of(Plan.Length, range).Start;
-        MixInspection Probe(double? db, MixInspection? original = null)
+        var window = ExportWindow.Of(Plan.Length, range);
+        var prefix = optimize && local ? new LevelTrialPrefix(window.Start, issue.At - 0.12) : null;
+        MixPlan Build(double? db)
         {
             token.ThrowIfCancellationRequested();
-            mix.Clips[index] = saved.Copy();
+            // The input is a private snapshot. Only the target needs a new
+            // settings copy. MixPlan builds its own envelopes for ducking.
+            mix.Clips[index] = db == 0 ? saved : saved.Copy();
             if (db != 0) target.Change(mix, db.HasValue ? Math.Pow(10, db.Value / 20) : null, cut);
-            var reuse = new ExportReuse(stems, mix.Gain,
-                [.. slots.Index().Select(p => (Clip: mix.Clips[p.Item], sounds[p.Index].ArrangedKey))
-                    .Where(p => !p.Clip.Mute && (!solo || p.Clip.Solo))], sources);
             int next = 0;
-            var plan = MixPlan.Create(mix, c => next < slots.Length && mix.Clips[slots[next]] == c
+            return MixPlan.Create(mix, c => next < slots.Length && mix.Clips[slots[next]] == c
                 ? sounds[next++] : new ClipSound(null, true, true, 1, null));
-            if (local && original != null) reuse.SeedLevelTrial(original.Reuse, anchor);
-            var report = MasterCheck.Measure(plan, null, token, range, reuse, store: db == 0);
+        }
+        ExportReuse Inputs() => new(stems, mix.Gain,
+            [.. slots.Index().Select(p => (Clip: mix.Clips[p.Item], sounds[p.Index].ArrangedKey))
+                .Where(p => !p.Clip.Mute && (!solo || p.Clip.Solo))], sources);
+        var input = Inputs();
+        string identity = input.TrialKey(window.RenderEnd(Plan.Length));
+        var answers = RecentTrials.GetOrCreateValue(this);
+        Answer? cached = null;
+        if (optimize)
+            lock (answers) cached = answers.Find(a => a.Identity == identity && a.Issue == issue &&
+                a.Target == target && a.Cut == cut && a.Range == range);
+        MixInspection Probe(double? db, MixInspection? original = null, MasterReport? known = null)
+        {
+            var plan = Build(db);
+            var reuse = db == 0 ? input : Inputs();
+            if (local && original != null) reuse.SeedLevelTrial(original.Reuse, window.Start);
+            var report = known ?? MasterCheck.Measure(plan, null, token, range, reuse, store: db == 0,
+                trial: db == 0 ? prefix : null);
             return new(plan, report, reuse);
         }
-        double Severity(MixInspection result) => result.Report.Issues.Where(i => i.Kind == issue.Kind &&
+        double Severity(MasterReport result) => result.Issues.Where(i => i.Kind == issue.Kind &&
                 i.At <= issue.At + Math.Max(issue.Duration, 0.25) && i.At + i.Duration >= issue.At - 0.25)
             .Select(Weight).DefaultIfEmpty().Max();
 
-        var current = Probe(0);
-        var muted = Probe(null);
-        double before = Severity(current);
-        double without = Severity(muted);
-        // Cancellation, ducking and phase changes can be non-monotonic.
-        // Try in ascending order, so no smaller effective cut is skipped.
+        var current = Probe(0, known: cached?.Original);
+        var muted = Probe(null, known: cached?.Muted);
+        double before = Severity(current.Report), without = Severity(muted.Report);
+        IssueTrial Result(double db, MixInspection proposal, int attempts) =>
+            new(target, db, range, current, muted, proposal, before, without, Severity(proposal.Report),
+                cut, NoNewWarnings(current.Report, proposal.Report), attempts);
+        if (cached != null)
+            return Result(cached.Db, Probe(cached.Db, current, cached.Proposal), cached.Attempts) with { Cached = true };
+
+        // Local cuts never change the sample routing or the ducked host.
+        // Use a private scratch plan and publish only a freshly built winner.
+        // Whole-clip gain can affect the host, so those trials rebuild it.
+        var scratch = prefix is { Ready: true } ? Build(-0.5) : null;
+        var envelope = scratch?.Clips.Single(p => p.Clip.Id == target.ClipId).Clip.LevelCuts;
         IssueTrial? best = null;
         int tried = 0;
+        // Phase cancellation and ducking need not be monotonic. Evaluate
+        // every smaller step before accepting a complete correction.
         for (int step = 1; step <= 48; step++)
         {
+            token.ThrowIfCancellationRequested();
             double db = -step * 0.5;
             progress?.Report(db);
-            var proposal = Probe(db, current);
-            double after = Severity(proposal);
-            var attempt = new IssueTrial(target, db, range, current, muted, proposal, before, without, after,
-                cut, NoNewWarnings(current.Report, proposal.Report), step);
+            MixInspection proposal;
+            if (scratch != null && envelope != null)
+            {
+                envelope[^1] = envelope[^1] with { Gain = Math.Pow(10, db / 20) };
+                var report = MasterCheck.Measure(scratch, null, token, range, input, store: false, trial: prefix);
+                proposal = current with { Report = report };
+            }
+            else proposal = Probe(db, current);
+            var attempt = Result(db, proposal, step);
             tried = step;
-            if (attempt.Improved && after == 0) return attempt;
-            if (best == null || attempt.Improved && (!best.Improved || after < best.After)) best = attempt;
-            if (before == 0 || issue.Kind == MasterProblem.Silence) break;
+            if (best == null || attempt.Improved && (!best.Improved || attempt.After < best.After)) best = attempt;
+            if (attempt.Improved && attempt.After == 0 || before == 0 || issue.Kind == MasterProblem.Silence) break;
         }
-        return best! with { Attempts = tried };
+        var winner = best! with { Attempts = tried, SharedFrames = prefix?.SharedFrames ?? 0 };
+        if (scratch != null) winner = winner with { Proposal = Probe(winner.AdjustmentDb, current, winner.Proposal.Report) };
+        token.ThrowIfCancellationRequested();
+        if (optimize && current.Report.Issues.Count + muted.Report.Issues.Count + winner.Proposal.Report.Issues.Count <= 1024)
+        {
+            lock (answers)
+            {
+                if (answers.Count >= 4) answers.RemoveAt(0);
+                answers.Add(new(identity, issue, target, cut, range, winner.AdjustmentDb, tried,
+                    current.Report, muted.Report, winner.Proposal.Report));
+            }
+        }
+        return winner;
     }, token);
 }

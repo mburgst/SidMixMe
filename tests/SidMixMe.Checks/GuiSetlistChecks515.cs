@@ -23,7 +23,20 @@ internal static partial class GuiChecks
         Check("the insertion scores and controls stay inside the compact dialog",
             Inside(slots, move) && Inside(Action("Best position"), move) && Inside(Action("Cancel"), move));
         Picture("518-move", move);
-        Activate(move, "Move");
+        Activate(move, "Set A");
+        slots.SelectedIndex = 0;
+        Check("a second trial keeps both sides of A while slot B is being prepared",
+            WaitFor(() => Action("Set B").IsEnabled, 35) && Action("A in").IsEnabled && Action("A out").IsEnabled);
+        Activate(move, "Set B");
+        Wait(0.1);
+        Check("two positions show independent entry and exit controls with a single-step choice",
+            !Action("B in").IsEnabled && Action("B out").IsEnabled && Inside(Action("Use A"), move) &&
+            Inside(Action("Use B"), move) && Inside(Action("Move"), move) &&
+            move.GetVisualDescendants().OfType<TextBlock>().Count(c => c.Text?.Contains(" BPM   ·   ") == true) >= 3 &&
+            doc.Snapshot == snapshot);
+        CheckPreview513(move);
+        Picture("519-positions", move);
+        Activate(move, "Use A");
         Wait(0.1);
         Check("apply moves the selected occurrence exactly once", doc.History.Past == start + 1 &&
             doc.Mix.Setlist.Select(c => c.Id).SequenceEqual([ids[0], ids[2], ids[1]]));

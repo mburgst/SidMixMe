@@ -30,6 +30,7 @@ internal sealed partial class MainWindow
         }
 
         internal string? Hearing => _pass?.Audible as string;
+        internal bool FinishedPass => _pass?.Wrapped == true;
 
         internal bool CanContinue()
         {
@@ -51,7 +52,7 @@ internal sealed partial class MainWindow
             _stop.IsEnabled = true;
         }
 
-        public async void Hear(MixInspection result, double from, double to, ComparePoint? cue = null, string? label = null)
+        public async void Hear(MixInspection result, double from, double to, ComparePoint? cue = null, string? label = null, double gain = 1)
         {
             if (cue.HasValue && _output == _document.Monitor) _active?.Cancel();
             else Stop();
@@ -63,6 +64,10 @@ internal sealed partial class MainWindow
             try
             {
                 var clip = await Task.Run(() => result.Capture(new(from, to), work.Token), work.Token);
+                // Capture allocates a private PCM slice. Level matching is strictly
+                // for this preview and never changes the render or report.
+                if (gain != 1 && clip.Captured is { } pcm)
+                    for (int i = 0; i < pcm.Length; i++) pcm[i] *= (float)gain;
                 if (work.IsCancellationRequested) return;
                 if (output != _document.Monitor)
                 {
@@ -83,7 +88,7 @@ internal sealed partial class MainWindow
             finally { if (_active == work) _active = null; }
         }
 
-        private void Stop()
+        internal void Stop()
         {
             _active?.Cancel();
             _output?.Stop();
@@ -96,7 +101,7 @@ internal sealed partial class MainWindow
     }
 
     internal async void ShowDjContext(Window owner, Mix mix, Clip target,
-        IReadOnlyList<DjAlternative>? drafts = null, int selected = 0)
+        IReadOnlyList<DjAlternative>? drafts = null, int selected = 0, Action<int>? useDraft = null)
     {
         var dialog = PanelWindow("Check in mix", 670);
         var versions = new List<(Mix Mix, Clip Target, string Label)> { (mix, target, "Current") };
@@ -119,6 +124,8 @@ internal sealed partial class MainWindow
         var stop = new Button { Content = "Stop", IsEnabled = false };
         var mono = new CheckBox { Content = "Mono", Name = "ContextMono" };
         var cancel = new Button { Content = "Cancel check", Name = "ContextCancel" };
+        var blind = new Button { Content = "Blind…", Name = "ContextBlind", IsEnabled = false, IsVisible = switches.IsVisible };
+        ToolTip.SetTip(blind, "Compare completed measurements anonymously. Wait for more takes for a wider choice.");
         ToolTip.SetTip(cancel, "Stop measuring. Finished takes and the current preview remain available.");
         using var source = new CancellationTokenSource();
         var token = source.Token;
@@ -131,7 +138,7 @@ internal sealed partial class MainWindow
             Margin = new Thickness(16), Spacing = 8, Children =
             {
                 header, switches, summary, progress, list, layers,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { hear, stop, mono, cancel } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { hear, stop, mono, cancel, blind } },
                 new TextBlock { Text = "Includes layers, ducking, effects, gain and limiting. Preview mutes are excluded. Switch takes to hear the same beat.",
                     FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
                 DialogButtons(dialog, "Close")
@@ -141,6 +148,7 @@ internal sealed partial class MainWindow
         var shown = dialog.ShowDialog(owner);
         using var early = CancellationTokenSource.CreateLinkedTokenSource(token);
         bool finished = false;
+        var results = new MixInspection?[versions.Count];
         try
         {
             var reporter = new Progress<(string Text, double Value)>(p =>
@@ -155,7 +163,20 @@ internal sealed partial class MainWindow
                 return new MixExport.Passage(new Mix { Clips = [.. v.Mix.Clips.Select(c => c.Copy())], Gain = v.Mix.Gain },
                     new(range.From, range.To));
             }).ToArray();
-            var results = new MixInspection?[versions.Count];
+            blind.Click += async (_, _) =>
+            {
+                loop.Stop();
+                var ready = versions.Index().Where(p => results[p.Index] != null).Select(p =>
+                    new BlindTake(p.Index, p.Item.Label, p.Item.Target, results[p.Index]!, passages[p.Index].Range,
+                        p.Index == 0 ? null : drafts![p.Index - 1])).ToArray();
+                if (ready.Length < 2) return;
+                int? winner = await CompareBlind(dialog, ready);
+                if (winner is > 0 && dialog.IsVisible && useDraft != null)
+                {
+                    dialog.Close();
+                    useDraft(winner.Value - 1);
+                }
+            };
             var cues = versions.Select((v, i) => ComparePoint.For(v.Target, passages[i].Range.To)).ToArray();
             List<(double At, string Message)> points = [];
             bool filling = false;
@@ -268,6 +289,7 @@ internal sealed partial class MainWindow
             {
                 if (token.IsCancellationRequested || results[index] != null) return;
                 results[index] = inspection;
+                blind.IsEnabled = results.Count(r => r != null) > 1;
                 if (index == first)
                 {
                     early.Cancel();

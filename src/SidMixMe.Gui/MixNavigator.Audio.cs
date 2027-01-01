@@ -11,6 +11,7 @@ namespace SidMixMe.Gui;
 internal sealed partial class MixNavigator
 {
     internal event Action? RequestScan;
+    internal event Action? RequestAudioReview;
     internal event Action<MasterIssue>? LoopIssue;
     private static readonly IBrush[] Bands = [Brush.Parse("#FF646E"), Brush.Parse("#FFA840"),
         Brush.Parse("#BC93FF"), Brush.Parse("#54B0FF")];

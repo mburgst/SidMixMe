@@ -149,6 +149,49 @@ internal static partial class GuiChecks
             }
         }
         else Check("audio diagnosis fixture can be measured", false);
+        int past = document.History.Past;
+        document.Edit(() =>
+        {
+            document.Mix.Clips = [left.Copy(), right.Copy()];
+            document.Mix.Gain = 20;
+        });
+        _window.GuidedAudioCheck();
+        var guided = Dialog("Guided audio check");
+        var rows = Part<ListBox>(guided, "AudioWarnings");
+        var hide = Part<CheckBox>(guided, "AudioPending");
+        bool measured = WaitFor(() => rows.ItemCount > 0 && Part<Button>(guided, "AudioIntentional").IsEnabled, 60);
+        Check("guided warnings, playback and correction fit together at 960 x 600",
+            measured && Inside(rows, guided) && Inside(hide, guided) &&
+            guided.GetVisualDescendants().OfType<Button>().Where(b => b.Content is string)
+                .All(b => Inside(b, guided)));
+        if (measured)
+        {
+            int count = rows.ItemCount;
+            if (!_setlist && count > 1)
+            {
+                Activate(guided, "Play through");
+                Check("audio play through advances without confirming a warning",
+                    WaitFor(() => rows.SelectedIndex > 0, 60) && document.Mix.ReviewedAudio == null);
+                Activate(guided, "Stop");
+                rows.SelectedIndex = 0;
+            }
+            Activate(guided, "Intentional");
+            Check("intentional warnings are hidden in the pending list",
+                rows.ItemCount == count - 1 && document.Mix.ReviewedAudio?.Count == 1);
+            hide.IsChecked = false;
+            rows.SelectedIndex = 0;
+            Wait(0.1);
+            Picture("519-audio-review", guided);
+            Check("showing all warnings can reopen an intentional silence or jump",
+                rows.ItemCount == count && Part<Button>(guided, "AudioReopen").IsEnabled);
+            Activate(guided, "Reopen");
+            Check("reopening removes the saved decision", document.Mix.ReviewedAudio == null);
+            Activate(guided, "Mark checked");
+            Check("checked audio is remembered in the project", document.Mix.ReviewedAudio?.Count == 1);
+        }
+        Activate(guided, "Close");
+        document.JumpHistory(past - document.History.Past);
+        Check("the entire guided audio review can be undone", document.Snapshot == initial);
         _window.Width = current.Width;
         _window.Height = current.Height;
         Wait(0.15);

@@ -126,6 +126,7 @@ internal sealed partial class MainWindow
                         (apply.IsEnabled ? "  Listen before applying." : "  This source is locked.");
                 else if (result.Before > 0)
                     hint.Text = "No safe improvement found. Cuts that introduced or worsened other warnings were excluded.";
+                if (result.Cached) findings.Text += "  Reused verified test.";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { if (!token.IsCancellationRequested) findings.Text = ex.GetBaseException().Message; }
