@@ -50,7 +50,7 @@ internal static partial class GuiChecks
         {
             Activate(dialog, "Events…");
             Wait(0.15);
-            var events = dialog.OwnedWindows.Single(w => w.Title == "DJ events and ratings");
+            var events = dialog.OwnedWindows.Single(w => w.Title?.StartsWith("DJ events and ratings", StringComparison.Ordinal) == true);
             var list = events.GetVisualDescendants().OfType<ListBox>().Single(c => c.Name == "DjEvents");
             Check("the musical events and voice isolation controls fit and keep the original mix untouched",
                 list.ItemCount >= 3 && Inside(list, events) && events.GetVisualDescendants().OfType<Button>()
@@ -60,7 +60,7 @@ internal static partial class GuiChecks
             Wait(0.08);
             Activate(dialog, "Check in mix…");
             Wait(0.15);
-            var compare = dialog.OwnedWindows.Single(w => w.Title == "Check in mix");
+            var compare = dialog.OwnedWindows.Single(w => w.Title?.StartsWith("Check in mix", StringComparison.Ordinal) == true);
             var buttons = compare.GetVisualDescendants().OfType<Button>().Where(b => b.Name?.StartsWith("ContextTake") == true).ToArray();
             Check("the full-mix comparison fits the original and all three drafts at 960 x 600",
                 buttons.Length == 4 && buttons.All(b => Inside(b, compare)) && Inside(
@@ -106,7 +106,7 @@ internal static partial class GuiChecks
                 var unchanged = choice.Mix.ToJson();
                 Activate(dialog, "Re-evaluate");
                 Wait(0.15);
-                var scored = dialog.OwnedWindows.Single(w => w.Title == "DJ events and ratings");
+                var scored = dialog.OwnedWindows.Single(w => w.Title?.StartsWith("DJ events and ratings", StringComparison.Ordinal) == true);
                 var grades = scored.GetVisualDescendants().OfType<StackPanel>().Single(c => c.Name == "DjGrades");
                 Check("re-evaluation compares the actual manual take without regenerating the alternatives",
                     grades.Children.Count == 3 && Inside(grades, scored) && Part<TextBlock>("DjProof").Text?.Contains("Pattern fit") == true &&

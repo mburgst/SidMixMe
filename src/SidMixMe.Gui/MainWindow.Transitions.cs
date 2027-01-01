@@ -177,7 +177,8 @@ internal sealed partial class MainWindow
         var rows = new ListBox
         {
             Name = "TransitionEvents", Height = Math.Min(400, ClientSize.Height - 220),
-            ItemTemplate = new FuncDataTemplate<TransitionEvent>((item, _) => CreateRow(item!), false)
+            // Avalonia can clear a recycled container before assigning the next event.
+            ItemTemplate = new FuncDataTemplate<TransitionEvent>((item, _) => item == null ? new Border() : CreateRow(item), false)
         };
         ScrollViewer.SetHorizontalScrollBarVisibility(rows, ScrollBarVisibility.Disabled);
         void Fill()

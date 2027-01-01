@@ -163,7 +163,13 @@ internal static partial class GuiChecks
         // Fifty paths for the same synthetic tune share one rendered source.
         string[] paths = [.. Enumerable.Range(0, 50).Select(i => Path.Combine(_folder, $"dj-{i}.sid"))];
         foreach (string path in paths) File.Copy(file, path, true);
-        List<Clip> clips = [.. doc.Mix.Clips.Take(800)];
+        // The previous undo left 999 decks. Restore the full scale before
+        // adding 200 samples, including adjacent samples on the same host.
+        List<Clip> clips = [.. doc.Mix.Clips];
+        var last = Mix.NewEntry(clips[^1]);
+        last.Start = MixPlan.EndOf(clips[^1]);
+        clips.Add(last);
+        int decks = clips.Count;
         for (int i = 0; i < clips.Count; i++) clips[i].File = paths[i % paths.Length];
         for (int i = 0; i < 200; i++)
         {
@@ -185,27 +191,33 @@ internal static partial class GuiChecks
         var settled = MixPlan.FromSounds(doc.Mix, doc.Stems.Prepare(clips, preview: false, keep: true));
         double settle = Stopwatch.GetElapsedTime(through).TotalMilliseconds;
         Check("one source lookup per path across retention and final playback plan",
-            doc.Stems.LastSourceChecks == paths.Length && settled.Clips.Length == 1000);
-        if (settled.Clips.Length != 1000) return;
+            doc.Stems.LastSourceChecks == paths.Length && settled.Clips.Length == 1200);
+        if (settled.Clips.Length != 1200) return;
         var timeline = new TimelineView { Document = doc };
         var viewport = new Size(960, 400);
         timeline.Measure(viewport);
         timeline.Arrange(new Rect(viewport));
-        List<double> timings = [];
+        List<double> timings = [], voiceTimings = [];
+        timeline.SetMode(EditMode.Volume);
         bool found = true;
         for (int i = 0; i < 80; i++)
         {
-            int index = (i * 197) % 800;
+            int index = (i * 197) % decks;
             long started = Stopwatch.GetTimestamp();
             timeline.OffsetX = clips[index].Start;
             found &= timeline.ClipAt(new Point(42, TimelineView.RulerHeight + 10)) == clips[index];
             found &= timeline.ClipAt(new Point(43, TimelineView.RulerHeight + 12)) == clips[index];
             if (i >= 10) timings.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            long voiceStart = Stopwatch.GetTimestamp();
+            timeline.ChooseVoice(clips[index], 1);
+            if (i >= 10) voiceTimings.Add(Stopwatch.GetElapsedTime(voiceStart).TotalMilliseconds);
         }
         double hover = timings.Order().ElementAt(66);
-        Check($"timeline 1000 clips 200 samples scroll and hit-test p95 {hover:F2} ms", found && hover < 50);
+        double voice = voiceTimings.Order().ElementAt(66);
+        Check($"timeline 1000 decks plus 200 samples scroll and hit-test p95 {hover:F2} ms · voice command p95 {voice:F2} ms",
+            decks == 1000 && found && hover < 50 && voice < 50);
         timeline.Document = null;
-        var sample = clips[800];
+        var sample = clips[decks];
         string initial = doc.Snapshot;
         List<double> edits = [], undo = [];
         for (int i = 0; i < 45; i++)
@@ -218,7 +230,7 @@ internal static partial class GuiChecks
             undo.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         }
         double P95(List<double> data) => data.Skip(5).Order().ElementAt(37);
-        Console.WriteLine($"DJ history 1000 clips 200 samples 2 variants edit p95 {P95(edits):F2} ms undo p95 {P95(undo):F2} ms settle {settle:F1} ms sources {doc.Stems.LastSourceChecks}");
+        Console.WriteLine($"DJ history 1000 decks plus 200 samples 2 variants edit p95 {P95(edits):F2} ms undo p95 {P95(undo):F2} ms settle {settle:F1} ms sources {doc.Stems.LastSourceChecks}");
         Check("sample edit undo preserves the saved curves", initial == doc.Mix.ToJson());
         doc.Redo();
         var adjusted = doc.Player.Plan;
