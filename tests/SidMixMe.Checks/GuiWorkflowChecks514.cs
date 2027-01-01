@@ -89,19 +89,23 @@ internal static partial class GuiChecks
         for (int i = 0; i < 1000; i++)
             mix.Clips.Add(new Clip { File = file, Song = 1, Length = 6, Start = 6 * i, Out = 6, Bpm = 120,
                 Tracks = [new(), new(), new(), new()] });
-        // Use a real, fully rendered synthetic SID so that the playback plan
-        // contains all one thousand audible clips throughout the measurement.
-        var audio = doc.Stems.FinalSounds([mix.Clips[0]], null, default);
-        Check("rendered audio for the control benchmark", WaitFor(() => audio.IsCompleted, 60)
-            && audio.GetAwaiter().GetResult()[0] is { IsFinal: true, Sound: not null });
         mix.StoreVariant("A");
         mix.StoreVariant("B");
+        // Attach the project first. Otherwise a settle tick on the empty
+        // document may evict the freshly rendered audio before OpenLoaded.
         doc.OpenLoaded(mix, Path.Combine(_folder, "history-test.sidmix"));
+        var audio = doc.Stems.FinalSounds([mix.Clips[0]], null, default);
+        bool ready = WaitFor(() => audio.IsCompleted, 60) && audio.IsCompletedSuccessfully &&
+            audio.Result[0] is { IsFinal: true, Sound: not null };
+        Check("rendered audio for the control benchmark", ready);
+        if (!ready) return;
+        doc.Touch();
         string initial = doc.Snapshot;
         Clip clip = doc.Mix.Clips[15];
         var variant = doc.Mix.Variants![0];
         var originalPlan = doc.Player.Plan;
         Check("all 1000 clips are in the audible plan", originalPlan.Clips.Length == 1000);
+        if (originalPlan.Clips.Length != 1000) return;
         var edits = new List<double>();
         var moves = new List<double>();
         for (int i = 0; i < 45; i++)
@@ -126,7 +130,7 @@ internal static partial class GuiChecks
         doc.Redo();
         var changedPlan = doc.Player.Plan;
         Check("a control redo shares unchanged audio and leaves the previous plan immutable",
-            changedPlan.Clips[15].Clip.Gain == 0.3 && originalPlan.Clips[15].Clip.Gain != 0.3 &&
+            changedPlan.Clips.Length == 1000 && changedPlan.Clips[15].Clip.Gain == 0.3 && originalPlan.Clips[15].Clip.Gain != 0.3 &&
             ReferenceEquals(originalPlan.Index, changedPlan.Index) &&
             ReferenceEquals(originalPlan.Clips[14], changedPlan.Clips[14]) &&
             !ReferenceEquals(originalPlan.Clips[15], changedPlan.Clips[15]));
