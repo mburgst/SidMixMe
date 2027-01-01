@@ -43,9 +43,9 @@ internal sealed partial class MainWindow
         var dialog = PanelWindow("Find in setlist", 670);
         using var work = new CancellationTokenSource();
         var token = work.Token;
-        var query = new TextBox { Name = "FindEntry", PlaceholderText = "Title, composer, filename or #subtune", Width = 340 };
+        var query = new TextBox { Name = "FindEntry", PlaceholderText = "Title, composer, filename or #subtune", Width = 312 };
         var key = new TextBox { Name = "FindKey", PlaceholderText = "Key", Width = 76 };
-        TextBox Bpm(string label) => new() { PlaceholderText = label, Width = 74, MaxLength = 5 };
+        TextBox Bpm(string label) => new() { PlaceholderText = label, Width = 90, MaxLength = 5 };
         var min = Bpm("Min BPM");
         var max = Bpm("Max BPM");
         CheckBox Option(string label, string name) => new() { Content = label, Name = name };
@@ -105,7 +105,8 @@ internal sealed partial class MainWindow
                     if (!words.All(w => w.StartsWith('#') && int.TryParse(w.AsSpan(1), out var song) ?
                         song == c.Song : search.Contains(w, StringComparison.OrdinalIgnoreCase))) continue;
                     string tempo = c.Bpm is { } bpm ? $"{bpm:0.#} BPM" : "—";
-                    rows.Add(new(c.Id, $"{index + 1}.   {c.Title}   #{c.Song}   ·   {c.Author}   ·   {tempo}  {c.Key}",
+                    string author = string.IsNullOrWhiteSpace(c.Author) ? "" : $"   ·   {c.Author}";
+                    rows.Add(new(c.Id, $"{index + 1}.   {c.Title}   #{c.Song}{author}   ·   {tempo}  {c.Key}",
                         $"{(warning ? "Warning · " : "")}{(duplicates?.Contains(c.Id) == true ? "Repeated · " : "")}{c.File}"));
                 }
             hits.ItemsSource = rows;

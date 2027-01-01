@@ -586,6 +586,7 @@ internal sealed partial class MixDocument : IDisposable
             if (before == (current.Bpm, current.FirstBeat, current.Key, current.Tuning)) return;
             InvalidateState();
             if (clean) Saved(Snapshot);
+            else _saveNumber++; // An old control inverse cannot undo a new grid or key.
             if (Mix.Clips.Contains(current) && !_settle.IsEnabled) _settle.Start();
         }
         try
@@ -1023,6 +1024,7 @@ internal sealed partial class MixDocument : IDisposable
         _revision++;
         if (saved)
             Saved(Mix.ToJson());
+        else _saveNumber++;
         RestoreAnalysis();
         Touch();
         ReportMissing();

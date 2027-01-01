@@ -83,12 +83,18 @@ internal sealed partial class MixDocument
             History.Record(previous, _action);
             // Returning all controls to their saved positions clears the star
             // even when a user moves a fader back manually rather than using Undo.
-            if (!previous.WasDirty || _originals.Count != 0)
+            if (previous.SavedAt != _saveNumber) _localDirty = null;
+            else if (!previous.WasDirty || _originals.Count != 0)
             {
                 string key = previous.Id == null ? "master" : "clip:" + previous.Id;
                 _originals.TryAdd(key, previous.Payload);
                 if (current.AsSpan().SequenceEqual(_originals[key])) _originals.Remove(key);
                 _localDirty = _originals.Count != 0;
+                // A long session can touch more clips than the undo stack retains.
+                // Discard the optional shortcuts rather than pinning those buffers.
+                if (_originals.Count > EditHistory.Limit ||
+                    _originals.Values.Sum(data => data.LongLength) > 8 * 1024 * 1024)
+                    _originals.Clear();
             }
             else _localDirty = true;
         }

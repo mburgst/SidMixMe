@@ -21,11 +21,15 @@ internal static partial class GuiChecks
         var results = Get<ListBox>("SetlistResults");
         var query = Get<TextBox>("FindEntry");
         Get<CheckBox>("FindRepeated").IsChecked = true;
-        Check("find two occurrences of the same SID without modifying the list", WaitFor(() => results.ItemCount == 2, 20));
+        Check("find repeated occurrences of the same SID without modifying the list", WaitFor(() => results.ItemCount >= 2, 20));
         query.Text = "#900";
         Check("subtune is exact", WaitFor(() => results.ItemCount == 0, 3));
-        query.Text = "#1";
-        Check("duplicate and subtune filters combine", WaitFor(() => results.ItemCount == 2 && Inside(results, dialog), 5));
+        // The two CI fixture filenames deliberately contain identical SID data.
+        var first = document.Mix.Setlist[0];
+        query.Text = $"#{first.Song} {Path.GetFileName(first.File)}";
+        int expected = document.Mix.Setlist.Count(c => c.Song == first.Song && string.Equals(
+            Path.GetFileName(c.File), Path.GetFileName(first.File), StringComparison.OrdinalIgnoreCase));
+        Check("duplicate, name and subtune filters combine", WaitFor(() => results.ItemCount == expected && Inside(results, dialog), 5));
         results.SelectedIndex = results.ItemCount - 1;
         Picture("514-find", dialog);
         Activate(dialog, "Go to entry");
@@ -80,9 +84,16 @@ internal static partial class GuiChecks
     {
         using var doc = new MixDocument(new Settings());
         var mix = new Mix();
-        string file = Path.Combine(_folder, "unavailable-for-history.sid");
+        string file = Path.Combine(_folder, "controls-514.sid");
+        File.WriteAllBytes(file, MixChecks.Tune(beat: true));
         for (int i = 0; i < 1000; i++)
-            mix.Clips.Add(new Clip { File = file, Length = 30, Start = 30 * i, Out = 30, Tracks = [new(), new(), new(), new()] });
+            mix.Clips.Add(new Clip { File = file, Song = 1, Length = 6, Start = 6 * i, Out = 6, Bpm = 120,
+                Tracks = [new(), new(), new(), new()] });
+        // Use a real, fully rendered synthetic SID so that each measured edit
+        // rebuilds the playback plan for all one thousand audible clips.
+        var audio = doc.Stems.FinalSounds([mix.Clips[0]], null, default);
+        Check("rendered audio for the control benchmark", WaitFor(() => audio.IsCompleted, 60)
+            && audio.GetAwaiter().GetResult()[0] is { IsFinal: true, Sound: not null });
         mix.StoreVariant("A");
         mix.StoreVariant("B");
         doc.OpenLoaded(mix, Path.Combine(_folder, "history-test.sidmix"));

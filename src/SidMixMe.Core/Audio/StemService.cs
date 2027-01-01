@@ -407,22 +407,29 @@ public sealed class StemService : IDisposable
                 for (int i = 0; i < keys.Length; i++)
                     if (selected is null || selected[i]) Pin(keys[i]);
             var sounds = new ClipSound[clips.Count];
+            Task? nextProgress = null;
             while (true)
             {
                 cancel.ThrowIfCancellationRequested();
+                Task? finished;
                 lock (_gate)
                 {
                     for (int i = 0; i < clips.Count; i++)
                         sounds[i] = selected is null || selected[i] ? RequestSound(clips[i], keys[i], Request.Final)
                             : new ClipSound(null, true, true, 1, null);
                     StartWorkers();
+                    finished = sounds.All(s => s.IsFinal) ? null :
+                        (_rendered ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
                 }
                 if (sounds.FirstOrDefault(s => s.Error is not null) is { } failed)
                     throw new InvalidDataException(failed.Error);
-                if (sounds.All(s => s.IsFinal))
-                    return sounds;
-                progress?.Invoke(sounds.Average(s => s.IsFinal ? 1 : s.Progress));
-                await Task.Delay(100, cancel).ConfigureAwait(false);
+                if (finished is null) return sounds;
+                if (nextProgress is null || nextProgress.IsCompleted)
+                {
+                    progress?.Invoke(sounds.Average(s => s.IsFinal ? 1 : s.Progress));
+                    nextProgress = Task.Delay(100, cancel);
+                }
+                await Task.WhenAny(finished, nextProgress).ConfigureAwait(false);
             }
         }
         finally
@@ -440,6 +447,7 @@ public sealed class StemService : IDisposable
     // ---- work queue ----------------------------------------------------------
 
     private readonly HashSet<Job> _pending = [];
+    private TaskCompletionSource? _rendered;
 
     private Job Enqueue(string key, Clip clip, bool arranged, Job? original)
     {
@@ -518,6 +526,13 @@ public sealed class StemService : IDisposable
                     job.Overview = null;
                     job.Result = result;
                     job.Error = error;
+                    // Wake all final-sound waiters immediately at the end of
+                    // the batch, without rescanning a large list on every job.
+                    if (_rendered is not null && (_pending.Count == 0 || error != null))
+                    {
+                        _rendered.TrySetResult();
+                        _rendered = null;
+                    }
                 }
             }
             if (!_closing.IsCancellationRequested)

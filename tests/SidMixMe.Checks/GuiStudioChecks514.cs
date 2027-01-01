@@ -73,6 +73,16 @@ internal static partial class GuiChecks
         var second = MixProposal.ForSelection(dj, dj.Options!);
         task = _window.ReviewPlan(second, true);
         dialog = Dialog("Mix preview");
+        Activate(dialog, "Replace…");
+        var replacement = Child("Edit DJ sample");
+        Field<ComboBox>(replacement, "SampleVoice").SelectedIndex = 1;
+        Field<ComboBox>(replacement, "SampleBars").SelectedIndex = 0;
+        Field<ComboBox>(replacement, "SamplePlays").SelectedIndex = 2;
+        Check("a nested DJ replacement is available", ButtonIn(replacement, "Use in draft").IsEnabled);
+        Activate(replacement, "Use in draft");
+        Check("the replacement changes only the draft", WaitFor(() => ButtonIn(dialog, "Undo draft").IsEnabled, 10)
+            && document.Snapshot == original && !task.IsCompleted);
+        Activate(dialog, "Undo draft");
         Activate(dialog, "Disable");
         Wait(0.1);
         Picture("514-studio-dj", dialog);
@@ -83,6 +93,32 @@ internal static partial class GuiChecks
         Activate(dialog, "Cancel");
         Check("cancelling the studio leaves both proposal and timeline intact",
             WaitFor(() => task.IsCompleted, 5) && !task.Result && second.StudioDraft == null && document.Snapshot == original);
+        long revision = document.Revision;
+        int oldTarget = document.Options.TargetSeconds;
+        var apply = _window.MakeMix(studio: true, optimize: true);
+        if (!WaitFor(() => _window.OwnedWindows.Any(w => w.Title?.StartsWith("Mix preview") == true), 60))
+            throw new TimeoutException("The update preview did not open.");
+        dialog = Dialog("Mix preview");
+        Activate(dialog, "Use timeline");
+        Activate(dialog, "Set target…");
+        var time = Child("Target time");
+        Field<TextBox>(time, "TargetMinutes").Text = "2:07";
+        Activate(time, "Apply");
+        Check("the new target is private until final Apply",
+            WaitFor(() => Field<TextBlock>(dialog, "StudioDuration").IsVisible, 5) && document.Options.TargetSeconds == oldTarget);
+        Activate(dialog, "Choose transitions…");
+        pairs = Child("Choose transitions");
+        Activate(pairs, "None");
+        Field<CheckBox>(pairs, "ProtectPair").IsChecked = true;
+        Check("an individual transition can be protected on the original timeline",
+            WaitFor(() => ButtonIn(pairs, "Use in draft").IsEnabled, 10));
+        Activate(pairs, "Use in draft");
+        Wait(0.15);
+        Activate(dialog, "Apply");
+        Check("target and lock share a single timeline edit", WaitFor(() => apply.IsCompleted, 10) &&
+            document.Revision == revision + 1 && document.Mix.Clips[1].LockTransition && document.Options.TargetSeconds == 127);
+        if (document.Revision > revision) document.Undo();
+        Check("one undo restores the entire pre-studio project", document.Snapshot == original);
         _window.Width = size.Width;
         _window.Height = size.Height;
         Wait(0.15);

@@ -198,7 +198,7 @@ internal sealed partial class MainWindow
         void Details()
         {
             var row = Selected();
-            changes.Text = row?.Changes() ?? "No transitions to compare.";
+            changes.Text = row?.Changes(result.Before, studio.Mix) ?? "No transitions to compare.";
             if (row?.Seconds is { } at) second.Text = RangeTime(at);
             ToolTip.SetTip(changes, changes.Text);
             current.IsEnabled = row?.Current != null;

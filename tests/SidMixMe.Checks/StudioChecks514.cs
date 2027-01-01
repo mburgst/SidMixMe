@@ -53,6 +53,9 @@ internal static class StudioChecks514
         studio.ChangeSample(other, null);
         check("disabling a replacement affects the private draft only",
             studio.Mix.Clips.Single(c => c.Id == sample.Id).Mute && !sample.Mute && !other.Mute);
+        check("a changed DJ insert is reported with its host tune",
+            StudioComparison.Rows(mix, studio.Mix, CompareBy.Occurrence)
+                .Any(r => r.Changes(mix, studio.Mix).Contains("DJ samples")));
         studio.Undo();
         studio.Accept();
         check("Apply hands off the replacement without editing the original",
