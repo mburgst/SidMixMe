@@ -4,7 +4,7 @@ namespace SidMixMe.Audio;
 
 /// <summary>A completed master scan. Use the same stems, automation, block
 /// boundaries and saved effect/limiter history to audition short passages.</summary>
-internal sealed record MixInspection(MixPlan Plan, MasterReport Report, ExportReuse Reuse)
+internal sealed partial record MixInspection(MixPlan Plan, MasterReport Report, ExportReuse Reuse)
 {
     internal string Context(double at)
     {

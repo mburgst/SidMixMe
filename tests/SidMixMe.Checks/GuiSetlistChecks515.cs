@@ -51,6 +51,20 @@ internal static partial class GuiChecks
         var merge = comparison.GetVisualDescendants().OfType<Button>().Single(x => Equals(x.Content, "Merge as new"));
         Check("the setlist comparison reports all six occurrences in a compact dialog",
             WaitFor(() => rows.ItemCount == 6, 15) && Inside(merge, comparison) && Inside(rows, comparison));
+        Activate(comparison, "Choose fields…");
+        Wait(0.1);
+        var pick = comparison.OwnedWindows.Single(w => w.Title?.StartsWith("Fields from B", StringComparison.Ordinal) == true);
+        var limits = pick.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "FromBTempoLimits");
+        limits.IsChecked = true;
+        Check("individual merge settings are reachable", Inside(limits, pick) && Inside(
+            pick.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "FromBAll"), pick));
+        Picture("517-fields", pick);
+        Activate(pick, "Use choices");
+        Wait(0.1);
+        Part<ComboBox>("MergeOrder").SelectedIndex = 1;
+        Check("merged setlist predicts runtime and fit before a single undoable commit",
+            WaitFor(() => Part<TextBlock>("MergePreview").Text is { } text && text.Contains("mean fit") && text.Contains("Overrides 1"), 25));
+        Picture("517-merge", comparison);
         Part<ComboBox>("ListFilter").SelectedIndex = 1;
         Wait(0.1);
         Check("comparison separates three missing occurrences", rows.ItemCount == 3);

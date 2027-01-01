@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using SidMixMe.Audio;
 
 namespace SidMixMe.Mixing;
 
@@ -36,6 +37,8 @@ public sealed record TimedFade(FadeCause Cause, int Bars, int MaxTempoPercent, i
 public sealed record TransitionInfo(Clip From, Clip To, TransitionKind Kind, string? Reason)
 {
     public bool HasIssue => Reason is not null;
+    internal double? GapAt { get; init; }
+    internal double GapSeconds { get; init; }
 }
 
 public static partial class Blend
@@ -45,10 +48,59 @@ public static partial class Blend
     {
         List<Clip> order = InOrder(mix);
         var result = new List<TransitionInfo>(Math.Max(0, order.Count - 1));
+        List<(double From, double To)>? coverage = null;
         for (int i = 1; i < order.Count; i++)
-            result.Add(Describe(order[i - 1], order[i]));
+        {
+            var pair = Describe(order[i - 1], order[i]);
+            if (pair.GapAt is double from)
+            {
+                // A deck which began earlier or a linked sample can cover
+                // some or all of a gap. Keep adjacent pair identity for edits.
+                coverage ??= Coverage(mix);
+                double until = pair.To.Start;
+                int low = 0, high = coverage.Count;
+                while (low < high)
+                {
+                    int mid = (low + high) / 2;
+                    if (coverage[mid].To <= from) low = mid + 1;
+                    else high = mid;
+                }
+                for (int j = low; j < coverage.Count && coverage[j].From < until; j++)
+                {
+                    if (coverage[j].From > from + 0.001) { until = coverage[j].From; break; }
+                    from = Math.Max(from, coverage[j].To);
+                    if (from >= until) break;
+                }
+                pair = until - from > 0.001 ? Gap(pair.From, pair.To, from, until - from) :
+                    pair with { Reason = null, GapAt = null, GapSeconds = 0 };
+            }
+            result.Add(pair);
+        }
         return result;
     }
+
+    // Structural coverage only. Silence inside a SID and effects extending
+    // beyond its last note require measuring the rendered master.
+    private static List<(double From, double To)> Coverage(Mix mix)
+    {
+        bool solo = mix.Clips.Any(c => c.Solo);
+        List<(double From, double To)> spans = [];
+        foreach (var clip in mix.Clips.OrderBy(c => c.Start))
+        {
+            if (clip.Mute || clip.Gain <= 0 || solo && !clip.Solo) continue;
+            bool voiceSolo = clip.Tracks.Any(t => t.Solo);
+            if (clip.Tracks.Count != 0 && !clip.Tracks.Any(t => !t.Mute && t.Gain > 0 && (!voiceSolo || t.Solo))) continue;
+            double end = MixPlan.EndOf(clip);
+            if (spans.Count != 0 && spans[^1].To + 0.001 >= clip.Start)
+                spans[^1] = (spans[^1].From, Math.Max(spans[^1].To, end));
+            else spans.Add((clip.Start, end));
+        }
+        return spans;
+    }
+
+    private static TransitionInfo Gap(Clip old, Clip next, double at, double seconds) =>
+        new(old, next, TransitionKind.Manual, $"Gap of {seconds:0.###} s before the next tune.")
+        { GapAt = at, GapSeconds = seconds };
 
     // The bridge planner already has the clips in playback order.
     internal static TransitionRating Edge(Clip old, Clip next, AutoMixOptions options) =>
@@ -61,7 +113,7 @@ public static partial class Blend
         double gap = next.Start - (start + x.ToHeard(old.Out));
         string? missing = MissingBeat(old, next);
         if (gap > 0.001)
-            return new(old, next, TransitionKind.Manual, $"Gap of {gap:0.###} s before the next tune.");
+            return Gap(old, next, next.Start - gap, gap);
         if (gap >= -Near)
         {
             if (next.Transition?.Shape == TransitionShape.HardCut && old.FadeOut is { } exit && next.FadeIn is { } entry

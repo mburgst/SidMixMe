@@ -172,8 +172,24 @@ internal static class DjChecks515
             check("moving bass changes both deck EQ curves and preserves the other finalist",
                 edit.Choice.BassAt != bass && edit.Left.Bass.Curve.Points.Count > 0 &&
                 edit.Right.Bass.Curve.Points.Count > 0 && choices[0].Mix.ToJson() == other);
+            var events = edit.Events();
+            var swap = events.FirstOrDefault(e => e.What == "Bass swap");
+            var isolated = swap == null ? null : edit.Isolated(swap);
+            check("edited DJ events follow the current bass and isolate one oscillator per deck",
+                swap != null && swap.Fraction == edit.Choice.BassAt &&
+                events.Any(e => e.What == "Lead enters") && events.Any(e => e.What == "First repeat") &&
+                isolated != null && isolated.Clips.All(c => c.Tracks.Count(t => t.Solo) == 1) &&
+                !edit.Mix.Clips.Any(c => c.Tracks.Any(t => t.Solo)));
+            var changed = edit.Mix.ToJson();
+            var grades = edit.Evaluate();
+            var cost = await edit.EvaluateAudio(stems, default);
+            check("re-evaluation uses the retained generated take and the edited stereo mix without applying either",
+                cost.HasValue && cost.Value.Generated == edit.Cost && cost.Value.Draft ==
+                    preview.Rate(edit.Left, edit.Right, sound, sound, edit.Choice.BassAt!.Value, edit.Beats / 4, default, edit.Choice.BreakBeats) &&
+                grades.Draft.Overall is >= 0 and <= 100 && changed == edit.Mix.ToJson());
             edit.ResetBass();
             check("resetting a bass move is exact", start == edit.Mix.ToJson());
+            check("resetting the bass restores the generated score card", edit.Evaluate() == (grades.Generated, grades.Generated));
             int track = edit.Left.Tracks.FindIndex(t => t.Loop?.Dj == true);
             check("a measured finalist has a loop to edit", track >= 0);
             if (track >= 0)
@@ -190,6 +206,7 @@ internal static class DjChecks515
                 edit.ResetLoop(track);
                 check("resetting an individual loop restores the exact generated clip", start == edit.Mix.ToJson());
             }
+            await DjInspectionChecks.Run(check, choices, stems);
         }
         check("auditioning all three options is a private edit", source.ToJson() == before);
     }

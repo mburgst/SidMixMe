@@ -204,7 +204,8 @@ internal static class EngineChecks512
             exchanges, layers,
             exact, audible, pcmSha256 = Convert.ToHexString(hash.GetHashAndReset())
         }));
-        return exact && audible && prepared == 2 && exchanges == 60 && layers == 60 ? 0 : 1;
+        bool compared = await DjInspectionChecks.Hour(mix, stems);
+        return exact && audible && compared && prepared == 2 && exchanges == 60 && layers == 60 ? 0 : 1;
     }
 
     internal static async Task Check(Action<string, bool> check)

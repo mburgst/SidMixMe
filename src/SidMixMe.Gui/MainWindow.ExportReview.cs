@@ -33,6 +33,8 @@ internal sealed partial class MainWindow
         var mono = new CheckBox { Content = "Mono", Name = "ReviewMono", IsEnabled = false };
         var jump = new Button { Content = "Go to", Name = "ReviewGoTo", IsEnabled = false };
         var levels = new Button { Content = "Check levels", IsEnabled = false, IsVisible = !full };
+        var diagnose = new Button { Content = "Diagnose…", Name = "ReviewDiagnosis", IsEnabled = false };
+        ToolTip.SetTip(diagnose, "Compare this passage without a layer or voice, then audition a level correction.");
         var accept = new CheckBox { Content = "Accept the listed warnings for this export", Name = "AcceptWarnings", IsVisible = false };
         var export = new Button { Content = "Queue export", Classes = { "accent" }, IsEnabled = false, Name = "QueueReviewed" };
         var buttons = DialogButtons(dialog, "Cancel", export);
@@ -43,12 +45,13 @@ internal sealed partial class MainWindow
             {
                 summary, progress, duration, issues,
                 new ScrollViewer { Content = detail, Height = 50 },
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { jump, hear, stop, mono, levels } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { jump, hear, stop, mono, levels, diagnose } },
                 accept, buttons
             }
         };
         bool busy = true;
         var list = new List<ExportFinding>();
+        var audioIssues = new Dictionary<ExportFinding, MasterIssue>(ReferenceEqualityComparer.Instance);
         Mix? mix = null;
         MixPlan? plan = null;
         MixInspection? scan = null;
@@ -77,6 +80,7 @@ internal sealed partial class MainWindow
             jump.IsEnabled = !busy && current is not null;
             levels.IsEnabled = !busy && !blocked && plan is null;
             mono.IsEnabled = hear.IsEnabled = !busy && timed && plan is not null;
+            diagnose.IsEnabled = !busy && current != null && audioIssues.ContainsKey(current);
             accept.IsVisible = list.Count > 0 && !blocked && !busy;
             export.IsEnabled = !busy && !blocked && (list.Count == 0 || accept.IsChecked == true);
         }
@@ -150,8 +154,10 @@ internal sealed partial class MainWindow
                 list.AddRange(report.Issues.Select(i =>
                 {
                     string context = result.Context(i.At);
-                    return new ExportFinding(ReviewArea.Audio,
-                        context.Length > 0 ? $"{i.Message} · {context}" : i.Message, At: i.At);
+                    var finding = new ExportFinding(ReviewArea.Audio,
+                        context.Length > 0 ? $"{i.Description} · {context}" : i.Description, At: i.At);
+                    audioIssues[finding] = i;
+                    return finding;
                 }));
                 string loudness = report.Lufs is double level ? $"{level:F1} LUFS" : "Silence";
                 string peak = double.IsFinite(report.TruePeakDb) ? $"{report.TruePeakDb:F1} dBTP" : "−∞ dBTP";
@@ -176,6 +182,15 @@ internal sealed partial class MainWindow
         issues.SelectionChanged += (_, _) => Refresh();
         accept.IsCheckedChanged += (_, _) => Refresh();
         hear.Click += (_, _) => Hear();
+        IssueTrial? change = null;
+        diagnose.Click += async (_, _) =>
+        {
+            if (scan == null || mix == null || Current() is not { } current ||
+                !audioIssues.TryGetValue(current, out var issue)) return;
+            loop.Dispose();
+            change = await DiagnoseAudio(dialog, scan, mix, issue);
+            if (change != null && dialog.IsVisible) dialog.Close(false);
+        };
 
         void Go()
         {
@@ -191,6 +206,18 @@ internal sealed partial class MainWindow
         var shown = dialog.ShowDialog<bool>(setup ?? this);
         await Scan(true);
         bool result = await shown;
+        if (change != null && !_closing)
+        {
+            setup?.Close();
+            if (_document.IsEditing || _document.Snapshot != snapshot || !change.CanApply(_document.Mix))
+                Say("Mix changed. Check the passage again.");
+            else
+            {
+                _document.Edit(() => change.Apply(_document.Mix), "Adjust level after mix check");
+                Say($"Changed {change.Target.Label} by {change.AdjustmentDb} dB. Undo with Ctrl+Z. Check again before export.");
+            }
+            return false;
+        }
         if (go is not null && !_closing)
         {
             if (setup is not null && go.Area == ReviewArea.Output) return false;

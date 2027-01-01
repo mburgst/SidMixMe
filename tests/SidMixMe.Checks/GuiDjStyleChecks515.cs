@@ -46,6 +46,29 @@ internal static partial class GuiChecks
         Activate(dialog, "‹ Previous");
         Check("previous returns to the winning handover", graph.Alternative == winner);
         Picture("516-alternatives", dialog);
+        if (winner != null)
+        {
+            Activate(dialog, "Events…");
+            Wait(0.15);
+            var events = dialog.OwnedWindows.Single(w => w.Title == "DJ events and ratings");
+            var list = events.GetVisualDescendants().OfType<ListBox>().Single(c => c.Name == "DjEvents");
+            Check("the musical events and voice isolation controls fit and keep the original mix untouched",
+                list.ItemCount >= 3 && Inside(list, events) && events.GetVisualDescendants().OfType<Button>()
+                    .Where(b => b.Content is string).All(b => Inside(b, events)) && document.Snapshot == origin);
+            Picture("517-dj-events", events);
+            Activate(events, "Close");
+            Wait(0.08);
+            Activate(dialog, "Check in mix…");
+            Wait(0.15);
+            var compare = dialog.OwnedWindows.Single(w => w.Title == "Check in mix");
+            var buttons = compare.GetVisualDescendants().OfType<Button>().Where(b => b.Name?.StartsWith("ContextTake") == true).ToArray();
+            Check("the full-mix comparison fits the original and all three drafts at 960 x 600",
+                buttons.Length == 4 && buttons.All(b => Inside(b, compare)) && Inside(
+                    compare.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ContextHear"), compare));
+            Picture("517-dj-context", compare);
+            Activate(compare, "Close");
+            Wait(0.08);
+        }
         var style = Part<ComboBox>("DjStyle");
         style.SelectedItem = "Groove Transfer";
         Part<ComboBox>("DjMode").SelectedIndex = (int)DjMode.Creative;
@@ -80,6 +103,17 @@ internal static partial class GuiChecks
                 Check("voice length and preview mute are independent of Apply",
                     choice.Edited && choice.HasMutes && Inside(length, dialog) && document.Snapshot == origin);
                 Picture("516-dj-edit", dialog);
+                var unchanged = choice.Mix.ToJson();
+                Activate(dialog, "Re-evaluate");
+                Wait(0.15);
+                var scored = dialog.OwnedWindows.Single(w => w.Title == "DJ events and ratings");
+                var grades = scored.GetVisualDescendants().OfType<StackPanel>().Single(c => c.Name == "DjGrades");
+                Check("re-evaluation compares the actual manual take without regenerating the alternatives",
+                    grades.Children.Count == 3 && Inside(grades, scored) && Part<TextBlock>("DjProof").Text?.Contains("Pattern fit") == true &&
+                    choice == graph.Alternative && choice.Mix.ToJson() == unchanged && choice.HasMutes && document.Snapshot == origin);
+                Picture("517-dj-grades", scored);
+                Activate(scored, "Close");
+                Wait(0.08);
             }
         }
         Activate(dialog, "Apply");

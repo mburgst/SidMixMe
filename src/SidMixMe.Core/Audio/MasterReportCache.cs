@@ -55,7 +55,8 @@ internal static class MasterReportCache
             if (report is not { Issues: not null } || report.Lufs is double level && !double.IsFinite(level)
                 || !double.IsFinite(report.TruePeakDb) && !double.IsNegativeInfinity(report.TruePeakDb)
                 || !double.IsFinite(report.ReductionDb) || report.ReductionDb < 0 ||
-                report.Issues.Any(i => i is null || i.Message is null || i.At < 0 || !double.IsFinite(i.At))) return null;
+                report.Issues.Any(i => i is null || i.Message is null || i.At < 0 || !double.IsFinite(i.At)
+                    || i.Duration < 0 || !double.IsFinite(i.Duration) || i.Magnitude is double n && !double.IsFinite(n))) return null;
             return report;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException) { return null; }

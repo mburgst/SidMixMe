@@ -581,7 +581,10 @@ public static partial class Blend
             }
             // Only taper the outer edges. Voice faders carry the shared groove.
             Down(old.Volume, start, end - oldBeat, end);
-            Up(next.Volume, anchor, anchor + nextBeat, nextEnd);
+            // Establish the guide on the first beat, with a short de-click
+            // ramp even when the source starts on a sustained oscillator.
+            double pickup = trial?.Applied == true ? Math.Min(0.018, nextBeat / 8) : nextBeat;
+            Up(next.Volume, anchor, anchor + pickup, nextEnd);
         }
         else if (leaving is not { PerVoice: true } && shape == TransitionShape.Mixer)
         {
@@ -594,8 +597,23 @@ public static partial class Blend
         {
             oldBeat = Math.Min(oldBeat, end - start);
             nextBeat = Math.Min(nextBeat, nextEnd - anchor);
-            Down(old.Bass.Curve, start, middle - oldBeat / 2, middle + oldBeat / 2);
-            Up(next.Bass.Curve, nextMiddle - nextBeat / 2, nextMiddle + nextBeat / 2, nextEnd);
+            if (trial is { Applied: true, BassSeconds: > 0 })
+            {
+                // Both ramps end together on the attack, including through
+                // a glide or a change between half and double time.
+                static double Begin(Clip c, double at, double seconds)
+                {
+                    var clock = new TimeMap(c.Speed, c.Tempo);
+                    return clock.ToArranged(clock.ToHeard(at) - seconds);
+                }
+                Down(old.Bass.Curve, start, Begin(old, middle, trial.BassSeconds), middle);
+                Up(next.Bass.Curve, Begin(next, nextMiddle, trial.BassSeconds), nextMiddle, nextEnd);
+            }
+            else
+            {
+                Down(old.Bass.Curve, start, middle - oldBeat / 2, middle + oldBeat / 2);
+                Up(next.Bass.Curve, nextMiddle - nextBeat / 2, nextMiddle + nextBeat / 2, nextEnd);
+            }
             trade?.Exchange(old.Bass.Curve, next.Bass.Curve, start, end, anchor, nextEnd);
         }
         double wasOut = old.Out;

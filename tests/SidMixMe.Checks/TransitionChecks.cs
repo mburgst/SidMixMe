@@ -25,6 +25,27 @@ internal static class TransitionChecks
 
     public static void Run(Action<string, bool> check)
     {
+        var host = Tune(120, "Host", 80);
+        var other = Tune(120, "Other", 30);
+        other.Start = 90;
+        var layer = Tune(120, "Drums", 15);
+        layer.Start = 77;
+        layer.Lane = 2;
+        layer.Sample = new DjSample(host.Id, 0, 0, 15) { Layer = true };
+        var layered = new Mix { Clips = [host, layer, other] };
+        check("a sounding layer covers a break between decks without becoming a main transition",
+            Blend.Transitions(layered) is [{ HasIssue: false, GapAt: null }]);
+        layer.Out = 9;
+        check("the uncovered interval begins where the sample ends",
+            Blend.Transitions(layered) is [{ GapAt: 86, GapSeconds: 4 }]);
+        layer.Mute = true;
+        check("muting the sample restores the full gap", Blend.Transitions(layered) is [{ GapAt: 80, GapSeconds: 10 }]);
+        layer.Mute = false;
+        layer.Sample = null;
+        layer.Start = 5;
+        check("a full tune on the third lane stays editable and an earlier deck covers the overlap",
+            Blend.Transitions(layered) is [_, { GapAt: 80, GapSeconds: 10 }]);
+
         var limited = new AutoMixOptions(MaxTempoPercent: 10);
         foreach (bool median in new[] { false, true })
         {

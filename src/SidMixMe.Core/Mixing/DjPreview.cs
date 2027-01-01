@@ -21,35 +21,56 @@ public static partial class Blend
         if (ranked.FirstOrDefault(c => c.Bars != first.Bars) is { } shorter) yield return shorter;
     }
 
+    private static IEnumerable<DjMix.Match> Passages(DjMix.Match first, List<DjMix.Match> offers)
+    {
+        var ranked = offers.OrderByDescending(c => c.Merit).ToArray();
+        foreach (var m in Sections(first, offers)) yield return m;
+        if (ranked.FirstOrDefault(c => c.InBpm != first.InBpm || c.OutBpm != first.OutBpm) is { } pulse)
+            yield return pulse;
+        if (ranked.FirstOrDefault(c => c.Landmark is >= 0.15 and <= 0.50 &&
+            Math.Abs(c.Enter - first.Enter) * c.InBpm > 959) is { } hook) yield return hook;
+        if (ranked.FirstOrDefault(c => (first.Leave - c.Leave) * c.OutBpm > 1919) is { } early)
+            yield return early;
+    }
+
     private static IEnumerable<Take> Arrangements(Clip old, Clip next, BlendOptions project,
         DjMix.Match first, List<DjMix.Match> offers)
     {
-        double ratio = first.OutBpm / first.InBpm;
-        double gap = Math.Abs(Math.Log2(Beats.Fold(ratio)));
-        bool wide = ratio is > 1.41 or < 0.71 && gap > 0.20;
-        foreach (var section in Sections(first, offers))
-        foreach (var style in DjMix.Ranked(old, next, project, section).Take(4))
+        foreach (var section in Passages(first, offers).Distinct())
         {
-            foreach (var tempo in Enum.GetValues<DjTempo>())
+            double ratio = section.OutBpm / section.InBpm;
+            double gap = Math.Abs(Math.Log2(Beats.Fold(ratio)));
+            bool wide = ratio is > 1.41 or < 0.71 && gap > 0.20;
+            var styles = DjMix.Ranked(old, next, project, section).Take(4).ToArray();
+            foreach (var style in styles)
+            foreach (var texture in Enum.GetValues<DjTexture>())
             {
-                project.Cancel.ThrowIfCancellationRequested();
-                if (tempo != DjTempo.Glide && gap < 0.002) continue;
-                Clip a = old.Copy(), b = next.Copy();
-                b.Transition = next.Transition! with { Bars = section.Bars, MixOut = section.Leave, MixIn = section.Enter };
-                var trial = new DjTrial(style.Style, tempo, style.Score);
-                string? result = Draw(a, b, project with { Trial = trial }, automatic: true);
-                // An unavailable plateau falls back to the glide already tried.
-                if (!trial.Applied || result == null || trial.Tempo != tempo) continue;
-                trial.Score += 0.32 * (section.Merit - first.Merit);
-                trial.Score += tempo switch
+                // Expand the best style on each passage, including a different
+                // lead assignment. Bound the other styles to the open version.
+                if (style != styles[0] && texture != DjTexture.Open) continue;
+                foreach (var tempo in Enum.GetValues<DjTempo>())
                 {
-                    DjTempo.Glide => -Math.Min(0.5, 2 * gap),
-                    DjTempo.After when wide => 0.48,
-                    DjTempo.Before when wide => -0.25,
-                    DjTempo.Shared => gap * 0.5,
-                    _ => 0
-                };
-                yield return new(a, b, section, trial, result);
+                    project.Cancel.ThrowIfCancellationRequested();
+                    if (tempo != DjTempo.Glide && gap < 0.002) continue;
+                    Clip a = old.Copy(), b = next.Copy();
+                    (a.Bpm, b.Bpm) = (section.OutBpm, section.InBpm);
+                    b.Transition = next.Transition! with { Bars = section.Bars, MixOut = section.Leave, MixIn = section.Enter };
+                    var trial = new DjTrial(style.Style, tempo, style.Score)
+                        { Texture = texture, Landmark = section.Landmark };
+                    string? result = Draw(a, b, project with { Trial = trial }, automatic: true);
+                    if (!trial.Applied || result == null || trial.Tempo != tempo ||
+                        texture == DjTexture.Drop && trial.BreakBeats == 0) continue;
+                    trial.Score += 0.40 * (section.Merit - first.Merit);
+                    trial.Score += tempo switch
+                    {
+                        DjTempo.Glide => -Math.Min(0.5, 2 * gap),
+                        DjTempo.After when wide => 0.48,
+                        DjTempo.Before when wide => -0.25,
+                        DjTempo.Shared => gap * 0.5,
+                        _ => 0
+                    };
+                    yield return new(a, b, section, trial, result);
+                }
             }
         }
     }
@@ -59,15 +80,24 @@ public static partial class Blend
         if (ranked.Length == 0) yield break;
         var best = ranked[0];
         yield return best;
-        var others = ranked.Skip(1);
-        var alternate = others.FirstOrDefault(t => t.Section == best.Section &&
-            t.Trial.Style == best.Trial.Style && t.Trial.Tempo != best.Trial.Tempo);
-        if (alternate != null) yield return alternate;
-        var sections = new HashSet<DjMix.Match> { best.Section };
-        foreach (var take in others)
-            if (sections.Add(take.Section)) yield return take;
-        foreach (var take in others)
-            if (take != alternate && take.Section == best.Section) yield return take;
+        var used = new HashSet<Take> { best };
+        // One slot per musical contrast, then the best remaining passages.
+        foreach (var take in new[]
+        {
+            ranked.FirstOrDefault(t => t.Section != best.Section),
+            ranked.FirstOrDefault(t => (t.Trial.BreakBeats > 0) != (best.Trial.BreakBeats > 0)),
+            ranked.FirstOrDefault(t => t.Section.InBpm != best.Section.InBpm || t.Section.OutBpm != best.Section.OutBpm),
+            ranked.FirstOrDefault(t => t.Trial.Guide != best.Trial.Guide),
+            ranked.FirstOrDefault(t => t.Section.Bars != best.Section.Bars),
+            ranked.FirstOrDefault(t => t.Section == best.Section && t.Trial.Tempo != best.Trial.Tempo),
+            ranked.FirstOrDefault(t => t.Trial.Texture == DjTexture.Layered)
+        })
+            if (take != null && used.Add(take)) yield return take;
+        var sections = used.Select(t => t.Section).ToHashSet();
+        foreach (var take in ranked)
+            if (sections.Add(take.Section) && used.Add(take)) yield return take;
+        foreach (var take in ranked)
+            if (used.Add(take)) yield return take;
     }
 
     // Draw on copies. Only the winning pair gets committed, so rejected takes
@@ -89,7 +119,11 @@ public static partial class Blend
         int heard = 0;
         var sections = new HashSet<DjMix.Match>();
         List<(Take Take, double Score, double? Cost)> scores = [];
-        foreach (var candidate in Finalists(ranked).Take(5))
+        // A different style or guide search can draw the exact same curves.
+        // Spend the audio budget once per distinct pair of decks.
+        var finalists = Finalists(ranked).DistinctBy(t =>
+            DjAuditionCache.Key(t.A, t.B, "A", "B", t.Trial.Swap, t.Section.Bars));
+        foreach (var candidate in finalists.Take(project.Bars >= 12 ? 8 : 5))
         {
             project.Cancel.ThrowIfCancellationRequested();
             double score = candidate.Trial.Score;
@@ -99,7 +133,7 @@ public static partial class Blend
                 try
                 {
                     cost = project.Preview!.Rate(candidate.A, candidate.B, left, right, candidate.Trial.Swap,
-                        candidate.Section.Bars, project.Cancel);
+                        candidate.Section.Bars, project.Cancel, candidate.Trial.BreakBeats);
                     score -= cost.Value;
                     heard++;
                     sections.Add(candidate.Section);
@@ -127,7 +161,7 @@ public static partial class Blend
                 Automatic = take.B.Transition,
                 Dj = new(plan.Style, plan.Tempo.ToString(), project.SwapBass ? plan.Swap : null, heard)
                 {
-                    Sections = sections.Count,
+                    Sections = sections.Count, Guide = plan.Guide, BreakBeats = plan.BreakBeats,
                     PreviousStyle = old.FadeIn?.Dj?.Style,
                     MissingAudio = review?.AudioFailed == true || project.Preview?.Failed(old) == true || project.Preview?.Failed(next) == true,
                     Guided = project.Style == plan.Style || project.Route?.GetValueOrDefault(next.Id) == plan.Style
@@ -223,16 +257,18 @@ internal sealed class DjPreview
         && sound.Seconds >= c.Out - 0.01 ? sound : null;
 
 
-    internal double Rate(Clip a, Clip b, StemSet left, StemSet right, double swap, int bars, CancellationToken cancel)
+    internal double Rate(Clip a, Clip b, StemSet left, StemSet right, double swap, int bars,
+        CancellationToken cancel, int breakBeats = 0)
     {
         string key = DjAuditionCache.Key(a, b, _hashes[a.SourceId ?? a.Id], _hashes[b.SourceId ?? b.Id], swap, bars);
-        return _cache.Measure(key, () => Penalty(a, b, left, right, swap, bars, cancel, _budget), cancel);
+        return _cache.Measure(key + "/" + breakBeats,
+            () => Penalty(a, b, left, right, swap, bars, cancel, _budget, breakBeats), cancel);
     }
 
     // One uninterrupted pass. Carry limiter, EQ, resampler and meter state
     // across worker yields. Keep only the 25 ms envelopes for longer phrases.
     internal static double Penalty(Clip a, Clip b, StemSet left, StemSet right, double swap, int bars,
-        CancellationToken cancel, RenderBudget? budget = null)
+        CancellationToken cancel, RenderBudget? budget = null, int breakBeats = 0)
     {
         var plan = MixPlan.Create(new Mix { Clips = [a, b] }, c => new(ReferenceEquals(c, a) ? left : right, false, true, 1, null));
         var time = new TimeMap(a.Speed, a.Tempo);
@@ -256,14 +292,14 @@ internal sealed class DjPreview
             frame += frames;
             return frame < stop;
         }, analysis: true);
-        return meter.Score(beat, Heard(start + (a.Out - start) * swap) - first, end - first);
+        return meter.Score(beat, breakBeats, Heard(start + (a.Out - start) * swap) - first, end - first);
     }
 
-    internal static double Analyse(ReadOnlySpan<float> pcm, double beat)
+    internal static double Analyse(ReadOnlySpan<float> pcm, double beat, int breakBeats = 0, double? swap = null)
     {
         var meter = new Meter();
         meter.Add(pcm);
-        return meter.Score(beat);
+        return meter.Score(beat, breakBeats, swap is double at ? [at] : []);
     }
 
     private sealed class Meter
@@ -292,7 +328,7 @@ internal sealed class DjPreview
             }
         }
 
-        internal double Score(double beat, params double[] joins)
+        internal double Score(double beat, int breakBeats, params double[] joins)
         {
             int n = _level.Count;
             if (n < 12) return 0;
@@ -334,11 +370,31 @@ internal sealed class DjPreview
                 }
                 return (Math.Abs(level) / mean + 0.48 * Math.Abs(bass) / Math.Max(bed, mean * 0.08)) / w;
             }
+            // Reward a deliberate drop only if the low pulse continues and
+            // the returning beat restores energy. Never excuse a missing beat.
+            int change = joins.Length > 0 ? (int)Math.Round(joins[0] * 40) : 0;
+            int widthOfBreak = pulse * breakBeats;
+            bool drop = widthOfBreak > 0 && change > widthOfBreak && change + pulse <= n
+                && bed > mean * 0.08 && Enumerable.Range(1, breakBeats).All(i =>
+                    _bass.Skip(change - i * pulse).Take(pulse).Average() > bed * 0.40)
+                && _level.Skip(change).Take(pulse).Average() >
+                    1.10 * _level.Skip(change - widthOfBreak).Take(widthOfBreak).Average();
             double worst = 0;
             for (int k = 4 + width; k <= n - width; k += pulse)
                 worst = Math.Max(worst, Jump(k));
             cost += 0.52 * worst;
-            foreach (double join in joins) cost += 0.55 * Jump((int)Math.Round(join * 40));
+            foreach (double join in joins)
+            {
+                int at = (int)Math.Round(join * 40);
+                cost += (drop && at == change ? 0.15 : 0.55) * Jump(at);
+            }
+            if (drop) cost -= Math.Min(cost, 0.14);
+            if (change >= width && change + width < n && bed > mean * 0.08)
+            {
+                double oldLow = _bass.Skip(change - width).Take(width).Average();
+                double newLow = _bass.Skip(change).Take(width).Average();
+                cost += 0.70 * Math.Max(0, 0.72 * oldLow - newLow) / bed;
+            }
             if (pulse < n / 2)
             {
                 double difference = 0;

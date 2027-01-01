@@ -629,6 +629,25 @@ internal static partial class GuiChecks
                 Check("the third lane brings isolated voices back into the mix",
                     document.Mix.Clips.Any(c => c.Lane == 2 && c.Tracks.Count(t => !t.Mute) == 1
                         && c.Tracks.Any(t => !t.Mute && t.Loop is not null)));
+                Press("TransitionsButton");
+                Wait(0.2);
+                var events = _window.OwnedWindows.Single(w => w.Title?.StartsWith("Transitions -", StringComparison.Ordinal) == true);
+                var mode = events.GetVisualDescendants().OfType<ComboBox>().Single(b => b.Name == "TransitionMode");
+                var items = events.GetVisualDescendants().OfType<ListBox>().Single(b => b.Name == "TransitionEvents");
+                Check("ten Toggle decks have nine main handovers", items.ItemCount == 9);
+                mode.SelectedIndex = 3;
+                Check("no artificial gaps appear between short Toggle samples", items.ItemCount == 0);
+                mode.SelectedIndex = 2;
+                Wait(0.1);
+                Check("all seventeen Toggle events fit the compact scrolling view", items.ItemCount == 17 && Inside(items, events));
+                Picture("517-events", events);
+                mode.SelectedIndex = 1;
+                Wait(0.1);
+                Check("eight linked samples are grouped by their host title", items.ItemCount == 8 &&
+                    events.GetVisualDescendants().OfType<TextBlock>().Any(x => x.Text?.Contains("Dano / kick") == true));
+                Activate(events, "Go to");
+                Wait(0.1);
+                Check("go to selects the first linked kick", document.Selected == kick && Math.Abs(timeline.Playhead - kick.Start) < 0.001);
             }
             Wait(0.3);
         }

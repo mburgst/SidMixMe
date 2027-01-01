@@ -13,6 +13,9 @@ internal sealed class StereoCheck
     private int _monoRun, _bassRun, _dropRun, _riseRun;
     private long _block, _lastPeak = -60, _lastClick = -60, _lastBass = -60;
     private double _bed;
+    private int _phaseAt, _thinAt, _bassAt;
+    private double _phaseMax, _thinMax, _bassMax;
+    internal StereoCheck Copy() => (StereoCheck)MemberwiseClone();
 
     internal void Add(ReadOnlySpan<float> samples, long frame, List<MasterIssue> issues)
     {
@@ -29,7 +32,8 @@ internal sealed class StereoCheck
                 if (left != right)
                 {
                     _lastClick = _block;
-                    issues.Add(new((frame - 1d) / Player.SampleRate, $"Possible click · {(left ? "left" : "right")} channel"));
+                    issues.Add(new((frame - 1d) / Player.SampleRate, $"Possible click · {(left ? "left" : "right")} channel")
+                        { Kind = MasterProblem.Click, Duration = 1d / Player.SampleRate, Magnitude = Math.Abs(left ? dl : dr) });
                 }
             }
             (_lastLeft, _lastRight, _changeL, _changeR) = (l, r, dl, dr);
@@ -43,30 +47,55 @@ internal sealed class StereoCheck
             _mono += (l + r) * (l + r) * 0.25;
             _bottom += (_leftBass * _leftBass + _rightBass * _rightBass) * 0.5;
             _bassMono += (_leftBass + _rightBass) * (_leftBass + _rightBass) * 0.25;
-            if ((frame + 1) % Size == 0) Analyse(issues, Size);
+            if ((frame + 1) % Size == 0) Analyse(issues, Size, frame + 1);
         }
     }
 
     internal void Finish(long frames, List<MasterIssue> issues)
     {
-        if (frames % Size != 0) Analyse(issues, (int)(frames % Size));
+        if (frames % Size != 0) Analyse(issues, (int)(frames % Size), frames);
     }
 
-    private void Analyse(List<MasterIssue> issues, int frames)
+    private void Analyse(List<MasterIssue> issues, int frames, long endFrame)
     {
         if (_block - _lastPeak >= 40 && Math.Max(_maxL, _maxR) >= 0.88 && Math.Min(_maxL, _maxR) < 0.28)
         {
             _lastPeak = _block;
-            issues.Add(new(_block / 20d, $"One-sided peak · {(_maxL > _maxR ? "left" : "right")} channel"));
+            issues.Add(new(_block / 20d, $"One-sided peak · {(_maxL > _maxR ? "left" : "right")} channel")
+                { Kind = MasterProblem.Channel, Magnitude = 20 * Math.Log10(Math.Max(_maxL, _maxR)), Duration = (double)frames / Player.SampleRate });
         }
         bool active = _power > frames * 0.00001;
         bool cancel = active && _mono < 0.25 * _power;
         bool thin = active && _bottom > 0.05 * _power && _bassMono < 0.125 * _bottom;
         _monoRun = cancel ? _monoRun + 1 : 0;
         _bassRun = thin ? _bassRun + 1 : 0;
-        double onset = (_block - 1) / 20d;
-        if (_monoRun == 2) issues.Add(new(onset, "Phase cancellation · over 6 dB lost in mono"));
-        if (_bassRun == 2) issues.Add(new(onset, "Bass cancellation · over 9 dB lost in mono"));
+        double end = (double)endFrame / Player.SampleRate;
+        // Cap the displayed loss of an exact null at the measurement floor.
+        static double Difference(double high, double low) =>
+            10 * Math.Log10(Math.Clamp(high / Math.Max(low, 1e-20), 1, 1e12));
+        void Track(int count, int threshold, double value, MasterProblem kind, string message,
+            ref double max, ref int index)
+        {
+            if (count == 0) return;
+            if (count == 1) (max, index) = (value, -1);
+            if (Math.Abs(value) > Math.Abs(max)) max = value;
+            if (count == threshold)
+            {
+                if (kind is MasterProblem.BassRise or MasterProblem.BassDrop)
+                {
+                    if (_block - _lastBass <= 40) return;
+                    _lastBass = _block;
+                }
+                index = issues.Count;
+                issues.Add(new((_block - count + 1) / 20d, message) { Kind = kind });
+            }
+            if (index >= 0)
+                issues[index] = issues[index] with { Duration = end - issues[index].At, Magnitude = max };
+        }
+        Track(_monoRun, 2, cancel ? Difference(_power, _mono) : 0, MasterProblem.Phase,
+            "Phase cancellation · over 6 dB lost in mono", ref _phaseMax, ref _phaseAt);
+        Track(_bassRun, 2, thin ? Difference(_bottom, _bassMono) : 0, MasterProblem.BassPhase,
+            "Bass cancellation · over 9 dB lost in mono", ref _thinMax, ref _thinAt);
 
         // Suppress isolated kicks. Look for an abrupt, sustained departure
         // from the recent low end while the rest of the mix is still audible.
@@ -74,12 +103,10 @@ internal sealed class StereoCheck
         bool reference = active && _block >= 8 && _bed > 0.0001;
         _riseRun = reference && low > 16 * _bed && low > 0.006 ? _riseRun + 1 : 0;
         _dropRun = reference && low < 0.025 * _bed ? _dropRun + 1 : 0;
-        if ((_riseRun == 3 || _dropRun == 5) && _block - _lastBass > 40)
-        {
-            _lastBass = _block;
-            issues.Add(new((_block - (_riseRun == 3 ? 2 : 4)) / 20d,
-                _riseRun == 3 ? "Bass rises over 12 dB · check overlapping parts" : "Bass drops over 16 dB · check the handover"));
-        }
+        Track(_riseRun, 3, _riseRun > 0 ? Difference(low, _bed) : 0, MasterProblem.BassRise,
+            "Bass rises over 12 dB · check overlapping parts", ref _bassMax, ref _bassAt);
+        Track(_dropRun, 5, _dropRun > 0 ? -Difference(_bed, low) : 0, MasterProblem.BassDrop,
+            "Bass drops over 16 dB · check the handover", ref _bassMax, ref _bassAt);
         if (_riseRun is not (1 or 2) && _dropRun is not (>= 1 and <= 4))
             _bed += (low - _bed) * (_block == 0 ? 1 : 0.125);
         _block++;

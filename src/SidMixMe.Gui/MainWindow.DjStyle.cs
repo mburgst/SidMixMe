@@ -63,6 +63,10 @@ internal sealed partial class MainWindow
         var mono = new CheckBox { Content = "Mono", Name = "DjMono" };
         var check = new Button { Content = "Check in mix…", Name = "DjCheck", IsEnabled = false };
         var reset = new Button { Content = "Reset part", Name = "DjReset", IsEnabled = false };
+        var events = new Button { Content = "Events…", Name = "DjEventsOpen", IsEnabled = false };
+        var assess = new Button { Content = "Re-evaluate", Name = "DjEvaluate", IsEnabled = false };
+        ToolTip.SetTip(events, "Find the lead, bass, loops and answers. Hear one event with all tracks or only its voices.");
+        ToolTip.SetTip(assess, "Estimate this edit and compare stereo penalties without regenerating the handover.");
         TextBlock Text(string name) => new() { Name = name, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) };
         var reason = Text("DjReason");
         var details = Text("DjDetails");
@@ -72,7 +76,7 @@ internal sealed partial class MainWindow
         ToolTip.SetTip(mute, "Mute this voice while listening to B. Preview mutes are never saved.");
         ToolTip.SetTip(reset, "Restore the generated bass handover or selected loop and clear its preview mute.");
         ToolTip.SetTip(count, "Use Left and Right for the three highest ranked eligible takes. Regenerate to include stereo measurements.");
-        ToolTip.SetTip(check, "Check the edited handover with the other clips, effects and master output.");
+        ToolTip.SetTip(check, "Compare all available takes in context with the original mix. Preview mutes are excluded.");
         session.Status = text => note.Text = text;
         static StackPanel Row(params Control[] controls)
         {
@@ -84,7 +88,7 @@ internal sealed partial class MainWindow
         var proof = new TextBlock { Name = "DjProof", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse(Colours.Accent) };
         grid.Children.Add(header);
         grid.Children.Add(Row(new TextBlock { Text = "Project", VerticalAlignment = VerticalAlignment.Center }, mode, project, protect));
-        grid.Children.Add(Row(style, bass, regenerate, retry));
+        grid.Children.Add(Row(style, bass, regenerate, retry, events, assess));
         grid.Children.Add(Row(prev, count, next, proof));
         grid.Children.Add(reason);
         grid.Children.Add(graph);
@@ -126,7 +130,7 @@ internal sealed partial class MainWindow
             choices.Clear();
             count.Text = proof.Text = reason.Text = details.Text = "";
             second.IsEnabled = use.IsEnabled = next.IsEnabled = prev.IsEnabled = false;
-            length.IsEnabled = mute.IsEnabled = reset.IsEnabled = voice.IsEnabled = check.IsEnabled = false;
+            length.IsEnabled = mute.IsEnabled = reset.IsEnabled = voice.IsEnabled = check.IsEnabled = events.IsEnabled = assess.IsEnabled = false;
             graph.Show(pair.From, pair.To, null);
             if (!Valid()) { note.Text = "The project changed. Reopen this editor."; return; }
             var options = Options();
@@ -162,7 +166,7 @@ internal sealed partial class MainWindow
             var choice = draft.Choice;
             count.Text = $"{selected + 1} / {choices.Count}";
             prev.IsEnabled = next.IsEnabled = choices.Count > 1;
-            use.IsEnabled = second.IsEnabled = check.IsEnabled = voice.IsEnabled = true;
+            use.IsEnabled = second.IsEnabled = check.IsEnabled = voice.IsEnabled = events.IsEnabled = assess.IsEnabled = true;
             graph.Show(draft.Left, draft.Right, draft);
             string comparison = draft.Comparison(choices);
             reason.Text = $"{choice.Style}   ·   {DjMix.Purpose(choice.Style)}" +
@@ -221,7 +225,7 @@ internal sealed partial class MainWindow
             string basis = draft.Choice.MissingAudio ? "Audio unavailable · patterns" :
                 draft.Cost is double cost ? $"{draft.Choice.Previews} stereo trials · audio penalty {cost:0.00}" :
                 "Pattern ranking · Regenerate for audio scoring";
-            proof.Text = draft.Edited ? "Edited · score refers to the original draft" : basis;
+            proof.Text = draft.Edited ? "Edited · Re-evaluate to check this version" : basis;
             if (draft.HasMutes) proof.Text += "  ·  Muted in B";
             ToolTip.SetTip(proof, $"Original ranking score {draft.Score:0.00}. Lower audio penalties favour steadier bass and level, fewer clicks and varied phrases.");
             if (session.Active && (compare.HearingB || session.Alternating)) Listen(compare.HearingB);
@@ -288,11 +292,24 @@ internal sealed partial class MainWindow
             e.Handled = true;
         }, RoutingStrategies.Tunnel);
         mono.IsCheckedChanged += (_, _) => session.Mono = mono.IsChecked == true;
+        async Task Details(bool evaluate)
+        {
+            if (draft == null || !Valid()) return;
+            session.Stop();
+            var chosen = draft;
+            await ShowDjEvents(dialog, chosen, evaluate, caption =>
+            {
+                if (draft == chosen && !token.IsCancellationRequested)
+                    proof.Text = caption + (chosen.HasMutes ? " · Muted in B" : "");
+            });
+        }
+        events.Click += async (_, _) => await Details(false);
+        assess.Click += async (_, _) => await Details(true);
         check.Click += (_, _) =>
         {
             if (draft == null || !Valid()) return;
             session.Stop();
-            ShowDjContext(dialog, draft.Mix, draft.Right);
+            ShowDjContext(dialog, source, pair.To, choices, selected);
         };
         graph.Picked = track => voice.SelectedIndex = parts.FindIndex(p => !p.Incoming && p.Track == track);
         graph.Changed = Edited;

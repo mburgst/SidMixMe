@@ -114,6 +114,29 @@ internal static partial class GuiChecks
         Picture("516-context", context);
         Activate(context, "Close");
         Check("inspecting a draft in context does not modify the project", document.Snapshot == initial);
+        var probe = new Mix { Clips = [left, right], Gain = 20 };
+        var scan = SidMixMe.Audio.MixExport.Inspect(probe, document.Stems, null, default);
+        if (WaitFor(() => scan.IsCompletedSuccessfully, 60))
+        {
+            var issue = scan.Result.Report.Issues.FirstOrDefault();
+            Check("the overloaded review fixture has a timed audio warning", issue != null);
+            if (issue != null)
+            {
+                var result = _window.DiagnoseAudio(_window, scan.Result, probe, issue);
+                var panel = Dialog("Diagnose audio");
+                var start = Part<Button>(panel, "IssueTest");
+                Activate(panel, "Test selection");
+                Check("audio diagnosis compares an isolated source and fits at 960 x 600",
+                    WaitFor(() => Part<Button>(panel, "IssueSuggestion").IsEnabled, 60) &&
+                    Inside(start, panel) && Inside(Part<Button>(panel, "IssueApply"), panel) &&
+                    Part<ComboBox>(panel, "IssueTarget").ItemCount >= 2);
+                Picture("517-diagnosis", panel);
+                Activate(panel, "Cancel");
+                Check("cancelled correction leaves the project untouched", WaitFor(() => result.IsCompleted, 3) &&
+                    result.Result is null && document.Snapshot == initial);
+            }
+        }
+        else Check("audio diagnosis fixture can be measured", false);
         _window.Width = current.Width;
         _window.Height = current.Height;
         Wait(0.15);

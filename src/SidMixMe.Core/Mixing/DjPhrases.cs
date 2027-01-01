@@ -8,8 +8,9 @@ internal static partial class DjMix
     internal sealed record Match(int Bars, double Leave, double Enter, double OutBpm, double InBpm)
     {
         internal double Merit { get; init; }
+        internal double? Landmark { get; init; }
     }
-    private readonly record struct Candidate(double At, double Score, ushort Notes, int Voice, double Period);
+    private readonly record struct Candidate(double At, double Score, ushort Notes, int Voice, double Period, double? Landmark);
 
     // Stay on the original downbeats. The short section scan may have picked a
     // different subdivision, so verify the gates throughout each proposed overlap.
@@ -36,45 +37,81 @@ internal static partial class DjMix
             return false;
         }
         double grouping = Math.Abs(Math.Max(a, b) / Math.Min(a, b) * 0.75 - 1);
-        if (grouping < 0.002 || grouping < 0.09 && Alternate(a < b ? old : next, Math.Min(a, b) * 4 / 3))
-        {
-            if (a < b) a *= 4.0 / 3;
-            else b *= 4.0 / 3;
-        }
-        double ratio = Beats.Fold(a / b);
-        var cap = old.TempoLimits(options.MaxTempoPercent);
-        var other = next.TempoLimits(options.MaxTempoPercent);
-        if (ratio * (1 - cap.Down) > 1 + other.Up || 1 - other.Down > ratio * (1 + cap.Up)) return null;
-        double gap = Math.Abs(Math.Log2(ratio));
-        // Permit the wider double-time glide only with two well-supported
-        // phrases and room for a gradual change. Respect per-tune protection.
-        if (gap > 0.33 || gap > 0.24 && (options.Bars < 12 || a / b is >= 0.71 and <= 1.41)) return null;
+        bool measured = Measured(old) && Measured(next);
+        bool regroup = grouping < 0.002 || grouping < 0.09 &&
+            Alternate(a < b ? old : next, Math.Min(a, b) * 4 / 3);
         Match? best = null;
         double score = double.NegativeInfinity;
-        for (int bars = options.Bars; bars >= (gap > 0.24 ? 12 : 4); bars -= 4)
+        if (regroup || measured && grouping < 0.09 && options.Bars >= 8)
         {
-            double span = bars * 240 / a;
-            var leaving = Candidates(old, false, span).OrderByDescending(x => x.Score).Take(8).ToArray();
-            if (leaving.Length == 0) continue;
-            var entering = Candidates(next, true, span * ratio).OrderByDescending(x => x.Score).Take(8);
-            foreach (var right in entering)
-            foreach (var left in leaving)
+            Search(a < b ? a * 4 / 3 : a, a < b ? b : b * 4 / 3, regroup ? 0 : 0.32);
+            // The same tempo ratio with longer bars can keep the slower
+            // hook on its original downbeats. Check both measured passages.
+            if (measured && options.Bars >= 8)
+                Search(a < b ? a : a * 0.75, a < b ? b * 0.75 : b, regroup ? 0.12 : 0.44);
+        }
+        if (!regroup || measured) Search(a, b, regroup ? 0.30 : 0);
+        return best;
+
+        void Search(double a, double b, double penalty)
+        {
+            if (a is < Beats.MinBpm or > Beats.MaxBpm || b is < Beats.MinBpm or > Beats.MaxBpm) return;
+            double ratio = Beats.Fold(a / b);
+            var cap = old.TempoLimits(options.MaxTempoPercent);
+            var other = next.TempoLimits(options.MaxTempoPercent);
+            if (ratio * (1 - cap.Down) > 1 + other.Up || 1 - other.Down > ratio * (1 + cap.Up)) return;
+            double gap = Math.Abs(Math.Log2(ratio));
+            // Permit the wider double-time glide only with two well-supported
+            // phrases and room for a gradual change. Respect per-tune protection.
+            if (gap > 0.33 || gap > 0.24 && (options.Bars < 12 || a / b is >= 0.71 and <= 1.41)) return;
+            for (int bars = options.Bars; bars >= (gap > 0.24 ? 12 : 4); bars -= 4)
             {
-                double? figure = FigureFit(old, left.Voice, left.At, left.Period, span / 2,
-                    next, right.Voice, right.At, span * ratio / 2);
-                double fit = figure is double local ? 1.65 * local :
-                    Math.Abs(old.Semitones - next.Semitones) < 0.1 && (left.Notes & right.Notes) != 0 ? 0.45 : 0;
-                double length = Measured(old) && Measured(next) ? 0.065 : 0.13;
-                double value = left.Score + right.Score + fit + length * bars - 0.15 * Math.Max(0, span - 31);
-                if (offers == null && value <= score) continue;
-                var match = new Match(bars, left.At, right.At, a, b) { Merit = value };
-                offers?.Add(match);
-                if (value <= score) continue;
-                best = match;
-                score = value;
+                options.Cancel.ThrowIfCancellationRequested();
+                double span = bars * 240 / a;
+                var leaving = Candidates(old, false, span).OrderByDescending(x => x.Score).Take(8).ToArray();
+                if (leaving.Length == 0) continue;
+                var entering = Candidates(next, true, span * ratio).OrderByDescending(x => x.Score).Take(8);
+                foreach (var right in entering)
+                foreach (var left in leaving)
+                {
+                    double? figure = FigureFit(old, left.Voice, left.At, left.Period, span / 2,
+                        next, right.Voice, right.At, span * ratio / 2);
+                    double fit = figure is double local ? 1.65 * local :
+                        Math.Abs(old.Semitones - next.Semitones) < 0.1 && (left.Notes & right.Notes) != 0 ? 0.45 : 0;
+                    double length = measured ? 0.055 : 0.13;
+                    double value = left.Score + right.Score + fit + length * bars - 0.15 * Math.Max(0, span - 31) - penalty;
+                    if (offers == null && value <= score) continue;
+                    var match = new Match(bars, left.At, right.At, a, b) { Merit = value, Landmark = right.Landmark };
+                    offers?.Add(match);
+                    if (value <= score) continue;
+                    best = match;
+                    score = value;
+                }
             }
         }
-        return best;
+    }
+
+    // Locate the arrival of a recognisable two-bar phrase on the original
+    // grid. A repeated backing gets no onset bonus just for playing loudly.
+    internal static (int Bar, double Strength) Landmark(DjPatterns grid, int voice, int start, int count)
+    {
+        int bar = -1;
+        double best = 0;
+        for (int j = start; j < start + count - 1; j++)
+        {
+            var now = grid.Cell(j, voice);
+            var next = grid.Cell(j + 1, voice);
+            if (now.Notes == 0 || next.Notes == 0 || now.Hits < 2) continue;
+            var prior = grid.Cell(j - 1, voice);
+            int motion = BitOperations.PopCount((uint)(now.Notes | next.Notes));
+            double contrast = prior.Notes == 0 ? 1 : 1 - now.Similarity(prior);
+            double density = Math.Min(1, (now.Hits + next.Hits) / 14.0);
+            double signature = grid.Part(j) switch { DjPart.Refrain => 0.26, DjPart.Motif => 0.20, _ => 0 };
+            double strength = 0.34 * density + 0.27 * Math.Min(motion / 4.0, 1)
+                + 0.26 * contrast + 0.13 * now.Similarity(next) + signature;
+            if (strength > best) (bar, best) = (j, strength);
+        }
+        return (bar, best);
     }
 
     private static IEnumerable<Candidate> Candidates(Clip clip, bool incoming, double span)
@@ -85,7 +122,9 @@ internal static partial class DjMix
         double low = incoming ? clip.In : Math.Max(clip.LastHighlight,
             Math.Max((clip.In + clip.Out) / 2, clip.FadeIn?.Tempo?.To ?? clip.FadeIn?.To ?? clip.In));
         double high = incoming ? Math.Min(clip.FirstHighlight, clip.FadeOut?.Tempo?.From ?? clip.FadeOut?.From ?? clip.Out) : clip.Out;
-        double margin = (clip.Out - clip.In) * (incoming ? 0.20 : 0.15);
+        double margin = (clip.Out - clip.In) * (grid.MeasuredBeats
+            ? incoming ? 0.27 : 0.32
+            : incoming ? 0.20 : 0.15);
         int count = (int)Math.Ceiling(span / period - 1e-6);
         double earliest = incoming ? low : Math.Max(low, high - span - margin);
         int first = Math.Max(0, (int)Math.Ceiling((earliest - origin) / period - 1e-6));
@@ -109,6 +148,7 @@ internal static partial class DjMix
             var drums = grid.Cell(index, roles.Drums);
             var lead = grid.Cell(index, roles.Melody);
             var part = clip.Analysis.Sections?.At(at + period / 2);
+            double? landmark = null;
             double score = total / (100.0 * count) - trim / Math.Max(1, margin) * 0.55;
             if (index % 4 == 0) score += 0.35;
             if (part?.Kind is SectionKind.Intro or SectionKind.Outro or SectionKind.Break) score -= 0.75;
@@ -116,7 +156,18 @@ internal static partial class DjMix
             {
                 if (grid.Part(index) == DjPart.Motif) score += 0.35;
                 if (grid.Part(index + count) == DjPart.Refrain) score += 0.6;
-                if (lead.Hits == 0 && lead.Notes == 0) continue;
+                if (grid.MeasuredBeats)
+                {
+                    // Work backwards from the figure. Prefer a pickup that puts
+                    // its first attack just ahead of a possible bass exchange.
+                    var (bar, strength) = Landmark(grid, roles.Melody, index, count);
+                    if (bar >= 0 && strength >= 0.60)
+                    {
+                        landmark = (bar - index) * period / span;
+                        score += strength * (1.25 - 2.4 * Math.Abs(landmark.Value - 0.34));
+                    }
+                }
+                if (lead.Hits == 0 && lead.Notes == 0 && landmark == null) continue;
                 // Give the new lead room, but ensure there is a rhythm at handover.
                 int handover = index + count / 2;
                 if (grid.MeasuredBeats && count >= 6)
@@ -160,7 +211,7 @@ internal static partial class DjMix
             }
             double cycle = incoming ? 0 : Period(clip, roles.Bass, at, at + span, period);
             yield return new(at, score, incoming ? lead.Notes : bass.Notes,
-                incoming ? roles.Melody : roles.Bass, cycle);
+                incoming ? roles.Melody : roles.Bass, cycle, landmark);
         }
     }
 

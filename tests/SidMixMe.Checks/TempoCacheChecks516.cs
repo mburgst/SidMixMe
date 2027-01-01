@@ -79,7 +79,49 @@ internal static class TempoCacheChecks516
     private static void Cache(Action<string, bool> check, string folder)
     {
         string path = Path.Combine(folder, "ratings-516");
-        var first = new DjAuditionCache(path, "engine-1");
+        string stress = Path.Combine(folder, "ratings-517");
+        using (var cold = new DjAuditionCache(stress, "benchmark"))
+        {
+            for (int i = 0; i < 1000; i++) cold.Measure($"case-{i}", () => i + 0.125, default);
+            check("one open handle for a thousand cold auditions", cold.Opens == 1);
+        }
+        using (var hot = new DjAuditionCache(stress, "benchmark"))
+        {
+            bool correct = true;
+            for (int i = 0; i < 1000; i++)
+                correct &= hot.Measure($"case-{i}", () => i + 0.125, default) == i + 0.125;
+            Console.WriteLine($"DJ restart 1000 trials · {hot.Statistics} · opens {hot.Opens}");
+            check("1000 DJ scores survive a restart with at least 95 percent hits", correct && hot.Hits >= 950 && hot.Opens == 1);
+            Parallel.For(1000, 10000, new ParallelOptions { MaxDegreeOfParallelism = 4 }, i =>
+            {
+                if (hot.Measure($"case-{i}", () => i + 0.125, default) != i + 0.125)
+                    throw new InvalidDataException("Mismatched cache record");
+            });
+            check("10000 parallel and serial scores stay bounded with one handle", hot.Count <= 4096 && hot.Opens == 1);
+            using var started = new ManualResetEventSlim();
+            using var resume = new ManualResetEventSlim();
+            using var abort = new CancellationTokenSource();
+            var job = Task.Run(() => hot.Measure("during-clear", () =>
+            {
+                started.Set();
+                if (!resume.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+                return 0.73;
+            }, default));
+            try
+            {
+                if (!started.Wait(TimeSpan.FromSeconds(15))) throw new TimeoutException();
+                abort.CancelAfter(10);
+                bool cancelled = false;
+                try { hot.Measure("during-clear", () => -1, abort.Token); }
+                catch (OperationCanceledException) { cancelled = true; }
+                check("cancelling the parallel waiter leaves the owner running", cancelled && !job.IsCompleted);
+                hot.Clear();
+            }
+            finally { resume.Set(); }
+            check("a cleared generation cannot repopulate the cache after rendering",
+                job.GetAwaiter().GetResult() == 0.73 && hot.Count == 0 && !File.Exists(Path.Combine(stress, "dj-scores.bin")));
+        }
+        using var first = new DjAuditionCache(path, "engine-1");
         var a = DjChecks515.Pulse("one.sid", "A");
         var b = DjChecks515.Pulse("two.sid", "B");
         string Key() => DjAuditionCache.Key(a, b, "a", "b", 0.4, 8);
@@ -89,7 +131,7 @@ internal static class TempoCacheChecks516
             (a.Start, b.Start) = (i * 11.25, i * 11.25 + 6.12345);
             first.Measure(Key(), () => i + 0.125, default);
         }
-        var restart = new DjAuditionCache(path, "engine-1");
+        using var restart = new DjAuditionCache(path, "engine-1");
         bool valid = true;
         for (int i = 0; i < 50; i++)
         {
@@ -101,14 +143,17 @@ internal static class TempoCacheChecks516
         }
         Console.WriteLine($"DJ disk cache after restart and translation {restart.Hits}/50 hits");
         check("whole-frame shifts reuse at least 90 percent of persisted DJ scores", valid && restart.Hits >= 45);
-        var other = new DjAuditionCache(path, "engine-2");
+        using var other = new DjAuditionCache(path, "engine-2");
         check("different rendering engines never share DJ ratings", other.Measure(Key(), () => 3, default) == 3 && other.Hits == 0);
         string previous = Key();
         a.Start += 0.25 / Player.SampleRate;
         b.Start += 0.25 / Player.SampleRate;
         check("a fractional frame changes the DJ audition signature", Key() != previous);
+        first.Dispose();
+        restart.Dispose();
+        other.Dispose();
         File.WriteAllBytes(Path.Combine(path, "dj-scores.bin"), [1, 2]);
-        var damaged = new DjAuditionCache(path, "engine-1");
+        using var damaged = new DjAuditionCache(path, "engine-1");
         check("a damaged DJ cache is safely repopulated", damaged.Measure(Key(), () => 1.2, default) == 1.2 && damaged.Hits == 0);
         damaged.Clear();
         check("clear removes disk and memory DJ scores", damaged.Measure(Key(), () => 0.2, default) == 0.2);

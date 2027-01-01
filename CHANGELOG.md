@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.17
+
+- Review main handovers and samples together or separately. Jump to uncovered gaps and measure silence in the rendered mix.
+- Re-evaluate edited DJ handovers against the generated take without losing manual changes.
+- Hear lead entries, alternating replies, loop pickups and bass changes on a beat ruler. Isolate the voices behind an event.
+- Move tempo points as a group, draw ramps and compare a private curve with the current one before applying it.
+- Compare setlist order and choose which occurrence settings to merge. Preview duration and transition fit.
+- Compare up to three drafts and the current handover in the full mix. Share source preparation and matching mixer history.
+- Investigate measured warnings with a source muted or attenuated. Apply an improvement as one reversible level change.
+- Resume master measurements before the first affected clip and reopen approvals when the surrounding layers or effects change.
+- Reuse the DJ score file across requests, track recent scores in constant time and show hit rates and estimated savings.
+- Render visible rows of the tempo overview on demand and share timeline geometry between painting and hit testing.
+
+The automatic DJ planner also considers distinctive incoming phrases, alternating voices, bass returns and compatible three-against-four rhythms.
+
 ## 0.5.16
 
 - Compare up to three DJ arrangements, with cues, timing, strengths and trade-offs. Stereo auditions now consider up to five candidates across the full overlap.

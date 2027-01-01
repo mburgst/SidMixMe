@@ -63,12 +63,12 @@ internal sealed partial class TimelineView : Control
         get => _document;
         set
         {
+            if (_document != null) _document.Changed -= InvalidateViewport;
             _document = value;
-            if (value is not null)
-                value.Changed += InvalidateVisual;
+            if (value != null) value.Changed += InvalidateViewport;
+            InvalidateViewport();
         }
     }
-
     public EditMode Mode { get; private set; }
     public bool SnapToBeat { get; set; } = true;
 
@@ -134,12 +134,13 @@ internal sealed partial class TimelineView : Control
     {
         ClipToBounds = true;
         Focusable = true;
+        SizeChanged += (_, _) => InvalidateViewport();
         _edge.Tick += (_, _) => ScrollAtEdge();
     }
 
     private void Moved()
     {
-        InvalidateVisual();
+        InvalidateViewport();
         ViewChanged?.Invoke();
     }
 
@@ -272,10 +273,12 @@ internal sealed partial class TimelineView : Control
     {
         if (_document is null || at.Y < RulerHeight)
             return null;
-        // The last one drawn lies on top.
-        foreach (Clip clip in DrawOrder().Reverse())
+        // Painting and pointer input use the same visible rectangles, with
+        // the selected clip on top. Never scan hidden lanes for a hover.
+        var visible = Viewport().Visible;
+        for (int i = visible.Count - 1; i >= 0; i--)
         {
-            Rect area = Area(clip);
+            var (clip, area) = visible[i];
             if (!area.Inflate(new Thickness(Grip / 2, 0)).Contains(at))
                 continue;
             foreach ((int track, Rect strip) in Strips(clip, area))
@@ -285,13 +288,63 @@ internal sealed partial class TimelineView : Control
         return null;
     }
 
-    private IEnumerable<Clip> DrawOrder()
+    internal Clip? ClipAt(Point at) => HitTest(at)?.Clip;
+
+    private sealed class Layout
     {
-        Clip? selected = null;
-        foreach (Clip clip in _document!.Mix.Clips)
-            if (clip.Id == _document.SelectedId) selected = clip;
-            else yield return clip;
-        if (selected is not null) yield return selected;
+        public readonly List<(Clip Clip, Rect Area)> Visible = [];
+        public readonly List<Rect> Lanes = [];
+        public bool Solo;
+        public bool Dirty = true;
+    }
+    private readonly Layout _layout = new();
+
+    private void InvalidateViewport()
+    {
+        _layout.Dirty = true;
+        InvalidateVisual();
+    }
+
+    private Layout Viewport()
+    {
+        if (!_layout.Dirty || _document == null) return _layout;
+        _layout.Dirty = false;
+        _layout.Visible.Clear();
+        _layout.Lanes.Clear();
+        _layout.Solo = false;
+        int count = Math.Min(LaneCount, 1 + (int)Math.Ceiling((Bounds.Height + _offsetY) / Math.Min(HeaderHeight, EmptyLane)));
+        var top = new double[Math.Max(0, count)];
+        foreach (Clip clip in _document.Mix.Clips)
+        {
+            _layout.Solo |= clip.Solo;
+            if ((uint)clip.Lane < top.Length) top[clip.Lane] = Math.Max(top[clip.Lane], HeightOf(clip));
+        }
+        double y = RulerHeight + 4 - _offsetY;
+        for (int lane = 0; lane < count; lane++)
+        {
+            double height = top[lane] == 0 ? EmptyLane : top[lane];
+            top[lane] = y;
+            if (y + height > RulerHeight && y < Bounds.Height)
+                _layout.Lanes.Add(new Rect(0, y, Bounds.Width, height));
+            y += height + LaneGap;
+        }
+        (Clip Clip, Rect Area)? selected = null;
+        foreach (Clip clip in _document.Mix.Clips)
+        {
+            if ((uint)clip.Lane >= top.Length || top[clip.Lane] >= Bounds.Height) continue;
+            double left = ToX(clip.Start);
+            if (left > Bounds.Width + Grip) continue;
+            // Even the slowest permitted playback cannot reach the viewport.
+            if (left + Math.Max(4, _scale * (clip.Out - clip.In) / TimeMap.MinTempo) < -Grip) continue;
+            double height = HeightOf(clip);
+            if (top[clip.Lane] + height <= RulerHeight) continue;
+            var area = new Rect(left, top[clip.Lane], Math.Max(4, ToX(MixPlan.EndOf(clip)) - left), height);
+            if (area.Right < -Grip) continue;
+            if (clip.Id == _document.SelectedId) selected = (clip, area);
+            else _layout.Visible.Add((clip, area));
+        }
+        if (selected is { } last) _layout.Visible.Add(last);
+        return _layout;
     }
 
     // ---- drawing ----------------------------------------------------------------
@@ -304,31 +357,14 @@ internal sealed partial class TimelineView : Control
         if (_document is null)
             return;
 
-        // Measure the lanes once per frame. Only visible clips need a time map
-        // and a waveform, even when hundreds of tunes are on the timeline.
-        int count = Math.Min(LaneCount, 1 + (int)Math.Ceiling((Bounds.Height + _offsetY) / Math.Min(HeaderHeight, EmptyLane)));
-        var top = new double[count];
-        foreach (Clip clip in _document.Mix.Clips)
-            if ((uint)clip.Lane < count) top[clip.Lane] = Math.Max(top[clip.Lane], HeightOf(clip));
-        double y = RulerHeight + 4 - _offsetY;
-        for (int lane = 0; lane < count; lane++)
-        {
-            double height = top[lane] == 0 ? EmptyLane : top[lane];
-            top[lane] = y;
-            if (y + height > RulerHeight && y < Bounds.Height)
-                context.FillRectangle(LaneBack, new Rect(0, y, Bounds.Width, height));
-            y += height + LaneGap;
-        }
-        bool anySolo = _document.Mix.Clips.Any(c => c.Solo);
-        foreach (Clip clip in DrawOrder())
-        {
-            if ((uint)clip.Lane >= count || top[clip.Lane] >= Bounds.Height) continue;
-            double left = ToX(clip.Start), height = HeightOf(clip);
-            if (left > Bounds.Width || top[clip.Lane] + height <= RulerHeight) continue;
-            var area = new Rect(left, top[clip.Lane], Math.Max(4, ToX(MixPlan.EndOf(clip)) - left), height);
+        var layout = Viewport();
+        foreach (var lane in layout.Lanes) context.FillRectangle(LaneBack, lane);
+        _currentWaves.Clear();
+        foreach (var (clip, area) in layout.Visible)
             if (area.Right >= 0 && area.X <= Bounds.Width)
-                DrawClip(context, clip, area, anySolo);
-        }
+                DrawClip(context, clip, area, layout.Solo);
+        (_currentWaves, _lastWaves) = (_lastWaves, _currentWaves);
+        _currentWaves.Clear();
         if (_dropAt is double drop)
             context.DrawRectangle(LoopFill, LoopPen, new Rect(ToX(drop), LaneTop(_dropLane), 120, HeaderHeight));
         if (_marquee is { } areaToSelect)
@@ -384,7 +420,16 @@ internal sealed partial class TimelineView : Control
         if (original is { } stems)
         {
             if (!SamplesOf.TryGetValue(clip, out var previous) || previous != stems.HasSamples)
+            {
                 SamplesOf.AddOrUpdate(clip, stems.HasSamples);
+                if (!_layout.Dirty && (previous?.Any(x => x) == true || stems.HasSamples.Any(x => x)))
+                {
+                    // This is a render callback. Mark layout stale now, then
+                    // schedule one repaint after the current pass finishes.
+                    _layout.Dirty = true;
+                    Dispatcher.UIThread.Post(InvalidateVisual, DispatcherPriority.Background);
+                }
+            }
             stems.UpdatePeaks();
         }
 
@@ -449,12 +494,31 @@ internal sealed partial class TimelineView : Control
     /// <summary>The clip as it is before tempo and loops: the waveform is drawn from that.</summary>
     internal static Clip Plain(Clip clip) => new() { File = clip.File, Song = clip.Song, Length = clip.Length, Title = clip.Title, Sound = clip.Sound };
 
+    // Retain geometry only for immutable stems from the previous viewport.
+    // Fader, palette and selection changes repaint with a new brush but do
+    // not resample the waveform. The exact tempo points are compared too.
+    private readonly record struct WaveKey(StemSet Stems, Rect Plot, double Width, double Offset,
+        double Scale, double Start, double In, double Out, double Length, double Speed,
+        TuneLoop? Loop, VoiceLoop? Voice);
+    private sealed record WavePath(WaveKey Key, CurvePoint[] Tempo, StreamGeometry Geometry);
+    private Dictionary<(Clip, int), WavePath> _currentWaves = [], _lastWaves = [];
+
     private void DrawWave(DrawingContext context, Clip clip, TimeMap time, double heardIn, StemSet stems, int track, Rect plot, IBrush brush)
     {
         int from = (int)Math.Max(plot.X, 0), to = (int)Math.Min(plot.Right, Bounds.Width);
         if (to <= from)
             return;
-        Piece[] pieces = Arrangement.Of(clip, track < 0 ? null : clip.Tracks[track].Loop);
+        VoiceLoop? loop = track < 0 ? null : clip.Tracks[track].Loop;
+        var key = new WaveKey(stems, plot, Bounds.Width, _offsetX, _scale, clip.Start, clip.In,
+            clip.Out, clip.Length, clip.Speed, clip.Loop, loop);
+        if (!stems.IsLive && _lastWaves.TryGetValue((clip, track), out var cached) &&
+            key == cached.Key && clip.Tempo.Points.SequenceEqual(cached.Tempo))
+        {
+            _currentWaves[(clip, track)] = cached;
+            context.DrawGeometry(brush, null, cached.Geometry);
+            return;
+        }
+        Piece[] pieces = Arrangement.Of(clip, loop);
         double middle = plot.Center.Y, half = plot.Height / 2;
         var geometry = new StreamGeometry();
         using (StreamGeometryContext path = geometry.Open())
@@ -486,6 +550,8 @@ internal sealed partial class TimelineView : Control
                 at = next;
             }
         }
+        if (!stems.IsLive && _currentWaves.Count < 512)
+            _currentWaves[(clip, track)] = new(key, [.. clip.Tempo.Points], geometry);
         context.DrawGeometry(brush, null, geometry);
     }
 
@@ -605,8 +671,11 @@ internal sealed partial class TimelineView : Control
             DrawGlide(clip.FadeIn?.Tempo);
             DrawGlide(clip.FadeOut?.Tempo);
         }
-        foreach (CurvePoint point in curve.Points)
+        int first = curve.UpperBound(Math.BitDecrement(time.ToArranged(ToSeconds(-PointRadius) - clip.Start + heardIn)));
+        int end = curve.UpperBound(time.ToArranged(ToSeconds(Bounds.Width + PointRadius) - clip.Start + heardIn));
+        for (int i = first; i < end; i++)
         {
+            CurvePoint point = curve.Points[i];
             var center = new Point(ToX(clip.Start + time.ToHeard(point.At) - heardIn), ToY(point.Value, plot));
             if (Mode == EditMode.Tempo && Blend.AutomaticAt(clip, point.At))
                 context.DrawRectangle(point == _point ? Text : SoloOn, PointEdge,
@@ -908,6 +977,7 @@ internal sealed partial class TimelineView : Control
         Point at = e.GetPosition(this);
         if (_drag == Drag.None || _document is null)
         {
+            var hovered = HitTest(at);
             if (at.Y < RulerHeight && _document is not null)
             {
                 var mark = _document.Mix.Markers.FirstOrDefault(m => Math.Abs(ToX(m.At) - at.X) <= 5);
@@ -917,7 +987,7 @@ internal sealed partial class TimelineView : Control
                 if (_rulerHint != hint) Hint?.Invoke(hint);
                 _rulerHint = hint;
             }
-            else if (HitTest(at) is { } marked && HighlightAt(marked, at) is { } part)
+            else if (hovered is { } marked && HighlightAt(marked, at) is { } part)
             {
                 string hint = $"Must Play   {Clock(part.Part.From, true)} – {Clock(part.Part.To, true)}   ·   " +
                     (part.To == 0 ? "Trimmed out. Click to edit the protected range." :
@@ -925,19 +995,19 @@ internal sealed partial class TimelineView : Control
                 if (_rulerHint != hint) Hint?.Invoke(hint);
                 _rulerHint = hint;
             }
-            else if (HitTest(at) is { Track: < 0 } hit && _tempos.TryGetValue(hit.Clip, out var label) && label.Area.Contains(at))
+            else if (hovered is { Track: < 0 } hit && _tempos.TryGetValue(hit.Clip, out var label) && label.Area.Contains(at))
             {
                 string hint = TempoHint(hit.Clip, label.Time);
                 if (_rulerHint != hint) Hint?.Invoke(hint);
                 _rulerHint = hint;
             }
-            else if (HitTest(at) is { } voiceHit && BadgeAt(voiceHit, at) is { } badge)
+            else if (hovered is { } voiceHit && BadgeAt(voiceHit, at) is { } badge)
             {
                 if (_rulerHint != badge.Hint) Hint?.Invoke(badge.Hint);
                 _rulerHint = badge.Hint;
             }
             else _rulerHint = null;
-            Cursor = CursorAt(at);
+            Cursor = CursorAt(at, hovered);
             return;
         }
         (_pointer, _free) = (at, e.KeyModifiers.HasFlag(KeyModifiers.Shift));
@@ -1239,12 +1309,12 @@ internal sealed partial class TimelineView : Control
         return near.Length > 0 ? near.MinBy(c => Math.Abs(c - wanted)) : Beats.Snap(clip, wanted);
     }
 
-    private Cursor CursorAt(Point at)
+    private Cursor CursorAt(Point at, Hit? hovered)
     {
         StandardCursorType type = StandardCursorType.Arrow;
-        if (HitTest(at) is { } hit)
+        if (hovered is { } hit)
         {
-            Rect area = Area(hit.Clip);
+            Rect area = hit.Strip;
             if (HighlightAt(hit, at) is { } mark)
                 type = Math.Min(at.X - mark.Band.X, mark.Band.Right - at.X) <= Math.Min(Grip, mark.Band.Width / 3)
                     ? StandardCursorType.SizeWestEast : StandardCursorType.Hand;

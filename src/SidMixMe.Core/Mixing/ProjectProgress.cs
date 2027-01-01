@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text.Json;
+using SidMixMe.Audio;
 
 namespace SidMixMe.Mixing;
 
@@ -104,28 +105,67 @@ internal sealed record SetlistLinks(Dictionary<string, EntryLink> Entries, int R
 /// <summary>Approve the actual pair. Edits invalidate only the affected approvals. Undo restores them.</summary>
 internal static class TransitionReview
 {
-    private static string Signature(TransitionInfo pair)
+    // Bind approval to the two decks plus the layers and echo tails in
+    // their handover. Cosmetic labels, paths and colours do not change it.
+    private static Clip Source(Clip clip)
     {
-        static Clip Source(Clip clip)
-        {
-            var copy = clip.Copy();
-            copy.File = "";
-            copy.Colour = null;
-            copy.Locked = copy.LockTransition = false;
-            copy.BuiltStart = null;
-            copy.BuiltStamp = null;
-            return copy;
-        }
-        var data = new[] { Source(pair.From), Source(pair.To) };
-        return Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data, Mix.Json)));
+        var copy = clip.Copy();
+        copy.File = "";
+        copy.Colour = null;
+        copy.Locked = copy.LockTransition = false;
+        copy.BuiltStart = null;
+        copy.BuiltStamp = null;
+        return copy;
     }
 
-    public static bool Approved(Mix mix, TransitionInfo pair) =>
-        mix.ReviewedTransitions?.TryGetValue(pair.To.Id, out var stamp) == true && stamp == Signature(pair);
+    private static string Digest(object data) =>
+        Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(data, Mix.Json)));
+
+    private static Clip Audible(Clip clip)
+    {
+        var copy = Source(clip);
+        copy.Author = copy.Title = "";
+        copy.Pinned = false;
+        copy.Lane = 0;
+        return copy;
+    }
+
+    internal static string Surroundings(Mix mix, TransitionInfo pair)
+    {
+        double oldEnd = MixPlan.EndOf(pair.From);
+        double start = Math.Min(oldEnd, pair.To.Start) - 0.25;
+        double end = Math.Max(oldEnd, pair.To.Start) + 0.25;
+        bool solo = mix.Clips.Any(c => c.Solo);
+        List<Clip> extra = [];
+        foreach (var clip in mix.Clips)
+        {
+            if (clip == pair.From || clip == pair.To || clip.Mute || solo && !clip.Solo || clip.Start > end) continue;
+            // Even the slowest allowed tempo and three full echo taps cannot
+            // bring a distant clip into this overlap. Avoid constructing its map.
+            if (clip.Start + (clip.Out - clip.In) / TimeMap.MinTempo + 2.5 < start) continue;
+            if (MixPlan.LastFrameExclusive(clip) <= start * Player.SampleRate) continue;
+            var copy = Audible(clip);
+            copy.Start = Math.Round(copy.Start - pair.To.Start, 9);
+            extra.Add(copy);
+        }
+        return extra.Count == 0 && !solo && mix.Gain == 1 ? "" : Digest(new { extra, solo, mix.Gain });
+    }
+
+    private static string Signature(TransitionInfo pair, string surroundings) =>
+        "2:" + Digest(new[] { Audible(pair.From), Audible(pair.To) }) + surroundings;
+
+    public static bool Approved(Mix mix, TransitionInfo pair)
+    {
+        if (mix.ReviewedTransitions?.TryGetValue(pair.To.Id, out var stamp) != true) return false;
+        string context = Surroundings(mix, pair);
+        // Keep legacy approvals for plain two-deck handovers only.
+        return stamp == Signature(pair, context) || context == "" && stamp is { Length: 64 } &&
+            stamp == Digest(new[] { Source(pair.From), Source(pair.To) });
+    }
 
     public static void Set(Mix mix, TransitionInfo pair, bool approve)
     {
-        if (approve) (mix.ReviewedTransitions ??= [])[pair.To.Id] = Signature(pair);
+        if (approve) (mix.ReviewedTransitions ??= [])[pair.To.Id] = Signature(pair, Surroundings(mix, pair));
         else mix.ReviewedTransitions?.Remove(pair.To.Id);
         if (mix.ReviewedTransitions?.Count == 0) mix.ReviewedTransitions = null;
     }

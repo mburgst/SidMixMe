@@ -37,7 +37,7 @@ internal enum DjHandle { Start, Length, Release }
 
 /// <summary>Changes are private to one alternative. Preview mutes never enter
 /// the draft, its undo step, or a saved project.</summary>
-internal sealed class DjAlternative
+internal sealed partial class DjAlternative
 {
     internal Mix Mix { get; }
     internal Clip Left { get; }
@@ -82,6 +82,10 @@ internal sealed class DjAlternative
         double intro = alternatives.Min(c => c.Entry.From);
         if (alternatives.Max(c => c.Entry.From) - intro > 0.1)
             notes.Add(Entry.From - intro > 0.1 ? $"Skips {Entry.From - intro:0.0} s more intro" : "Keeps the most intro");
+        if (Entry.Dj is { BreakBeats: > 0 } drop)
+            notes.Add($"{drop.BreakBeats}-beat break");
+        if (Entry.Dj is { Guide: > 0 } pick && alternatives.Any(c => c.Entry.Dj?.Guide != pick.Guide))
+            notes.Add($"Incoming voice {pick.Guide}");
         double outro = alternatives.Max(c => c.Exit.To);
         if (outro - alternatives.Min(c => c.Exit.To) > 0.1)
             notes.Add(outro - Exit.To > 0.1 ? $"Cuts {outro - Exit.To:0.0} s more outro" : "Keeps the most outro");

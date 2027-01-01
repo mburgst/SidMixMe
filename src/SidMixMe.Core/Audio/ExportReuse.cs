@@ -7,7 +7,7 @@ namespace SidMixMe.Audio;
 
 /// <summary>Levels and mixer state depend on rendered sound, not on editor metadata.
 /// On a restart both caches are tied to the same runtime, SID engine and ROM set.</summary>
-internal sealed class ExportReuse
+internal sealed partial class ExportReuse
 {
     private static readonly ConditionalWeakTable<StemService, History> Histories = new();
     internal static (int Levels, int Points) Count(StemService stems)
@@ -25,6 +25,7 @@ internal sealed class ExportReuse
         {
             if (levels) history.Levels.Clear();
             else history.Points.Clear();
+            history.Scans.Clear();
         }
     }
     private sealed class History
@@ -32,6 +33,7 @@ internal sealed class ExportReuse
         internal readonly Lock Gate = new();
         internal readonly List<(long At, string Key, byte[] State)> Points = [];
         internal readonly List<(ExportWindow Window, string Key, MasterReport Report)> Levels = [];
+        internal readonly List<ScanPoint> Scans = [];
     }
 
     private readonly History _history;

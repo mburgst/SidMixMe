@@ -811,6 +811,7 @@ public sealed class StemService : IDisposable
     public void Dispose()
     {
         _closing.Cancel();
+        DjAuditionCache.Close(this);
         Task[] workers;
         lock (_gate)
         {

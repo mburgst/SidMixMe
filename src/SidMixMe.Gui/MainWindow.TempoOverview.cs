@@ -1,5 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
+using Avalonia.VisualTree;
 using Avalonia.Layout;
 using Avalonia.Media;
 using SidMixMe.Mixing;
@@ -29,12 +31,15 @@ internal sealed partial class MainWindow
         var up = new TextBox { Name = "MaxFaster", Width = 62, PlaceholderText = "Auto", MaxLength = 2 };
         var save = new Button { Content = "Set BPM", Classes = { "accent" } };
         var reset = new Button { Content = "Original in section" };
+        var curve = new Button { Content = "Edit curve…" };
         var limits = new Button { Content = "Apply limits" };
         var reveal = new Button { Content = "Show on timeline" };
         var why = new TextBlock { Name = "TempoReason", TextWrapping = TextWrapping.Wrap, MinHeight = 38 };
         var feedback = new TextBlock { Foreground = Brush.Parse(Colours.Warning), TextWrapping = TextWrapping.Wrap };
         var mix = _document.Mix;
         Clip[] clips = [];
+        var rowNumbers = new Dictionary<Clip, int>();
+        bool refreshing = false;
         Clip? Picked() => (uint)list.SelectedIndex < clips.Length ? clips[list.SelectedIndex] : null;
         static string Number(double? bpm) => bpm is double n ? $"{n:0.##}" : "—";
         static TextBlock Text(string text, string colour = Colours.Text) => new()
@@ -59,22 +64,44 @@ internal sealed partial class MainWindow
             return grid;
         }
 
-        Grid Row(Clip c, int i)
+        void UpdateRow(Grid grid, Clip c)
         {
-            TextBlock At(int part)
+            // Reuse the cells. A virtualized list creates controls only for
+            // the visible items. Redraw only values changed by this edit.
+            int i = rowNumbers[c];
+            var map = new TimeMap(c.Speed, c.Tempo);
+            void Put(int index, string text, string colour = Colours.Soft, string? tip = null)
             {
-                var reading = TempoReading.At(c, TempoOverview.Position(c, part));
+                var cell = (TextBlock)grid.Children[index];
+                if (cell.Text == text && (string?)cell.Tag == tip) return;
+                cell.Text = text;
+                cell.Tag = tip;
+                cell.Foreground = Brush.Parse(colour);
+                ToolTip.SetTip(cell, tip);
+            }
+            void At(int part)
+            {
+                var reading = TempoReading.At(c, TempoOverview.Position(c, part), map);
                 var delta = Math.Abs(reading.Factor - 1);
-                var cell = Text(Number(reading.Current), delta > 0.12 ? Colours.Bad :
-                    delta > 0.06 ? Colours.Warning : delta > 0.0001 ? Colours.Accent : Colours.Text);
-                ToolTip.SetTip(cell, $"{reading.Factor - 1:+0.0%;-0.0%;0%} · {reading.Cause}");
-                return cell;
+                Put(3 + part, Number(reading.Current), delta > 0.12 ? Colours.Bad :
+                    delta > 0.06 ? Colours.Warning : delta > 0.0001 ? Colours.Accent : Colours.Text,
+                    $"{reading.Factor - 1:+0.0%;-0.0%;0%} · {reading.Cause}");
             }
             int cap = c.TempoLimit ?? _document.Options.MaxTempoPercent;
-            return Cells(Text($"{i+1}   {c.Title}"), Text(Number(c.Bpm), Colours.Soft), Text(Number(c.Bpm * c.Speed), Colours.Soft),
-                At(0), At(1), At(2), Text(c.ProtectTempo ? "Protected" :
-                    c.Directional?.Describe(cap) ?? (cap > 0 ? $"±{cap}%" : "Unlimited"), Colours.Soft));
+            Put(0, $"{i+1}   {c.Title}", Colours.Text);
+            Put(1, Number(c.Bpm));
+            Put(2, Number(c.Bpm * c.Speed));
+            for (int part = 0; part < 3; part++) At(part);
+            Put(6, c.ProtectTempo ? "Protected" :
+                c.Directional?.Describe(cap) ?? (cap > 0 ? $"±{cap}%" : "Unlimited"));
         }
+
+        list.ItemTemplate = new FuncDataTemplate<Clip>((clip, _) =>
+        {
+            var cells = Cells(Text(""), Text(""), Text(""), Text(""), Text(""), Text(""), Text(""));
+            if (clip != null) { cells.Tag = clip; UpdateRow(cells, clip); }
+            return cells;
+        });
 
         void ReadCursor()
         {
@@ -99,7 +126,7 @@ internal sealed partial class MainWindow
             bool editable = !c.ProtectTempo && !locked;
             protect.Content = c.ProtectTempo ? "Allow tempo edits" : "Protect original";
             protect.IsEnabled = !locked;
-            clear.IsEnabled = restore.IsEnabled = editable;
+            curve.IsEnabled = clear.IsEnabled = restore.IsEnabled = editable;
             ReadCursor();
             save.IsEnabled = value.IsEnabled = editable && r.Original.HasValue;
             reset.IsEnabled = limits.IsEnabled = down.IsEnabled = up.IsEnabled = editable;
@@ -122,10 +149,26 @@ internal sealed partial class MainWindow
 
         void Refresh(Clip? current)
         {
-            clips = [.. mix.Decks.OrderBy(c => c.Start)];
-            list.ItemsSource = clips.Select(Row).ToArray();
-            list.SelectedIndex = Math.Max(0, Array.IndexOf(clips, current));
-            list.ScrollIntoView(list.SelectedIndex);
+            refreshing = true;
+            try
+            {
+                var ordered = mix.Decks.OrderBy(c => c.Start).ToArray();
+                if (!clips.SequenceEqual(ordered))
+                {
+                    clips = ordered;
+                    rowNumbers.Clear();
+                    for (int i = 0; i < clips.Length; i++) rowNumbers[clips[i]] = i;
+                    list.ItemsSource = clips;
+                    list.SelectedIndex = current != null ? rowNumbers.GetValueOrDefault(current, 0) : 0;
+                    list.ScrollIntoView(list.SelectedIndex);
+                }
+                else
+                {
+                    foreach (var grid in list.GetVisualDescendants().OfType<Grid>())
+                        if (grid.Tag is Clip c) UpdateRow(grid, c);
+                }
+            }
+            finally { refreshing = false; }
             Choose();
         }
 
@@ -199,7 +242,15 @@ internal sealed partial class MainWindow
         save.Click += (_, _) => Edit(false);
         reset.Click += (_, _) => Edit(true);
         parts.SelectionChanged += (_, _) => FocusPart();
-        list.SelectionChanged += (_, _) => Choose();
+        list.SelectionChanged += (_, _) => { if (!refreshing) Choose(); };
+        curve.Click += async (_, _) =>
+        {
+            if (Picked() is { } c && await EditTempoCurve(dialog, c))
+            {
+                Refresh(c);
+                feedback.Text = "Curve applied. Undo with Ctrl+Z after closing.";
+            }
+        };
         reveal.Click += (_, _) =>
         {
             if (Picked() is not { } c) return;
@@ -214,7 +265,7 @@ internal sealed partial class MainWindow
             Margin = new Thickness(14), Spacing = 6, Children =
             {
                 Text("BPM   ·   Grey = original, dashed = base, blue = playback, amber = automatic glide. Click the graph to seek.", Colours.Soft),
-                head, list, detail, graph, why, Line(parts, value, Text("BPM"), save, reset),
+                head, list, detail, graph, why, Line(parts, value, Text("BPM"), save, reset, curve),
                 Line(restore, clear, protect, all),
                 Line(Text("Slower up to"), down, Text("%    Faster up to"), up, Text("%"), limits,
                      Text("Blank inherits the current limit", Colours.Soft)),
@@ -223,7 +274,13 @@ internal sealed partial class MainWindow
         }};
         Refresh(_document.Selected);
         var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
-        timer.Tick += (_, _) => ReadCursor();
+        double last = _cursor;
+        timer.Tick += (_, _) =>
+        {
+            if (_cursor == last || dialog.OwnedWindows.Count > 0) return;
+            last = _cursor;
+            ReadCursor();
+        };
         timer.Start();
         try { await dialog.ShowDialog(this); }
         finally { timer.Stop(); }

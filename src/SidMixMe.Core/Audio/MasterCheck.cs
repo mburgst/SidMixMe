@@ -4,7 +4,29 @@ using SidMixMe.Sid;
 
 namespace SidMixMe.Audio;
 
-public sealed record MasterIssue(double At, string Message);
+public enum MasterProblem { Other, Silence, Level, Limiter, Peak, Click, Channel, Phase, BassPhase, BassRise, BassDrop }
+
+public sealed record MasterIssue(double At, string Message)
+{
+    public MasterProblem Kind { get; init; }
+    public double Duration { get; init; }
+    public double? Magnitude { get; init; }
+    internal string Description
+    {
+        get
+        {
+            string extent = Duration >= 0.001 ? $"   ·   {Duration:0.###} s" : "";
+            string value = Magnitude is not double db ? "" : Kind switch
+            {
+                MasterProblem.BassPhase or MasterProblem.Phase => $"   ·   worst loss {db:0.0} dB",
+                MasterProblem.Channel => $"   ·   {db:0.0} dBFS",
+                MasterProblem.BassRise or MasterProblem.BassDrop => $"   ·   {db:+0.0;-0.0;0} dB",
+                _ => ""
+            };
+            return Message + value + extent;
+        }
+    }
+}
 
 /// <summary>Measurements of the final stereo signal, after the look-ahead limiter and before lossy encoding.</summary>
 public sealed record MasterReport(double? Lufs, double TruePeakDb, double ReductionDb, IReadOnlyList<MasterIssue> Issues)
@@ -22,15 +44,30 @@ public sealed record MasterReport(double? Lufs, double TruePeakDb, double Reduct
 internal sealed class MasterCheck
 {
     private const int Step = LoudnessMeter.Rate / 10;
-    private readonly List<MasterIssue> _issues = [];
-    private readonly List<double> _energies = [];
-    private readonly Intersample _leftPeak = new(), _rightPeak = new();
+    private List<MasterIssue> _issues = [];
+    private List<double> _energies = [];
+    private Intersample _leftPeak = new(), _rightPeak = new();
     private LoudnessMeter.Weight _left, _right;
-    private readonly StereoCheck _stereo = new();
+    private StereoCheck _stereo = new();
     private long _frames;
     private int _silence, _lastJump = -20, _lastReduction = -20;
     private double _power, _peak, _samplePeak, _reduction;
     private long _peakAt;
+    private int _silenceIndex = -1, _limiterIndex = -1;
+    internal int HistorySize => _energies.Count * sizeof(double) + _issues.Count * 160 + 2048;
+
+    // Include all detector history. Resuming the mixer alone would lose
+    // integrated loudness, partially accumulated blocks and ongoing warnings.
+    internal MasterCheck Snapshot()
+    {
+        var copy = (MasterCheck)MemberwiseClone();
+        copy._issues = [.. _issues];
+        copy._energies = [.. _energies];
+        copy._leftPeak = _leftPeak.Copy();
+        copy._rightPeak = _rightPeak.Copy();
+        copy._stereo = _stereo.Copy();
+        return copy;
+    }
 
     public static MasterReport Measure(MixPlan plan, Action<double>? progress, CancellationToken token, MixRange? range = null,
         ExportReuse? reuse = null)
@@ -40,10 +77,13 @@ internal sealed class MasterCheck
         var renderer = new MixRenderer(Player.SampleRate);
         var block = new float[ExportWindow.Block * 2];
         long begin = reuse?.Resume(window.Start, ref renderer) ?? 0;
+        if (reuse != null && window.Start == 0)
+            begin = reuse.ResumeScan(window.End, ref renderer, ref inspector);
         for (long at = begin; at < window.End; at += ExportWindow.Block)
         {
             token.ThrowIfCancellationRequested();
             reuse?.Remember(at, window.Start, renderer);
+            if (window.Start == 0) reuse?.SaveScan(at, window.End, renderer, inspector);
             Span<float> stereo = window.Read(plan, renderer, block, at);
             float gain = renderer.TakeMinimumGain();
             if (!stereo.IsEmpty) inspector.Add(stereo, gain);
@@ -70,10 +110,27 @@ internal sealed class MasterCheck
         _stereo.Add(stereo, _frames, _issues);
         double reduction = -Db(minimumGain);
         _reduction = Math.Max(reduction, _reduction);
-        if (reduction > 3 && _energies.Count - _lastReduction >= 20)
+        if (reduction <= 3) _limiterIndex = -1;
+        else if (_limiterIndex >= 0)
+        {
+            var first = _issues[_limiterIndex];
+            double worst = Math.Max(first.Magnitude ?? 0, reduction);
+            _issues[_limiterIndex] = first with
+            {
+                Magnitude = worst,
+                Message = $"Limiter reduction {worst:F1} dB",
+                Duration = (double)(_frames + stereo.Length / 2) / Player.SampleRate - first.At
+            };
+        }
+        else if (_energies.Count - _lastReduction >= 20)
         {
             _lastReduction = _energies.Count;
-            _issues.Add(new((double)_frames / Player.SampleRate, $"Limiter reduction {reduction:F1} dB"));
+            _limiterIndex = _issues.Count;
+            _issues.Add(new((double)_frames / Player.SampleRate, $"Limiter reduction {reduction:F1} dB")
+            {
+                Kind = MasterProblem.Limiter, Magnitude = reduction,
+                Duration = (double)(stereo.Length / 2) / Player.SampleRate
+            });
         }
         for (int i = 0; i < stereo.Length; i += 2)
         {
@@ -84,14 +141,22 @@ internal sealed class MasterCheck
             if (++_frames % Step != 0) continue;
             _energies.Add(_power / Step);
             _silence = _samplePeak < 0.00056234 ? _silence + 1 : 0; // -65 dBFS
-            if (_silence == 10) _issues.Add(new((_energies.Count - 10) / 10.0, "At least 1 s of silence"));
+            if (_silence == 10)
+            {
+                _silenceIndex = _issues.Count;
+                _issues.Add(new((_energies.Count - 10) / 10.0, "At least 1 s of silence")
+                    { Kind = MasterProblem.Silence, Duration = 1 });
+            }
+            else if (_silence > 10)
+                _issues[_silenceIndex] = _issues[_silenceIndex] with { Duration = _silence / 10.0 };
             _power = _samplePeak = 0;
             if (_energies.Count < 8 || _energies.Count - _lastJump < 20) continue;
             double before = Four(4), after = Four(0);
             if (Math.Min(before, after) > -48 && Math.Abs(before - after) >= 9)
             {
                 _lastJump = _energies.Count;
-                _issues.Add(new((_energies.Count - 4) / 10.0, $"Level change {after - before:+0.0;-0.0} LU in 0.4 s"));
+                _issues.Add(new((_energies.Count - 4) / 10.0, $"Level change {after - before:+0.0;-0.0} LU in 0.4 s")
+                    { Kind = MasterProblem.Level, Duration = 0.4, Magnitude = after - before });
             }
         }
 
@@ -109,7 +174,8 @@ internal sealed class MasterCheck
         if (_frames % Step != 0) _energies.Add(_power / (_frames % Step));
         double integrated = _frames == 0 ? 0 : LoudnessMeter.IntegratedPower([.. _energies], _frames);
         if (Db(_peak) > MasterReport.CeilingDb)
-            _issues.Add(new((double)_peakAt / Player.SampleRate, $"True peak {Db(_peak):F1} dBTP"));
+            _issues.Add(new((double)_peakAt / Player.SampleRate, $"True peak {Db(_peak):F1} dBTP")
+                { Kind = MasterProblem.Peak, Magnitude = Db(_peak) });
         return new(integrated > 0 ? LoudnessMeter.ToLufs(integrated) : null,
             Db(_peak), _reduction, Array.AsReadOnly(_issues.OrderBy(i => i.At).ToArray()));
     }
@@ -122,6 +188,12 @@ internal sealed class MasterCheck
         private static readonly float[] A = Coefficients(0.25), B = Coefficients(0.5), C = Coefficients(0.75);
         private readonly float[] _ring = new float[Taps * 2];
         private int _index;
+        internal Intersample Copy()
+        {
+            var copy = new Intersample { _index = _index };
+            _ring.CopyTo(copy._ring, 0);
+            return copy;
+        }
 
         internal float Next(float sample)
         {

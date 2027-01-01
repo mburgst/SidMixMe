@@ -7,7 +7,7 @@ namespace SidMixMe.Mixing;
 internal sealed class TimelineBlock
 {
     private readonly (Clip Clip, double Start, int Lane)[] _positions;
-    private readonly (Clip From, Clip To)[] _reviews;
+    private readonly (Clip From, Clip To, string Context)[] _reviews;
     private readonly HashSet<Clip> _members;
     public readonly bool Protected;
     public int Count => _positions.Length;
@@ -20,7 +20,7 @@ internal sealed class TimelineBlock
         Protected = _members.Overlaps(locked);
         _reviews = mix.ReviewedTransitions is null ? [] :
             [.. Blend.Transitions(mix).Where(p => _members.Contains(p.From) && _members.Contains(p.To) &&
-                TransitionReview.Approved(mix, p)).Select(p => (p.From, p.To))];
+                TransitionReview.Approved(mix, p)).Select(p => (p.From, p.To, TransitionReview.Surroundings(mix, p)))];
     }
 
     public void Translate(double seconds, int lanes)
@@ -37,10 +37,11 @@ internal sealed class TimelineBlock
     {
         if (_reviews.Length == 0) return;
         var pairs = Blend.Transitions(mix).ToDictionary(p => (p.From, p.To));
-        foreach (var (from, to) in _reviews)
+        foreach (var (from, to, context) in _reviews)
         {
             var key = copies is null ? (from, to) : (copies[from], copies[to]);
-            if (pairs.TryGetValue(key, out var pair)) TransitionReview.Set(mix, pair, true);
+            if (pairs.TryGetValue(key, out var pair) && TransitionReview.Surroundings(mix, pair) == context)
+                TransitionReview.Set(mix, pair, true);
         }
     }
 

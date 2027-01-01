@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.16**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.17**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -98,9 +98,9 @@ timeline markers to jump to each tune. The playing order follows the music.
 bass changes hands. At 5:39, mute the short *Friends / B groove* clip on
 the third lane to hear what the loop adds to the break in *Shine Your Light*.
 At 10:01, three beats of *To Absent Friends* fit four beats of *Tao Tao*.
-**Transitions** compares adjacent clips in start order, so it can report
-gaps between the short loops while a main tune is still playing. Use the
-ten timeline markers to navigate the set.
+Press **Ctrl+T** to see the nine main handovers or the eight samples.
+Choose **All events** to see both in time order. Use **Go to** to select a
+clip, or follow the ten timeline markers to jump between the main tunes.
 
 For an immediate draft, choose **Quick Mix** or **Ctrl+Alt+M**. It uses
 available estimates and leaves detailed analysis running. Play and edit the
@@ -265,8 +265,14 @@ to include the SID files.
 Select another list and choose **Compare & merge…**. Compare durations
 and repeated occurrences, including different settings for the same
 subtune. Bring selected entries across or create a combined setlist.
-The new list keeps the active order and settings, then appends missing
-occurrences from the other list. The timeline stays in place.
+Choose A or B for the playing order. Unmatched occurrences from the
+other list go at the end. The ↕ mark compares the order of common
+occurrences, ignoring additions. Select a match and use **Choose fields…**
+to take B's tempo limits, cues, level or duration and pin. **Entire entry**
+also takes its path and other settings. A remains the default for matches.
+Check the estimated duration and average and lowest transition scores
+before **Merge as new**. The two originals and the timeline stay in place.
+One Undo removes the combined list.
 
 Focus the setlist and press **Ctrl+F**, or use **Find in setlist…** on its
 context menu. Combine a title, composer or filename with a subtune such as
@@ -496,6 +502,15 @@ Zero blocks that direction. An empty field inherits the existing limit.
 For example, set slower to 4% to keep a 120 BPM tune at or above 115.2 BPM
 when mixing it with a 94 BPM tune. Manual points retain their values.
 
+Select **Edit curve…** to make a private draft. Click to add a point,
+Shift-click to extend the selection and drag to move the group. Left and
+Right select a point, Up and Down adjust the speed. Use **Set BPM** for an
+exact value. **Draw ramp** replaces the points between the selection ends
+with a linear, eased or S-shaped ramp. Red areas show where manual points
+exceed automatic limits. **Original** restores original speed at selected
+points. Delete or right-click removes points. Compare A and B before
+applying. Other clips stay in position. Cancel discards the draft.
+
 **Reset base** restores the tune's own speed and realigns the transitions.
 A 120 BPM tune can still slow down briefly when it follows a 94 BPM intro.
 Choose **Remove tempo changes** to also remove glides from this tune, or
@@ -553,10 +568,18 @@ Hold Shift for bars. Pick a voice to set its loop length in beats, mute it in
 B or **Reset part**. **Mono** and **Mute in B** affect only what you hear
 during the comparison. Apply keeps your edits to the chosen transition.
 
-Choose **Check in mix…** to render the handover in its actual surroundings,
-including other clips, ducking, effects, master gain and limiting. Pick a
-warning to check the passage by ear. This step can take longer than the
-two-deck ranking because it also needs the other sources.
+Use **Events…** to find lead entries, answers, repeats and bass changes in
+the selected take. Choose a marker and listen in context or **Isolate voices**.
+**Re-evaluate** compares your edit with the generated take without resetting
+the graph. Beat patterns and faders give an estimated fit out of 100 for
+rhythm, bass, harmony, level and voices. A separate stereo penalty measures
+the two decks when audio is available. Lower penalties are better.
+
+**Check in mix…** renders the current handover and up to three drafts.
+Switch takes at the same musical position and check warnings by ear.
+All include extra layers, ducking, effects, gain and limiting. Temporary
+preview mutes have no effect on measurements or saved edits. The renderer
+shares source verification and the identical part before the first change.
 
 The planner compares pairs of oscillators across all chips, including
 combinations of percussion, bass and pitched backing. Loops can start and
@@ -564,31 +587,46 @@ stop independently. When two parts repeat together, the planner can give
 them a shared pickup, cycle and release. A three-beat figure can pair with
 a six-beat figure, for example. Other voices can keep playing.
 
-The planner looks for a pickup, a lead handover and a drum change in the
-two tunes. The outgoing voice can answer in gaps in the new melody. Longer
-answers can shrink from eight beats to four and then two. A final single
-beat or a short **Stutter Exit** fill can close the phrase.
+On a measured grid the planner looks for a distinctive two-bar figure in
+the incoming tune. It works back from that figure to find a pickup and
+can leave the old tune earlier to make room. It prefers to keep the first
+bar of the new figure clear of replies. A pitched voice can enter at the
+cue over the old rhythm, even when the usual lead rests there.
+
+Up to two outgoing voices can take turns answering the incoming line.
+Longer answers can shrink from eight beats to four and then two. A final
+single beat or a short **Stutter Exit** fill can close the phrase. The
+amount of ducking depends on pitch compatibility, register, simultaneous
+attacks and relative levels. Loops get credit for active repeats after
+their first pass. The planner discards loops with less than a quarter
+beat of estimated audible repetition.
 
 With **Swap bass**, a strong incoming downbeat can take over as late as
-three quarters of the way through the overlap. If the old bass oscillator
-also plays drums, its upper frequencies can continue over the new bass.
-A full bass return requires room in the new bass line or a sparse matching
-pedal note, plus a compatible lead. Both bass faders and low EQ curves
-switch together for the return.
+three quarters of the way through the overlap. In a measured arrangement
+the low EQ change takes 95 to 170 ms and finishes on the chosen beat.
+If the old bass oscillator also plays drums, its upper frequencies can
+continue over the new bass. A full bass return requires room in the new
+bass line or a sparse matching pedal note, plus a compatible lead. Both
+bass faders and low EQ curves switch together for the return.
 
-Each style can change tempo before the overlap,
-after it, on both sides of a shared tempo, or gradually through it. It
-respects the available space and tempo limits, including half-time,
-double-time and compatible three-against-four pulses.
+Each style can change tempo before the overlap, after it, on both sides
+of a shared tempo, or gradually through it. For compatible three-against-four
+pulses the planner can try keeping either tune on its original grid. The
+tempo limits on both tunes still apply.
 
-**Make the mix** can audition up to five arrangements per measured pair.
-It compares different entry points, exits, overlap lengths and tempo
-curves where the source material allows. Each stereo preview covers the
-whole overlap and up to two bars of the incoming tune afterwards. The
-planner checks low-end gaps, closely spaced kick attacks, level jumps,
-repetition and clicks. These checks are estimates. Playback uses the
-editable curves and loops saved in the project. Without suitable source
-audio the planner uses the measured rhythms and pitches alone.
+**Make the mix** can audition up to eight arrangements when the project
+allows at least twelve bars, or five for shorter settings. It compares
+entry points, exits, overlap lengths, tempo curves and voice choices.
+It can also pull back the upper parts for one or two beats before the
+bass change. The audio check rewards a break only if the low pulse
+continues and the next beat brings the level back up.
+
+Each stereo preview covers the whole overlap and up to two bars of the
+incoming tune afterwards. The planner checks low-end gaps, closely
+spaced kick attacks, level jumps, repetition and clicks. These checks
+are estimates. Playback uses the editable curves and loops saved in the
+project. Without suitable source audio the planner uses the measured
+rhythms and pitches alone.
 
 The bar setting is a maximum. An uncertain grid or incompatible tempo limits
 call for a free fade. A missing voice assignment, a hand-drawn voice envelope
@@ -772,6 +810,13 @@ leaving the local defaults in place.
 
 ### Listen through the transitions
 
+Use **Ctrl+T** to filter main handovers, samples or all events.
+The host name connects a layer or a voice exchange with its tune.
+**Gaps & silence** first shows gaps in the arrangement, including coverage
+by other active tracks. **Check silence** measures the rendered signal
+with effects and limiting, then shows passages quiet for at least one
+second. **Go to** moves the playhead to the exact event.
+
 The assistant compares local activity during the actual overlap when
 section data is available. Strong bass lines, two busy lead voices, a
 change in key, rhythmic fit, energy and drift can change the ranking and
@@ -783,8 +828,10 @@ trouble spots, or **Hide checked** to resume where you left off. Set the time
 before and after each handover, then choose **Play through**. Playback advances
 on its own. **Skip** moves on without marking a pair, **Mark checked** saves your
 approval in the project and **Reopen** clears it. **Edit…** opens the transition
-editor and the review shows the new rating when you return. Changing either
-tune invalidates the check. Ctrl+Z can undo a confirmation.
+editor and the review shows the new rating when you return. Changes to
+the sound of either tune, overlapping samples, echo tails or master gain
+can reopen a check. Renaming a clip preserves approval. Ctrl+Z can undo
+a confirmation.
 
 ### Edit one transition
 
@@ -954,6 +1001,18 @@ The stereo check marks potential cancellations and loss of bass when
 folding to mono. It also checks for clicks and peaks on a single side.
 Treat the warnings as listening suggestions, especially for wide stereo
 effects or intentional breaks.
+
+For a measured warning, open the diagnosis and choose a tune, layer or
+SID voice. **Test selection** compares the original, a version without
+that source and a proposed level change. A lower warning level is a clue
+to the cause. Listen to the result before using **Apply level**. This changes
+the entire selected clip or voice and can be undone in one step. A locked
+source or a trial with no measured improvement cannot be applied.
+
+When rechecking after an edit, the master scan can resume from a verified
+point before the change. It restores the mixer, limiter and meters together,
+including any warning that began before the checkpoint. Up to 16 MiB of
+session memory is reserved for these checkpoints.
 
 **Normalise to** accepts whole numbers from −35 to −8 LUFS. The export applies
 a constant gain, limited to keep the true peak at or below −1 dBTP. This can
@@ -1125,8 +1184,10 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   renderings, including originals and tempo or pitch changes. Files in use may temporarily
   exceed the limit. The cache lives in `SidMixMe/cache` below the local application data.
   **Manage cache…** shows usage by type. Clear unused tracks, register
-  recordings, analysis, loudness reports mixer checkpoints or DJ audition scores separately.
-  DJ audition scores occupy at most 2.5 MiB on disk. A whole-frame
+  recordings, analysis, loudness reports, mixer checkpoints or DJ audition scores separately.
+  DJ scores take up to 3 MiB on disk. The hit rate and estimated time saved
+  refer to this session. Savings add up the original rendering times for
+  reused scores. Concurrent rendering can reduce wall-clock savings. A whole-frame
   move of a pair can reuse the same rating. A change to its source, mix
   curves, relative timing, render engine or scoring version invalidates it.
   Personal grids, collections and queued recovery files are protected.
@@ -1216,7 +1277,7 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.14, 0.5.15 and the chosen revision on the same Linux runner.
+to time 0.5.15, 0.5.16 and the chosen revision on the same Linux runner.
 The six runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports

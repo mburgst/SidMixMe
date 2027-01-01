@@ -58,6 +58,25 @@ internal static class SetlistChecks515
             union.Tunes[3].Directional == renamed.Directional && all.Select(c => c.Id).Distinct().Count() == all.Length);
         check("copying only a missing reprise keeps its settings",
             diff.MissingFromA(incoming, new HashSet<int> { 0, 2 }).Single().Directional == new TempoBounds(0, 7));
+        var changed = Mix.NewEntry(renamed);
+        changed.Gain = 0.6;
+        changed.Cues.Add(12.5);
+        var reordered = new NamedSetlist("Reordered", [Read(sid, 1), Mix.NewEntry(second), changed, Mix.NewEntry(renamed)]);
+        var plan = SetlistComparison.Between(playlist, reordered, default);
+        var fields = new Dictionary<int, SetlistFields> { [2] = SetlistFields.TempoLimits | SetlistFields.Cues };
+        var combined = plan.Merge("Both", playlist, reordered, fields, orderByB: true);
+        check("rank changes exclude unpaired additions and preserve an intentional reprise",
+            plan.Rows.Count(m => m.Moved) == 2 && !diff.Rows.Any(m => m.Moved) &&
+            combined.Tunes.Select(c => c.Song).SequenceEqual([1, 1, 2, 2]) && combined.Tunes[1].Title == second.Title);
+        check("copying limits and cues keeps the original source path and volume",
+            combined.Tunes[2].File == sid && combined.Tunes[2].Cues.SequenceEqual([12.5]) &&
+            combined.Tunes[2].Gain == first.Gain && combined.Tunes[2].Directional == changed.Directional);
+        fields[2] = SetlistFields.Level;
+        var level = plan.Merge("Level", playlist, reordered, fields).Tunes[0];
+        combined.Tunes[2].Cues.Clear();
+        check("copying volume is independent of cues and tempo and preserves both lists",
+            level.Gain == changed.Gain && level.Cues.Count == 0 && level.Directional == null &&
+            first.Gain == 1 && first.Cues.Count == 0 && changed.Cues.Count == 1);
         File.WriteAllBytes(copyPath, MixChecks.Tune(false));
         check("a replaced file cannot silently collapse into another occurrence",
             SetlistComparison.Between(playlist, incoming, default).Rows[0] is { InA: null, Verified: false });

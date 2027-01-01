@@ -187,6 +187,24 @@ internal static partial class GuiChecks
         Check("one source lookup per path across retention and final playback plan",
             doc.Stems.LastSourceChecks == paths.Length && settled.Clips.Length == 1000);
         if (settled.Clips.Length != 1000) return;
+        var timeline = new TimelineView { Document = doc };
+        var viewport = new Size(960, 400);
+        timeline.Measure(viewport);
+        timeline.Arrange(new Rect(viewport));
+        List<double> timings = [];
+        bool found = true;
+        for (int i = 0; i < 80; i++)
+        {
+            int index = (i * 197) % 800;
+            long started = Stopwatch.GetTimestamp();
+            timeline.OffsetX = clips[index].Start;
+            found &= timeline.ClipAt(new Point(42, TimelineView.RulerHeight + 10)) == clips[index];
+            found &= timeline.ClipAt(new Point(43, TimelineView.RulerHeight + 12)) == clips[index];
+            if (i >= 10) timings.Add(Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+        }
+        double hover = timings.Order().ElementAt(66);
+        Check($"timeline 1000 clips 200 samples scroll and hit-test p95 {hover:F2} ms", found && hover < 50);
+        timeline.Document = null;
         var sample = clips[800];
         string initial = doc.Snapshot;
         List<double> edits = [], undo = [];

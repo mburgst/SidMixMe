@@ -37,7 +37,7 @@ internal readonly record struct ExportWindow(long Start, long End)
     }
 }
 
-public static class MixExport
+public static partial class MixExport
 {
     private const int Width = 24, FrameBytes = 2 * Width / 8;
 

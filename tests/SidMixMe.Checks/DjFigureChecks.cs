@@ -166,12 +166,89 @@ internal static class DjFigureChecks
             alternatives.Length <= 4 && alternatives.Any(m => m.Bars != strongest.Bars) &&
             alternatives.Any(m => m.Enter != strongest.Enter) && alternatives.Any(m => m.Leave != strongest.Leave));
 
+        // Two independent high voices over one combined kick/bass oscillator.
+        var duo = Tune("two answers");
+        duo.Analysis = duo.Analysis! with
+        {
+            Roles = roles, Sections = new([.. duo.Analysis.Sections!.Items.Select(s => s with { Roles = roles })])
+        };
+        for (int i = 0; i < 64; i++)
+        {
+            duo.Analysis.Patterns!.Cells[i * 3] = Line(0, 0, 0, 0, 36) with { Noise = 0x2222 };
+            duo.Analysis.Patterns.Cells[i * 3 + 1] = Line(7, 7, 7, 7, 54);
+        }
+        var anchor = Tune("guide");
+        var layered = new DjTrial("Mashup", DjTempo.Shared, 0) { Texture = DjTexture.Layered };
+        bool connected = DjMix.Perform(duo, anchor, 64, 96, 0, 32, 16, true, layered, out _);
+        static bool Returns(Track track) => track.Volume.Points.Zip(track.Volume.Points.Skip(1))
+            .Any(p => p.First.Value == 0 && p.Second.Value >= 0.3);
+        check("both upper oscillators can answer over an uninterrupted compatible guide",
+            connected && layered.Guide == 3 && duo.Tracks.Skip(1).Take(2).All(Returns) &&
+            anchor.Tracks[2].Volume.Points.All(p => p.Value >= 0.3));
+        var quiet = Tune("quiet");
+        quiet.Tracks[2].Gain = 0.12;
+        var quietHost = Tune("clash");
+        quietHost.Analysis = hostile.Analysis;
+        var loudHost = quietHost.Copy();
+        DjMix.Perform(quiet, quietHost, 64, 96, 0, 32, 16, true, new("Mashup", DjTempo.Glide, 0), out _);
+        DjMix.Perform(Tune("loud"), loudHost, 64, 96, 0, 32, 16, true, new("Mashup", DjTempo.Glide, 0), out _);
+        static double Lowest(Clip c) => c.Tracks[2].Volume.Points.Where(p => p.At > 4)
+            .Select(p => p.Value).DefaultIfEmpty(1).Min();
+        check($"duck more for a loud semitone clash ({Lowest(loudHost):0.00}) than a quiet one ({Lowest(quietHost):0.00})",
+            Lowest(loudHost) >= 0.3 && Lowest(loudHost) < Lowest(quietHost));
+
+        var hook = Tune("late hook");
+        for (int j = 0; j < 18; j++) hook.Analysis!.Patterns!.Cells[j * 3 + 2] = default;
+        for (int j = 18; j < 24; j++)
+            hook.Analysis!.Patterns!.Cells[j * 3 + 2] = Line(0, 4, 7, 9) with { Gates = 0x5555 };
+        var motif = DjMix.Landmark(hook.Analysis!.Patterns!, 3, 10, 16);
+        var choices = new List<DjMix.Match>();
+        var phrase = DjMix.FindPhrases(Tune("out"), hook, new(Bars: 16, DjMix: true), choices);
+        check("plan backwards from an incoming figure with a quiet pickup",
+            motif.Bar == 18 && phrase != null && choices.Any(c => c.Landmark is > 0 and < 0.5 &&
+                Math.Abs(c.Enter + c.Landmark.Value * c.Bars * 2 - 36) < 1e-6));
+        var switchable = Tune("different pulse");
+        switchable.Bpm = 96;
+        switchable.Analysis = switchable.Analysis! with { Bpm = 96 };
+        choices.Clear();
+        DjMix.FindPhrases(Tune("fast"), switchable, new(Bars: 16, DjMix: true), choices);
+        check("offer supported both interpretations of a three-against-four pulse",
+            choices.Any(m => m.InBpm == 128) && choices.Any(m => m.InBpm == 96));
+        choices.Clear();
+        DjMix.FindPhrases(Tune("fast"), switchable, new(Bars: 16, DjMix: true, MaxTempoPercent: 2), choices);
+        check("an alternate grid never relaxes the tempo limit",
+            choices.Count == 0);
+
+        var floor = Tune("floor");
+        var arrival = Tune("arrival");
+        var planned = new DjTrial("Breakdown", DjTempo.Glide, 0) { Texture = DjTexture.Drop };
+        DjMix.Perform(floor, arrival, 64, 96, 0, 32, 16, true, planned, out _);
+        double kick = planned.Swap * 32;
+        check("a planned break removes upper parts for two beats while the old rhythm continues",
+            planned.BreakBeats == 2 && arrival.Tracks[2].Volume.At(kick - 0.4) < 0.1 &&
+            floor.Tracks[1].Volume.At(64 + kick - 0.4) > 0.5 && arrival.Tracks[2].Volume.At(kick) > 0.3);
+        var muted = Tune("muted repeat");
+        muted.Tracks[0].Loop = new VoiceLoop(64, 68, 80) { Dj = true };
+        muted.Tracks[0].Volume.Add(67.99, 1);
+        muted.Tracks[0].Volume.Add(68, 0);
+        check("a loop closing on its first join gets no audible-repeat credit",
+            DjMix.RepeatedBeats(muted, 1, 64, 16, 8) == 0);
+        muted.Tracks[0].Volume.Add(72, 0);
+        muted.Tracks[0].Volume.Add(72.01, 1);
+        check("a muted loop can still answer later", DjMix.RepeatedBeats(muted, 1, 64, 16, 8) > 4);
+
         var steady = new float[LoudnessMeter.Rate * 4];
         for (int j = 0; j < steady.Length / 2; j++)
             steady[2 * j] = steady[2 * j + 1] = (float)(0.2 * Math.Sin(2 * Math.PI * 100 * j / LoudnessMeter.Rate));
         double quality = DjPreview.Analyse(steady, 0.5);
         var longPhrase = Enumerable.Repeat(steady, 12).SelectMany(s => s).ToArray();
         double smooth = DjPreview.Analyse(longPhrase, 0.5);
+        var dip = (float[])longPhrase.Clone();
+        for (int j = 14 * LoudnessMeter.Rate; j < 16 * LoudnessMeter.Rate; j++) dip[j] *= 0.65f;
+        double plannedCost = DjPreview.Analyse(dip, 0.5, 2, 8);
+        check("credit a deliberate dip over a pulsing bass", plannedCost < DjPreview.Analyse(dip, 0.5, 0, 8));
+        Array.Clear(dip, 14 * LoudnessMeter.Rate, 2 * LoudnessMeter.Rate);
+        check("never excuse a missing beat as a break", DjPreview.Analyse(dip, 0.5, 2, 8) > plannedCost + 0.25);
         Array.Clear(longPhrase, 7 * LoudnessMeter.Rate * 2, 4 * LoudnessMeter.Rate);
         check("hear a lost bar between the first repeat, the bass exchange and the exit",
             DjPreview.Analyse(longPhrase, 0.5) > smooth + 0.5);
@@ -185,6 +262,11 @@ internal static class DjFigureChecks
         var mix = new Mix { Clips = AutoMix.Build([Tune("bass"), Tune("next")], options).Clips, Options = options };
         var a = mix.Clips[0];
         var b = mix.Clips[1];
+        var eq = a.Bass.Curve.Points.Where(p => p.Dj == DjSide.None).TakeLast(2).ToArray();
+        check("open the guide at the cue and finish the short bass ramp on the downbeat",
+            eq.Length == 2 && (eq[1].At - eq[0].At) is >= 0.08 and <= 0.18 &&
+            b.FadeIn?.Dj?.Guide == 3 && b.Tracks[2].Volume.At(b.In) >= 0.3 &&
+            Math.Abs(eq[1].At - a.FadeOut!.From - (a.Out - a.FadeOut.From) * b.FadeIn!.Dj!.BassAt!.Value) < 1e-6);
         check("store the selected arrangement without requiring a PCM cache",
             b.FadeIn?.Dj is { Previews: 0, BassAt: > 0.3 and < 0.7 } decision &&
             Mix.FromJson(mix.ToJson()).Clips[1].FadeIn?.Dj == decision);
