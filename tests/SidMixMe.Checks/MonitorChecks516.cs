@@ -13,6 +13,21 @@ internal static class MonitorChecks516
         foreach (var clip in context.Clips) clip.Gain = 0.02;
         var range = new MixRange(2.5061, 3.7281);
         var pair = await MixExport.Inspect(context, stems, null, default, range);
+        // The echoing clip ends at 3.2 s. The second and third taps are
+        // still sounding here. A cut at the warning time itself does nothing.
+        var tail = new MasterIssue(3.65, "Echo probe") { Kind = MasterProblem.Limiter, Duration = 0.06 };
+        var echo = pair.Targets(context, tail).Single(t => t.ClipId == context.Clips[1].Id && t.Track == -1);
+        var echoTrial = await pair.Test(context, tail, echo, stems, default, local: true);
+        var direct = await pair.Test(context, tail, echo, stems, default, local: true, optimize: false);
+        var listen = new MixRange(3.65, 3.71);
+        var adjusted = echoTrial.Proposal.Capture(listen, default).Captured!;
+        check("local echo correction reaches the audible tail without changing whole-clip gain",
+            echoTrial.EchoSource && echoTrial.Local && echoTrial.Cut is { Start: < 2.45, End: > 2.86 } &&
+            echoTrial.Proposal.Plan.Clips[1].Clip.Gain == context.Clips[1].Gain &&
+            !adjusted.SequenceEqual(echoTrial.Original.Capture(listen, default).Captured!) &&
+            adjusted.SequenceEqual(direct.Proposal.Capture(listen, default).Captured!) &&
+            echoTrial.Proposal.Report.Lufs == direct.Proposal.Report.Lufs &&
+            echoTrial.Proposal.Report.TruePeakDb == direct.Proposal.Report.TruePeakDb);
         var host = context.Clips[0];
         var layer = new Clip
         {

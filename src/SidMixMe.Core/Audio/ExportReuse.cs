@@ -126,9 +126,16 @@ internal sealed partial class ExportReuse
 
     private string Prefix(long frame)
     {
-        int i = _prefixes.Length;
-        while (i > 0 && _prefixes[i - 1].First >= frame + Limiter.Delay) i--;
-        return i > 0 ? _prefixes[i - 1].Key : _empty;
+        // Upper boundary of the audible prefix, including simultaneous starts.
+        long until = frame + Limiter.Delay;
+        int lo = 0, hi = _prefixes.Length;
+        while (lo < hi)
+        {
+            int mid = lo + (hi - lo) / 2;
+            if (_prefixes[mid].First < until) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo > 0 ? _prefixes[lo - 1].Key : _empty;
     }
 
     private string PointKey(long frame) => MasterReportCache.Key(_machine, "mixer/" + Prefix(frame), new(frame, frame));

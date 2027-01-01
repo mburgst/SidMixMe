@@ -34,6 +34,12 @@ internal static class AudioChecks519
             sections.Zip(sections.Skip(1)).All(p => p.First.To >= p.Second.From));
         warning.Decide(mix, ReviewDecision.Pending);
         check("reopening the last audio decision removes optional project state", mix.ToJson() == before);
+        var many = new Mix();
+        warning.Decide(many, ReviewDecision.Intentional);
+        for (int i = 0; i < 4096; i++)
+            (warning with { Key = "extra-" + i }).Decide(many, ReviewDecision.Checked);
+        check("long warning lists keep every deliberate decision",
+            many.ReviewedAudio?.Count == 4097 && warning.Status(many) == ReviewDecision.Intentional);
 
         var clock = Stopwatch.StartNew();
         var reference = await scan.Test(mix, issue, target, stems, default, local: true, optimize: false);

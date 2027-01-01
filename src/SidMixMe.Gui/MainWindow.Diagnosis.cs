@@ -112,6 +112,8 @@ internal sealed partial class MainWindow
                 var result = await scan.Test(mix, issue, target, _document.Stems, token, local.IsChecked == true, progress);
                 if (token.IsCancellationRequested) return;
                 trial = result;
+                if (result.EchoSource)
+                    scope.Text = "This local cut affects the original passage feeding the echo and its repeats. Listen to both before applying.";
                 Part(0);
                 a.IsEnabled = minus.IsEnabled = b.IsEnabled = true;
                 b.Content = $"{result.AdjustmentDb} dB";

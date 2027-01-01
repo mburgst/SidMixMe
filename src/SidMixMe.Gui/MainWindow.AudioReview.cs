@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Templates;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -25,6 +26,11 @@ internal sealed partial class MainWindow
         var status = new TextBlock { Name = "AudioStatus", TextWrapping = TextWrapping.Wrap, Height = 42 };
         var progress = new ProgressBar { Height = 5, Maximum = 1 };
         var list = new ListBox { Name = "AudioWarnings", Height = Math.Clamp(ClientSize.Height - 470, 100, 160) };
+        list.ItemTemplate = new FuncDataTemplate<AudioReview>((row, _) => row == null ? null : new TextBlock
+        {
+            Text = $"{TimelineView.Clock(row.Issue.At, true)}   ·   {row.Status(_document.Mix)}   ·   {row.Issue.Description}",
+            TextTrimming = TextTrimming.CharacterEllipsis
+        }, false);
         var pending = new CheckBox { Content = "Hide reviewed", Name = "AudioPending", IsChecked = true };
         var mono = new CheckBox { Content = "Mono" };
         var play = new Button { Content = "Play through", Name = "AudioThrough" };
@@ -36,7 +42,7 @@ internal sealed partial class MainWindow
         var reopen = new Button { Content = "Reopen", Name = "AudioReopen" };
         var fix = new Button { Content = "Diagnose…", Name = "AudioFix" };
         var rescan = new Button { Content = "Recheck mix" };
-        var part = new Button { Content = "Next section", IsVisible = false };
+        var part = new Button { Content = "Next section", IsEnabled = false };
         ToolTip.SetTip(intentional, "Remember an intentional pause, jump or other deliberate choice in this project.");
         ToolTip.SetTip(play, "Hear each remaining passage once. Listening never marks a warning as checked.");
         dialog.Content = new StackPanel
@@ -79,9 +85,9 @@ internal sealed partial class MainWindow
             mark.IsEnabled = available && decision != ReviewDecision.Checked;
             intentional.IsEnabled = available && decision != ReviewDecision.Intentional;
             reopen.IsEnabled = available && decision != ReviewDecision.Pending;
-            play.IsEnabled = loop.IsEnabled = fix.IsEnabled = part.IsEnabled = available;
+            play.IsEnabled = loop.IsEnabled = fix.IsEnabled = available;
             skip.IsEnabled = available && list.SelectedIndex + 1 < visible.Length;
-            part.IsVisible = sections.Length > 1;
+            part.IsEnabled = available && sections.Length > 1;
             detail.Text = item == null ? "" : $"{item.Issue.Description}\n{scan!.Context(item.Issue.At)}";
             ToolTip.SetTip(detail, detail.Text);
         }
@@ -101,11 +107,10 @@ internal sealed partial class MainWindow
             summary.Text = $"{open} pending   ·   {all.Length - open} reviewed   ·   {all.Length} audio warnings";
             loading = true;
             visible = pending.IsChecked == true ? [.. all.Where(i => i.Status(mix) == ReviewDecision.Pending)] : all;
-            list.ItemsSource = visible.Select(i => new TextBlock
-            {
-                Text = $"{TimelineView.Clock(i.Issue.At, true)}   ·   {i.Status(mix)}   ·   {i.Issue.Description}",
-                TextTrimming = TextTrimming.CharacterEllipsis
-            }).ToArray();
+            // Use a fresh view when a decision changes with the filter off.
+            // Avalonia creates controls only for rows in the viewport.
+            list.ItemsSource = null;
+            list.ItemsSource = visible;
             int found = Array.FindIndex(visible, i => i.Key == retain);
             if (found < 0) found = Array.FindIndex(visible, i => i.Issue.At >= at);
             list.SelectedIndex = visible.Length == 0 ? -1 : Math.Max(0, found);
@@ -140,9 +145,14 @@ internal sealed partial class MainWindow
                     progress.Value = p.Progress;
                 });
                 var result = await MixExport.Inspect(copy, _document.Stems, (s, p) => reporter.Report((s, p)), token);
+                var warnings = await Task.Run(() => result.Report.Issues.OrderBy(i => i.At).Select(i =>
+                {
+                    token.ThrowIfCancellationRequested();
+                    return AudioReview.For(result, i);
+                }).ToArray(), token);
                 if (!Current()) { status.Text = "Mix changed. Choose Recheck mix."; return; }
                 scan = result;
-                all = [.. result.Report.Issues.OrderBy(i => i.At).Select(i => AudioReview.For(result, i))];
+                all = warnings;
                 Navigator.SetReport(result.Report, null, revision);
                 progress.Value = 1;
                 Populate(at);
@@ -190,7 +200,12 @@ internal sealed partial class MainWindow
             if (resume && advance && next != null) Hear(true);
         }
 
-        list.SelectionChanged += (_, _) => { if (!loading) Select(); };
+        list.SelectionChanged += (_, _) =>
+        {
+            if (loading) return;
+            if (clock.IsEnabled) status.Text = "Stopped. Choose Play through or Loop to hear this warning.";
+            Select();
+        };
         list.DoubleTapped += (_, _) => Hear(false);
         pending.IsCheckedChanged += (_, _) => Populate(Selected()?.Issue.At ?? 0, Selected()?.Key);
         stop.Click += (_, _) => { Stop(); status.Text = "Stopped."; };

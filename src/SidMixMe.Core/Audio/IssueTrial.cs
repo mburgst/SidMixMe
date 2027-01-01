@@ -35,6 +35,7 @@ internal sealed record IssueTrial(IssueTarget Target, double AdjustmentDb, MixRa
     bool Safe, int Attempts)
 {
     internal bool Cached { get; init; }
+    internal bool EchoSource { get; init; }
     internal long SharedFrames { get; init; }
     internal bool Local => Cut.HasValue;
     internal bool Improved => Safe && Before > 0 && (After == 0 || After < Before - 0.01);
@@ -65,7 +66,7 @@ internal sealed partial record MixInspection
 {
     // Keep reports only. A revisit gets fresh source verification and new
     // audition plans, never a set of retained PCM buffers from a prior job.
-    private sealed record Answer(string Identity, MasterIssue Issue, IssueTarget Target, LevelCut? Cut,
+    private sealed record Answer(string Identity, MasterIssue Issue, IssueTarget Target, int Ordinal, LevelCut? Cut,
         MixRange Range, double Db, int Attempts, MasterReport Original, MasterReport Muted, MasterReport Proposal);
     private static readonly ConditionalWeakTable<MixInspection, List<Answer>> RecentTrials = new();
 
@@ -120,7 +121,7 @@ internal sealed partial record MixInspection
         return true;
     }
 
-    private LevelCut LocalCut(MasterIssue issue, IssueTarget target)
+    private LevelCut LocalCut(MasterIssue issue, IssueTarget target, out double rampStart, out bool echoSource)
     {
         var plan = Plan.Clips.Single(p => p.Clip.Id == target.ClipId);
         // A long warning can start well before this particular source.
@@ -132,7 +133,31 @@ internal sealed partial record MixInspection
         // a little extra time for lookahead and intersample peaks.
         double start = issue.At - 0.02;
         double end = issue.At + Math.Max(0.02, issue.Duration) + 0.02;
-        return new(target.Track, Position(start - 0.1), Position(start), Position(end), Position(end + 0.1), 1);
+        echoSource = false;
+        if (issue.At >= plan.End && plan.EchoDelay > 0)
+        {
+            // AddTap reads the processed source again at each rounded delay.
+            // Cover only the span feeding the audible repeats, including the
+            // original passage in the safety check and audition.
+            double delay = Math.Round(plan.EchoDelay * Player.SampleRate) / Player.SampleRate;
+            double first = plan.End, last = plan.Clip.Start;
+            for (int tap = 1; tap <= 3; tap++)
+            {
+                double a = Math.Max(Math.Max(plan.Clip.Start, plan.EchoFrom), start - tap * delay);
+                double b = Math.Min(plan.End, end - tap * delay);
+                if (a >= b) continue;
+                first = Math.Min(first, a);
+                last = Math.Max(last, b);
+            }
+            if (first < last)
+            {
+                start = first;
+                end = last;
+                echoSource = true;
+            }
+        }
+        rampStart = start - 0.1;
+        return new(target.Track, Position(rampStart), Position(start), Position(end), Position(end + 0.1), 1);
     }
 
     internal Task<IssueTrial> Test(Mix source, MasterIssue issue, IssueTarget target, StemService stems,
@@ -143,7 +168,9 @@ internal sealed partial record MixInspection
         // and the rolling detectors before and after the entire warning.
         double from = Math.Max(0, Math.Floor((issue.At - 3) * 10) / 10);
         var range = new MixRange(from, Math.Min(Plan.Length, issue.At + issue.Duration + 3));
-        LevelCut? cut = local ? LocalCut(issue, target) : null;
+        double rampStart = 0;
+        bool echoSource = false;
+        LevelCut? cut = local ? LocalCut(issue, target, out rampStart, out echoSource) : null;
         var mix = new Mix { Clips = [.. source.Clips], Gain = source.Gain };
         int index = mix.Clips.FindIndex(c => c.Id == target.ClipId);
         var saved = mix.Clips[index];
@@ -158,7 +185,7 @@ internal sealed partial record MixInspection
             ids => sources = ids).ConfigureAwait(false);
         bool solo = mix.Clips.Any(c => c.Solo);
         var window = ExportWindow.Of(Plan.Length, range);
-        var prefix = optimize && local ? new LevelTrialPrefix(window.Start, issue.At - 0.12) : null;
+        var prefix = optimize && local ? new LevelTrialPrefix(window.Start, rampStart) : null;
         MixPlan Build(double? db)
         {
             token.ThrowIfCancellationRequested();
@@ -179,7 +206,7 @@ internal sealed partial record MixInspection
         Answer? cached = null;
         if (optimize)
             lock (answers) cached = answers.Find(a => a.Identity == identity && a.Issue == issue &&
-                a.Target == target && a.Cut == cut && a.Range == range);
+                a.Target == target && a.Ordinal == index && a.Cut == cut && a.Range == range);
         MixInspection Probe(double? db, MixInspection? original = null, MasterReport? known = null)
         {
             var plan = Build(db);
@@ -198,7 +225,7 @@ internal sealed partial record MixInspection
         double before = Severity(current.Report), without = Severity(muted.Report);
         IssueTrial Result(double db, MixInspection proposal, int attempts) =>
             new(target, db, range, current, muted, proposal, before, without, Severity(proposal.Report),
-                cut, NoNewWarnings(current.Report, proposal.Report), attempts);
+                cut, NoNewWarnings(current.Report, proposal.Report), attempts) { EchoSource = echoSource };
         if (cached != null)
             return Result(cached.Db, Probe(cached.Db, current, cached.Proposal), cached.Attempts) with { Cached = true };
 
@@ -237,7 +264,7 @@ internal sealed partial record MixInspection
             lock (answers)
             {
                 if (answers.Count >= 4) answers.RemoveAt(0);
-                answers.Add(new(identity, issue, target, cut, range, winner.AdjustmentDb, tried,
+                answers.Add(new(identity, issue, target, index, cut, range, winner.AdjustmentDb, tried,
                     current.Report, muted.Report, winner.Proposal.Report));
             }
         }

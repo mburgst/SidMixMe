@@ -40,9 +40,7 @@ internal sealed record AudioReview(MasterIssue Issue, string Key, string Signal)
             if (mix.ReviewedAudio?.Count == 0) mix.ReviewedAudio = null;
             return;
         }
-        var entries = mix.ReviewedAudio ??= [];
-        if (entries.Count >= 4096 && !entries.ContainsKey(Key)) entries.Remove(entries.Keys.First());
-        entries[Key] = new(Signal, decision);
+        (mix.ReviewedAudio ??= [])[Key] = new(Signal, decision);
     }
 
     // Long warnings are heard in overlapping windows; do not jump over the
