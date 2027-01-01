@@ -109,9 +109,13 @@ internal static partial class GuiChecks
         var context = Dialog("Check in mix");
         var listen = Part<Button>(context, "ContextHear");
         var mono = Part<CheckBox>(context, "ContextMono");
+        var findings = Part<ListBox>(context, "ContextFindings");
+        // The approximate cue can already play while the exact report is still pending.
+        Check("transition inspection supplies both handover markers after the quick cue",
+            WaitFor(() => listen.IsEnabled && Equals(listen.Content, "Hear selection") && findings.ItemCount >= 2, 60));
+        context.UpdateLayout();
         Check("transition inspection and mono preview fit at 960 x 600",
-            WaitFor(() => listen.IsEnabled, 60) && Part<ListBox>(context, "ContextFindings").ItemCount >= 2 &&
-            Inside(listen, context) && Inside(mono, context));
+            Inside(listen, context) && Inside(mono, context) && Inside(findings, context));
         mono.IsChecked = true;
         Picture("516-context", context);
         Activate(context, "Close");

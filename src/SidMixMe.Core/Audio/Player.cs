@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using SidMixMe.Mixing;
 using SidMixMe.Sid;
 
@@ -239,6 +240,9 @@ public sealed class Player : IDisposable
         _wake.Set();
     }
 
+    // Compile the long-lived loop before starting the device. Synchronous
+    // on-stack replacement during playback can exhaust a 100 ms queue.
+    [MethodImpl(MethodImplOptions.AggressiveOptimization)]
     private void Run()
     {
         using var audio = _device;
@@ -500,6 +504,8 @@ public sealed class Player : IDisposable
             return range.At(Math.Max(range.Start, frame));
         }
 
+        // Compile the block loops on the initial prefill, before Start.
+        [MethodImpl(MethodImplOptions.AggressiveOptimization)]
         void Fill()
         {
             int ahead = SampleRate * buffer.Target / 1000;

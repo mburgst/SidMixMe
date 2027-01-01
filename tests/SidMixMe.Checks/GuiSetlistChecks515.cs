@@ -6,6 +6,10 @@ internal static partial class GuiChecks
 {
     private static void Setlists515(MixDocument doc, ListBox setlist)
     {
+        // Background analysis may fill in BPM and key during a drag. Start
+        // the byte-for-byte undo check from a fully analysed project.
+        Check("the three occurrences have their final analysis before testing move history",
+            WaitFor(() => doc.Mix.Setlist.Count == 3 && doc.Mix.Setlist.All(c => c.Analysis != null), 400));
         int start = doc.History.Past;
         var ids = doc.Mix.Setlist.Select(c => c.Id).ToArray();
         string snapshot = doc.Snapshot;
@@ -23,8 +27,8 @@ internal static partial class GuiChecks
         Wait(0.1);
         Check("apply moves the selected occurrence exactly once", doc.History.Past == start + 1 &&
             doc.Mix.Setlist.Select(c => c.Id).SequenceEqual([ids[0], ids[2], ids[1]]));
-        doc.JumpHistory(start - doc.History.Past);
-        Check("a single undo restores the entire project before the move", doc.Snapshot == snapshot);
+        doc.Undo();
+        Check("a single undo restores the entire project before the move", doc.History.Past == start && doc.Snapshot == snapshot);
         _window.FindListed();
         var find = Dialog("Find in setlist");
         Activate(find, "Select matches");
