@@ -41,8 +41,29 @@ internal static partial class GuiChecks
         Check("all manager actions fit the compact dialog", manager.GetVisualDescendants().OfType<Button>()
             .Count(b => b.Content is "Activate" or "Copy selection" or "Move selection" or "Import…" or "Export…" && Inside(b, manager)) == 5);
         Picture("515-setlists", manager);
+        int copied = doc.History.Past;
+        Activate(manager, "Copy selection");
+        Activate(manager, "Compare & merge…");
+        Wait(0.15);
+        var comparison = manager.OwnedWindows.Single(w => w.Title?.StartsWith("Compare setlists", StringComparison.Ordinal) == true);
+        T Part<T>(string field) where T : Control => comparison.GetVisualDescendants().OfType<T>().Single(x => x.Name == field);
+        var rows = Part<ListBox>("ListMatches");
+        var merge = comparison.GetVisualDescendants().OfType<Button>().Single(x => Equals(x.Content, "Merge as new"));
+        Check("the setlist comparison reports all six occurrences in a compact dialog",
+            WaitFor(() => rows.ItemCount == 6, 15) && Inside(merge, comparison) && Inside(rows, comparison));
+        Part<ComboBox>("ListFilter").SelectedIndex = 1;
+        Wait(0.1);
+        Check("comparison separates three missing occurrences", rows.ItemCount == 3);
+        Part<TextBox>("MergedName").Text = "Both lists";
+        Picture("516-compare-lists", comparison);
+        Activate(comparison, "Merge as new");
+        Check("merge creates a third list and preserves both originals", WaitFor(() => !comparison.IsVisible &&
+            doc.Mix.ActiveName == "Both lists", 5) && doc.Mix.Setlist.Count == 6 &&
+            doc.Mix.OtherSetlists?.Count == 2 && doc.Mix.ParkedTunes.Count() == 9);
         Activate(manager, "Close");
         Wait(0.1);
+        doc.JumpHistory(copied - doc.History.Past);
+        Check("undo restores the original two lists", doc.Mix.Setlist.Count == 3 && doc.Mix.ParkedTunes.Count() == 3);
         _window.FindListed();
         find = Dialog("Find in setlist");
         find.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "FindRepeated").IsChecked = true;

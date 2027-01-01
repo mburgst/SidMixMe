@@ -64,24 +64,34 @@ public static partial class Blend
         Again(mix, clip, options with { KeepCurves = true });
     }
 
-    public static void SetTempoPolicy(Mix mix, Clip clip, bool protect, int? limit, BlendOptions options, TempoBounds? bounds = null)
+    // A block edit on the setlist must not scan and sort the timeline for each row.
+    private static bool UpdatePolicy(Clip clip, bool protect, int? limit, TempoBounds? bounds)
     {
         if (limit is < 0 or >= 100) throw new ArgumentOutOfRangeException(nameof(limit));
         if (bounds is { Valid: false }) throw new ArgumentOutOfRangeException(nameof(bounds));
-        if (Protected(mix).Contains(clip) || clip.ProtectTempo == protect && clip.TempoLimit == limit && clip.Directional == bounds) return;
+        if (clip.ProtectTempo == protect && clip.TempoLimit == limit && clip.Directional == bounds) return false;
         clip.Directional = bounds;
         clip.TempoLimit = limit;
         clip.ProtectTempo = protect;
+        return true;
+    }
+
+    internal static void SetListTempoPolicy(Clip clip, bool protect, int? limit, TempoBounds? bounds)
+    {
+        if (clip.Locked || clip.LockTransition || !UpdatePolicy(clip, protect, limit, bounds) || !protect) return;
+        clip.Speed = 1;
+        clip.SpeedByHand = clip.SpeedFromLeader = false;
+        SetDrift(clip, 1);
+    }
+
+    public static void SetTempoPolicy(Mix mix, Clip clip, bool protect, int? limit, BlendOptions options, TempoBounds? bounds = null)
+    {
         if (!mix.Clips.Contains(clip))
         {
-            if (protect)
-            {
-                clip.Speed = 1;
-                clip.SpeedByHand = clip.SpeedFromLeader = false;
-                SetDrift(clip, 1);
-            }
+            SetListTempoPolicy(clip, protect, limit, bounds);
             return;
         }
+        if (Protected(mix).Contains(clip) || !UpdatePolicy(clip, protect, limit, bounds)) return;
         if (protect)
             ResetTempo(mix, [clip], options);
         else

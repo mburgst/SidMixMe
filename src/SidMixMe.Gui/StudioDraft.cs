@@ -123,13 +123,12 @@ internal sealed class StudioDraft
             ? a.Md5.Equals(b.Md5, StringComparison.OrdinalIgnoreCase) : a.File == b.File;
     }
 
-    internal void TakeTransition(VariantEdge edge)
+    internal void TakeTransition(VariantEdge edge) => TakeTransitions(StudioTransfer.Build(Mix, [edge], default));
+
+    internal void TakeTransitions(StudioTransfer plan)
     {
-        var draft = Mix.WorkingCopy();
-        if (edge.Apply(draft) == null)
-            throw new InvalidOperationException("This pair cannot be edited or is no longer adjacent.");
-        MixProposal.CheckHighlights(draft.Setlist, draft.Clips);
-        Update(draft, "Transition from draft");
+        if (Mix != plan.Source) throw new InvalidOperationException("The draft changed. Compare the transitions again.");
+        Update(plan.Result, plan.Edges.Length == 1 ? "Transition from draft" : $"{plan.Edges.Length} transitions from draft");
     }
 
     internal void Accept()

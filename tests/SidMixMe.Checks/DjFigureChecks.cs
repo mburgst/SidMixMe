@@ -116,10 +116,65 @@ internal static class DjFigureChecks
             DjMix.Perform(Tune("a"), Tune("b"), 64, 96, 0, 32, 16, true, late, out _) &&
             early.Swap < 0.5 && late.Swap > 0.5);
 
+        var linked = Tune("three over six", 6);
+        for (int i = 0; i < 64; i++)
+        {
+            int k = i * 4;
+            linked.Analysis!.Patterns!.Cells[i * 3 + 1] =
+                Line(k % 3, (k + 1) % 3, (k + 2) % 3, (k + 3) % 3) with { Noise = 0x4444 };
+        }
+        check("link complementary three and six beat cycles including their pickup and release",
+            DjMix.Perform(linked, Tune("target"), 64, 96, 0, 32, 16, true, new("Groove Transfer", DjTempo.After, 0), out _) &&
+            linked.Tracks[0].Loop is { } group && group.To - group.From == 3 && group == linked.Tracks[1].Loop);
+
+        var busy = Tune("busy low band");
+        for (int i = 0; i < 64; i++)
+            busy.Analysis!.Patterns!.Cells[i * 3] = Line(0, 0, 0, 0, 36) with { Gates = 0x5555 };
+        check("even a unison lead cannot force a return over a busy incoming bass",
+            DjMix.Perform(Tune("bass"), busy, 64, 96, 0, 32, 16, true, new("Bass Exchange", DjTempo.Before, 0), out var over)
+            && over == null);
+
+        var pair = Tune("bass and snare");
+        var roles = new VoiceRoles(1, 1, 3);
+        pair.Analysis = pair.Analysis! with
+        {
+            Roles = roles, Sections = new([.. pair.Analysis.Sections!.Items.Select(s => s with { Roles = roles })])
+        };
+        for (int i = 0; i < 64; i++)
+            pair.Analysis.Patterns!.Cells[i * 3] = Line(0, 0, 0, 0, 36) with { Noise = 0x2222 };
+        var drums = AutoMix.Build([pair, busy], new AutoMixOptions(Bars: 16, DjMix: true)).Clips;
+        var outgoing = drums[0];
+        double drop = outgoing.FadeOut!.From + drums[1].FadeIn!.Dj!.BassAt!.Value *
+            (outgoing.Out - outgoing.FadeOut.From);
+        check("the shared drum oscillator keeps playing several beats over a closed low EQ",
+            outgoing.Tracks[0].Volume.At(drop + 1.5) >= 0.5 && outgoing.Bass.At(drop + 1.5) == 0 &&
+            outgoing.Tracks[0].Volume.At(outgoing.Out) == 0 && drums[1].Bass.At(drums[1].In + drop - outgoing.FadeOut.From + 1.5) == 1);
+
+        var statement = Tune("replies");
+        DjMix.Perform(statement, Tune("host"), 64, 96, 0, 32, 16, true, new("Mashup", DjTempo.Before, 0), out _);
+        var points = statement.Tracks[2].Volume.Points;
+        double[] phrases = [.. points.Zip(points.Skip(1)).Where(p => p.First.At > 70 &&
+            p.First.Value > 0.3 && p.Second.Value == p.First.Value).Select(p => p.Second.At - p.First.At)];
+        check("musical answers shorten in stages with space between them",
+            phrases.Length >= 3 && phrases[0] > 3.9 && phrases[1] > 1.9 && phrases[^1] > 0.9 &&
+            phrases.Zip(phrases.Skip(1)).All(p => p.First + 1e-6 >= p.Second));
+
+        var entries = new List<DjMix.Match>();
+        var strongest = DjMix.FindPhrases(Tune("end"), Tune("intro"), new(Bars: 16, DjMix: true), entries)!;
+        var alternatives = Blend.Sections(strongest, entries).ToArray();
+        check("audition genuinely different cue points and overlap lengths",
+            alternatives.Length <= 4 && alternatives.Any(m => m.Bars != strongest.Bars) &&
+            alternatives.Any(m => m.Enter != strongest.Enter) && alternatives.Any(m => m.Leave != strongest.Leave));
+
         var steady = new float[LoudnessMeter.Rate * 4];
         for (int j = 0; j < steady.Length / 2; j++)
             steady[2 * j] = steady[2 * j + 1] = (float)(0.2 * Math.Sin(2 * Math.PI * 100 * j / LoudnessMeter.Rate));
         double quality = DjPreview.Analyse(steady, 0.5);
+        var longPhrase = Enumerable.Repeat(steady, 12).SelectMany(s => s).ToArray();
+        double smooth = DjPreview.Analyse(longPhrase, 0.5);
+        Array.Clear(longPhrase, 7 * LoudnessMeter.Rate * 2, 4 * LoudnessMeter.Rate);
+        check("hear a lost bar between the first repeat, the bass exchange and the exit",
+            DjPreview.Analyse(longPhrase, 0.5) > smooth + 0.5);
         var hole = (float[])steady.Clone();
         Array.Clear(hole, hole.Length / 3, hole.Length / 3);
         check("rendered bass gaps cost more than an uninterrupted bass", DjPreview.Analyse(hole, 0.5) > quality);
@@ -140,6 +195,12 @@ internal static class DjFigureChecks
         faster.Bpm = 128;
         faster.Analysis = faster.Analysis! with { Bpm = 128 };
         var accelerated = AutoMix.Build([Tune("slower"), faster], options with { MaxTempoPercent = 10 }).Clips;
+        var solo = new Mix { Clips = [Tune("groove"), faster.Copy()] };
+        solo.Clips[1].Start = 128;
+        Blend.Edit(solo, solo.Clips[0], solo.Clips[1], null,
+            options.Blend with { Style = "Groove Transfer", MaxTempoPercent = 10 });
+        check("a forced groove style can use a shared plateau instead of its former fixed tempo",
+            solo.Clips[1].FadeIn?.Dj is { Style: "Groove Transfer", Tempo: "Shared" });
         var slow = accelerated[0];
         var fast = accelerated[1];
         check("hold a steady overlap through the tempo change within both limits",

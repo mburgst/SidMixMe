@@ -126,7 +126,8 @@ public static partial class Blend
         var saved = (old.Bpm, old.FirstBeat, next.Bpm, next.FirstBeat);
         try
         {
-            if (project.DjMix && DjMix.FindPhrases(old, next, project) is { } match)
+            List<DjMix.Match> offers = [];
+            if (project.DjMix && DjMix.FindPhrases(old, next, project, offers) is { } match)
             {
                 (old.Bpm, next.Bpm) = (match.OutBpm, match.InBpm);
                 (old.FirstBeat, next.FirstBeat) = (old.Analysis!.FirstBeat, next.Analysis!.FirstBeat);
@@ -134,11 +135,11 @@ public static partial class Blend
                     project.SwapBass, match.Leave, match.Enter);
                 next.Transition = choice;
                 string? result;
-                try { result = Audition(old, next, project, match) ?? Draw(old, next, project, automatic: true); }
+                try { result = Audition(old, next, project, match, offers) ?? Draw(old, next, project, automatic: true); }
                 finally { next.Transition = null; }
                 if (result != null)
                 {
-                    if (next.FadeIn is { Timed: null } fade) next.FadeIn = fade with { Automatic = choice };
+                    if (next.FadeIn is { Timed: null, Automatic: null } fade) next.FadeIn = fade with { Automatic = choice };
                     return $"Auto · DJ · {result}";
                 }
                 (old.Bpm, old.FirstBeat, next.Bpm, next.FirstBeat) = saved;

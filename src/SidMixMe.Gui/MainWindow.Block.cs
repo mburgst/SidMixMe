@@ -111,7 +111,7 @@ internal sealed partial class MainWindow
     {
         var chosen = SelectedTunes();
         if (chosen.Count < 2) return;
-        var dialog = PanelWindow("Edit selected tunes", 420);
+        var dialog = PanelWindow("Edit selected tunes", 480);
         static ComboBox Choice(string name, params string[] items) => new()
         {
             Name = name, ItemsSource = items, SelectedIndex = 0, HorizontalAlignment = HorizontalAlignment.Stretch
@@ -120,18 +120,39 @@ internal sealed partial class MainWindow
         var seconds = new TextBox { Name = "BlockSeconds", Text = "60", IsVisible = false, MaxLength = 4, PlaceholderText = "1 to 3600 seconds" };
         var pin = Choice("BlockPin", "Keep pins", "Pin positions in Best order", "Unpin positions");
         var level = Choice("BlockLevel", "Keep loudness choices", "Exclude from loudness matching", "Follow project loudness setting");
-        const string guidance = "Applies to the setlist only. Use Update mix to change the timeline.";
+        var tempo = Choice("BlockTempo", "Keep each tempo policy", "Protect original tempo", "Allow automatic tempo changes");
+        string[] limits = ["Keep each", "Inherit", .. Enumerable.Range(0, 100).Select(n => $"{n}%")];
+        var down = Choice("BlockDown", limits);
+        var up = Choice("BlockUp", limits);
+        static StackPanel Direction(string label, ComboBox side)
+        {
+            side.MaxDropDownHeight = 208;
+            return new StackPanel { Width = 194, Spacing = 4, Children = { new TextBlock { Text = label }, side } };
+        }
+        var directions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal, Spacing = 16,
+            Children = { Direction("Slower by at most", down), Direction("Faster by at most", up) }
+        };
+        bool SkipTempo(Clip c) => c.Locked || c.LockTransition || _links.Entries.GetValueOrDefault(c.Id)?.Locked == true ||
+            tempo.SelectedIndex == 0 && c.ProtectTempo;
+        const string guidance = "Setlist only. Use Update mix to change the timeline.";
         var hint = new TextBlock { Text = guidance, TextWrapping = TextWrapping.Wrap };
         var apply = new Button { Content = "Apply", IsDefault = true, Classes = { "accent" } };
         void Validate()
         {
             bool valid = length.SelectedIndex != 3 || (int.TryParse(seconds.Text, out int limit) && limit is >= 1 and <= 3600);
-            hint.Text = valid ? guidance : "Enter 1 to 3600 seconds of source music.";
+            int skip = chosen.Count(SkipTempo);
+            hint.Text = !valid ? "Enter 1 to 3600 seconds of source music." :
+                (tempo.SelectedIndex > 0 || down.SelectedIndex > 0 || up.SelectedIndex > 0
+                    ? $"Tempo policy applies to {chosen.Count - skip} tunes · {skip} protected. " : "") + guidance;
+            directions.IsEnabled = tempo.SelectedIndex != 1;
             hint.Foreground = Brush.Parse(valid ? Colours.Text : Colours.Warning);
             apply.IsEnabled = valid;
         }
         length.SelectionChanged += (_, _) => { seconds.IsVisible = length.SelectedIndex == 3; Validate(); };
         seconds.TextChanged += (_, _) => Validate();
+        foreach (var choice in new[] { tempo, down, up }) choice.SelectionChanged += (_, _) => Validate();
         apply.Click += (_, _) =>
         {
             int cap = 0;
@@ -141,7 +162,11 @@ internal sealed partial class MainWindow
                 seconds.Focus();
                 return;
             }
-            if (!chosen.All(_document.Mix.Setlist.Contains)) { dialog.Close(); return; }
+            if (!_document.Mix.Setlist.ToHashSet().IsSupersetOf(chosen)) { dialog.Close(); return; }
+            static int? Side(ComboBox box, int? previous) => box.SelectedIndex switch
+            {
+                <= 0 => previous, 1 => null, int i => i - 2
+            };
             _document.Edit(() =>
             {
                 foreach (var clip in chosen)
@@ -149,18 +174,27 @@ internal sealed partial class MainWindow
                     if (length.SelectedIndex > 0) clip.MaxSeconds = length.SelectedIndex == 1 ? null : cap;
                     if (pin.SelectedIndex > 0) clip.Pinned = pin.SelectedIndex == 1;
                     if (level.SelectedIndex > 0) clip.SkipLeveling = level.SelectedIndex == 1;
+                    if (SkipTempo(clip) || tempo.SelectedIndex == 0 && down.SelectedIndex == 0 && up.SelectedIndex == 0)
+                        continue;
+                    bool protect = tempo.SelectedIndex == 1;
+                    var bounds = protect ? clip.Directional : new TempoBounds(
+                        Side(down, clip.Directional?.Down), Side(up, clip.Directional?.Up));
+                    Blend.SetListTempoPolicy(clip, protect, clip.TempoLimit,
+                        bounds is { Down: null, Up: null } ? null : bounds);
                 }
             }, $"Edit {chosen.Count} setlist entries");
             dialog.Close();
         };
-        dialog.Content = new StackPanel
+        dialog.Content = new ScrollViewer { Content = new StackPanel
         {
-            Margin = new Thickness(16), Spacing = 10, Children =
+            Margin = new Thickness(16), Spacing = 8, Children =
             {
                 new TextBlock { Text = $"{chosen.Count} selected tunes", FontWeight = FontWeight.SemiBold },
-                length, seconds, pin, level, hint, DialogButtons(dialog, "Cancel", apply)
+                length, seconds, pin, level, tempo, directions,
+                new TextBlock { Text = "Inherit uses the tune or project limit. 0% blocks that direction.", TextWrapping = TextWrapping.Wrap },
+                hint, DialogButtons(dialog, "Cancel", apply)
             }
-        };
+        }};
         _ = dialog.ShowDialog(this);
     }
 }

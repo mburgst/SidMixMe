@@ -59,12 +59,35 @@ internal static partial class GuiChecks
         double? Centre() => TempoReading.At(clip, TempoOverview.Position(clip, 1)).Current;
         Check("editing the middle BPM changes the playback rate", Math.Abs((Centre() ?? 0) - 112.5) < 0.01);
         Picture("515-tempo", dialog);
+        Check("original, base, playback and full-length tempo graph fit at 960 x 600",
+            Inside(Get<TempoGraph>("TempoGraph"), dialog) && Get<TextBlock>("LiveSectionBpm").Text is { } live &&
+            live.Contains("Base") && live.Contains("Playback") && Inside(dialog.GetVisualDescendants().OfType<Button>()
+                .Single(c => c.Content is "Clear tempo on all tunes"), dialog));
+        Picture("516-tempo", dialog);
         Activate(dialog, "Original in section");
         Check("restore an original section only", Math.Abs((Centre() ?? 0) - (clip.Bpm ?? -1)) < 0.01);
         Activate(dialog, "Close");
         Wait(0.1);
         document.JumpHistory(-3);
         Check("section and directional limits undo together", document.Snapshot == initial);
+        Key(PhysicalKey.T, RawInputModifiers.Control | RawInputModifiers.Shift);
+        dialog = Dialog("Tempo overview");
+        Get<ListBox>("TempoRows").SelectedIndex = 0;
+        int previous = document.History.Past;
+        Get<TextBox>("SectionBpm").Text = "112.5";
+        Activate(dialog, "Set BPM");
+        Activate(dialog, "Remove tempo changes");
+        Check("complete reset leaves no generated or manual tempo moves",
+            !MixDocument.HasTempoChanges(document.Mix.Decks.First()));
+        Activate(dialog, "Protect original");
+        Check("permanent protection reaches the linked entry and disables point edits",
+            document.Mix.Decks.First().ProtectTempo && document.Mix.Setlist[0].ProtectTempo &&
+            !Get<TextBox>("SectionBpm").IsEnabled);
+        Activate(dialog, "Allow tempo edits");
+        Activate(dialog, "Close");
+        Wait(0.1);
+        document.JumpHistory(previous - document.History.Past);
+        Check("tempo reset and protection can be undone", document.Snapshot == initial);
         _window.Width = size.Width;
         _window.Height = size.Height;
         Wait(0.1);

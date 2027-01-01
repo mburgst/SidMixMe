@@ -37,6 +37,16 @@ internal sealed class DraftLoop : IDisposable
     private int _bars;
     private bool _match;
     private Player.PreviewPass? _pass;
+    private bool _mono;
+    internal bool Mono
+    {
+        get => _mono;
+        set
+        {
+            _mono = value;
+            if (_pass != null) _pass.Mono = value;
+        }
+    }
     internal Mix? HeardMix => _pass?.Audible is not { } heard ? null :
         _first is { } primary && primary.Id == heard ? primary.Source :
         _other is { } partner && partner.Id == heard ? partner.Source : null;
@@ -141,7 +151,9 @@ internal sealed class DraftLoop : IDisposable
     private void Publish()
     {
         if (_first?.Slice is { } first)
-            _pass = _document.Monitor.Preview(_pass, new(first, _other?.Slice, _bars));
+        {
+            _pass = _document.Monitor.Preview(_pass, new(first, _other?.Slice, _bars), _mono);
+        }
     }
 
     private async Task MatchLevel(Layer layer, MixPlan plan, CancellationTokenSource work)

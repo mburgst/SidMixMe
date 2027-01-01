@@ -32,8 +32,8 @@ public sealed class Player : IDisposable
     // may never fall back to the main output, even during a reconnect.
     private readonly Player? _program;
     private volatile float _monitorGain = 1;
-    private volatile string _deviceId = "";
-    private volatile int _bufferMilliseconds = DefaultBufferMilliseconds;
+    private volatile OutputBuffer _output = new("", DefaultBufferMilliseconds);
+    private string DeviceId => _output.Device;
     private volatile IReadOnlyList<AudioEndpoint>? _devices;
     private int _scanning;
     private volatile bool _waiting;
@@ -91,18 +91,22 @@ public sealed class Player : IDisposable
 
     /// <summary>Successful reconnects, including changes of output during playback.</summary>
     public int Reopened => _reopened;
+    private volatile int _deviceChanges;
+    public int DeviceChanges => _deviceChanges;
     public bool WaitingForOutput => _waiting;
-    public int BufferMilliseconds => _bufferMilliseconds;
+    public int BufferMilliseconds => _output.Target;
+    public bool AutomaticBuffer => _output.Automatic;
     public IReadOnlyList<AudioEndpoint>? Devices => _devices;
 
     /// <summary>An empty ID follows the system default. An explicit device is
     /// never silently replaced by speakers when it is unplugged.</summary>
-    public void ConfigureOutput(string deviceId, int bufferMilliseconds)
+    public void ConfigureOutput(string deviceId, int bufferMilliseconds) =>
+        ConfigureOutput(deviceId, bufferMilliseconds, null);
+
+    internal void ConfigureOutput(string deviceId, int bufferMilliseconds,
+        System.Collections.Concurrent.ConcurrentDictionary<string, int>? learned)
     {
-        if (!BufferSizes.Contains(bufferMilliseconds))
-            throw new ArgumentOutOfRangeException(nameof(bufferMilliseconds));
-        _bufferMilliseconds = bufferMilliseconds;
-        _deviceId = deviceId;
+        _output = new OutputBuffer(deviceId, bufferMilliseconds, learned);
         _wake.Set();
     }
 
@@ -146,7 +150,8 @@ public sealed class Player : IDisposable
 
     // Updating rendered stems or faders doesn't flush the output ring or start
     // another loop. A handle cannot affect a different preview or the main plan.
-    internal sealed record PreviewSlice(PlaybackLoop Range, MixPlan Plan, BeatClick? Click, ComparePoint? Cue, object? Tag = null);
+    internal sealed record PreviewSlice(PlaybackLoop Range, MixPlan Plan, BeatClick? Click, ComparePoint? Cue, object? Tag = null,
+        float[]? Captured = null);
     internal sealed record PreviewProgram(PreviewSlice First, PreviewSlice? Second = null, int Bars = 0);
     internal sealed class PreviewPass(PreviewProgram program)
     {
@@ -155,6 +160,7 @@ public sealed class Player : IDisposable
         internal volatile object? Audible;
         internal long Written;
         internal volatile bool Wrapped;
+        internal volatile bool Mono;
         internal volatile string? Error;
     }
 
@@ -164,7 +170,7 @@ public sealed class Player : IDisposable
         return Preview(pass, new(new(range, plan, click, cue)));
     }
 
-    internal PreviewPass Preview(PreviewPass? pass, PreviewProgram program)
+    internal PreviewPass Preview(PreviewPass? pass, PreviewProgram program, bool mono = false)
     {
         var first = program.First;
         static bool Valid(PlaybackLoop r) => r.Start >= 0 && r.End > r.Start;
@@ -175,9 +181,10 @@ public sealed class Player : IDisposable
         if (pass is not null && (pass.Current.First.Range == first.Range || first.Cue.HasValue && pass.Current.First.Cue.HasValue))
         {
             pass.Current = program;
+            pass.Mono = mono;
             return pass;
         }
-        var next = new PreviewPass(program);
+        var next = new PreviewPass(program) { Mono = mono };
         Ask(new PlayMix(first.Range.Start / (double)SampleRate, first.Range, next));
         return next;
     }
@@ -208,7 +215,9 @@ public sealed class Player : IDisposable
         BeatClick? click = null;
         long lastHeard = -1, movedAt = 0, scanAt = 0, idleAt = 0;
         bool attached = false, start = false, reconnect = false;
-        string id = _deviceId;
+        var buffer = _output;
+        string id = buffer.Device;
+        string? lastOutput = null;
         var known = Devices;
         string? checkedProgram = null, checkedCue = null;
         var stereo = new float[ChunkFrames * 2];
@@ -272,7 +281,7 @@ public sealed class Player : IDisposable
                     // The device runs on in silence, so that the next start is quick.
                     if (!attached)
                         _wake.WaitOne();
-                    else if (id != _deviceId || !_wake.WaitOne((int)Math.Max(0, idleAt + IdleMilliseconds - _milliseconds())))
+                    else if (id != DeviceId || !_wake.WaitOne((int)Math.Max(0, idleAt + IdleMilliseconds - _milliseconds())))
                     {
                         audio.Disconnect();
                         attached = false;
@@ -288,11 +297,12 @@ public sealed class Player : IDisposable
                 }
 
                 var devices = Devices;
+                buffer = _output;
                 if (_program is not null)
                 {
                     // Fail closed on missing hardware, a vanished default or
                     // a main output change. Never retry a private preview.
-                    string program = _program._deviceId, cue = _deviceId;
+                    string program = _program.DeviceId, cue = buffer.Device;
                     if (start || known != devices || checkedProgram != program || checkedCue != cue)
                     {
                         if (MonitorProblem(program, cue, start ? audio.Enumerate() : devices ?? []) is { } problem)
@@ -305,17 +315,19 @@ public sealed class Player : IDisposable
                     (id.Length == 0
                         ? known.FirstOrDefault(d => d.IsDefault)?.Id != devices.FirstOrDefault(d => d.IsDefault)?.Id
                         : known.Any(d => d.Id == id) && !devices.Any(d => d.Id == id));
+                if (attached && !start && lastOutput == null && id.Length == 0)
+                    lastOutput = devices?.FirstOrDefault(d => d.IsDefault)?.Id;
                 known = devices;
                 // Compare the consumer clock, even when a callback ran during Fill.
                 // Preview emulation cannot seek backwards. Keep the queue itself
                 // across every reconnect, including a failure on the first Start.
                 int queued = audio.Queued;
                 long heard = next - queued;
-                if (!start && queued < SampleRate * _bufferMilliseconds / 4000)
-                    Interlocked.Exchange(ref _pressureUntil, now + 3000);
+                bool low = !start && queued < SampleRate * buffer.Target / (buffer.Automatic ? 2000 : 4000);
+                if (low) Interlocked.Exchange(ref _pressureUntil, now + 3000);
                 if (heard != lastHeard)
                     (lastHeard, movedAt) = (heard, now);
-                string requested = _deviceId;
+                string requested = buffer.Device;
                 if (attached && (id != requested || changed || (!start && now - movedAt > StalledMilliseconds)))
                 {
                     audio.Disconnect();
@@ -325,6 +337,7 @@ public sealed class Player : IDisposable
                     start = reconnect = true;
                 }
                 id = requested;
+                buffer.Follow(devices, now, start);
                 Fill();
                 if (_closing || Volatile.Read(ref _request) is not null) continue;
                 if (start)
@@ -339,13 +352,23 @@ public sealed class Player : IDisposable
                         _wake.WaitOne(1000);
                         continue;
                     }
+                    string? actual = id.Length > 0 ? id : devices?.FirstOrDefault(d => d.IsDefault)?.Id;
+                    if (actual != null)
+                    {
+                        if (lastOutput != null && lastOutput != actual) _deviceChanges++;
+                        lastOutput = actual;
+                    }
                     if (reconnect) _reopened++;
                     attached = true;
                     start = reconnect = _waiting = false;
                     movedAt = _milliseconds();
+                    // A device can consume several periods inside Start. Restore
+                    // the configured lead before the first polling wait.
+                    Fill();
                 }
                 int underruns = audio.Underruns;
                 if (underruns > _underruns) Interlocked.Exchange(ref _pressureUntil, now + 3000);
+                buffer.Observe(Math.Max(0, underruns - _underruns), low, now);
                 _underruns = underruns;
                 if (_playing)
                 {
@@ -412,7 +435,7 @@ public sealed class Player : IDisposable
 
         void Fill()
         {
-            int ahead = SampleRate * _bufferMilliseconds / 1000;
+            int ahead = SampleRate * buffer.Target / 1000;
             while (audio.Queued < ahead && Volatile.Read(ref _request) is null && !_closing)
             {
                 int frames = ChunkFrames;
@@ -464,13 +487,17 @@ public sealed class Player : IDisposable
                         Interlocked.Add(ref preview.Written, frames);
                     }
                     var block = stereo.AsSpan(0, frames * 2);
-                    _buffer.Fill(active?.Plan ?? _plan, loop, next + offset, block, outgoing, oldFrame);
+                    if (active?.Captured is { } pcm)
+                        active.Range.RenderCaptured(pcm, next + offset, block);
+                    else
+                        _buffer.Fill(active?.Plan ?? _plan, loop, next + offset, block, outgoing, oldFrame);
                     if (loop is { } range)
                         (active is null ? click : active.Click)?.Add(range, next + offset, block);
                 }
 
                 float gain = _monitorGain;
                 var output = stereo.AsSpan(0, frames * 2);
+                if (preview?.Mono == true) FoldMono(output);
                 if (gain != 1)
                     for (int i = 0; i < output.Length; ++i) output[i] *= gain;
                 audio.Write(output);
@@ -490,6 +517,12 @@ public sealed class Player : IDisposable
         }
     }
 
+    internal static void FoldMono(Span<float> samples)
+    {
+        for (int i = 0; i < samples.Length; i += 2)
+            samples[i] = samples[i + 1] = (samples[i] + samples[i + 1]) * 0.5f;
+    }
+
     public void Dispose()
     {
         _closing = true;
@@ -504,7 +537,13 @@ internal readonly record struct PlaybackLoop(long Start, long End)
 {
     public long At(long frame) => Start + (frame - Start) % (End - Start);
 
-    public void Render(MixRenderer renderer, MixPlan plan, long frame, Span<float> stereo)
+    internal void RenderCaptured(float[] pcm, long frame, Span<float> stereo) =>
+        RenderCore(null, null, pcm, frame, stereo);
+
+    public void Render(MixRenderer renderer, MixPlan plan, long frame, Span<float> stereo) =>
+        RenderCore(renderer, plan, null, frame, stereo);
+
+    private void RenderCore(MixRenderer? renderer, MixPlan? plan, float[]? pcm, long frame, Span<float> stereo)
     {
         if (stereo.Length % 2 != 0 || End <= Start || frame < Start)
             throw new ArgumentException("Expected whole stereo frames inside a valid loop.");
@@ -513,7 +552,8 @@ internal readonly record struct PlaybackLoop(long Start, long End)
         {
             long at = At(frame);
             int count = (int)Math.Min(End - at, stereo.Length / 2);
-            renderer.Render(plan, at, stereo[..(count * 2)]);
+            if (pcm == null) renderer!.Render(plan!, at, stereo[..(count * 2)]);
+            else pcm.AsSpan((int)(at - Start) * 2, count * 2).CopyTo(stereo);
             // These are arbitrary points in the music. Soften both sides of the jump.
             if (at < Start + fade || at + count > End - fade)
                 for (int i = 0; i < count; i++)

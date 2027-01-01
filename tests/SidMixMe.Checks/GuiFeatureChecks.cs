@@ -102,6 +102,14 @@ internal static partial class GuiChecks
         buffer.SelectedIndex = Player.BufferSizes.Count - 1;
         Check("the audio buffer changes immediately", document.Player.BufferMilliseconds == 500);
         buffer.SelectedIndex = previousBuffer;
+        var automatic = audio.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "AutoBuffer");
+        var autoCue = audio.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "AutoCueBuffer");
+        automatic.IsChecked = true;
+        Check("automatic output buffering is optional and separate from headphones",
+            document.Player.AutomaticBuffer && !autoCue.IsEnabled && Inside(automatic, audio) && Inside(autoCue, audio));
+        automatic.IsChecked = false;
+        Check("manual buffering survives the switch back", !document.Player.AutomaticBuffer &&
+            document.Player.BufferMilliseconds == Player.BufferSizes[previousBuffer]);
         var cache = audio.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "CacheSize");
         cache.SelectedIndex = 1;
         Check("changing the cache limit takes immediate effect", document.Stems.CacheBytes == 5L << 30);
@@ -119,7 +127,7 @@ internal static partial class GuiChecks
         var kinds = manage.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "CacheKind");
         Check("individual disk and session caches fit and exclude queue recovery",
             WaitFor(() => report.Text?.Contains("Export recovery") == true && kinds.IsEnabled, 10)
-            && kinds.ItemCount == 5 && Inside(report, manage) && Inside(kinds, manage));
+            && kinds.ItemCount == 6 && Inside(report, manage) && Inside(kinds, manage));
         Picture("59-cache", manage);
         kinds.SelectedIndex = 3;
         Activate(manage, "Clear selected");

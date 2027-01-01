@@ -9,6 +9,9 @@ namespace SidMixMe.Gui;
 
 internal sealed partial class MainWindow
 {
+    private void ConfigureMainOutput() => _document.Player.ConfigureOutput(_settings.OutputDevice, _settings.BufferMilliseconds,
+        _settings.AutoBuffer ? _settings.OutputBuffers : null);
+
     private Control OutputPanel(out Action refresh)
     {
         var player = _document.Player;
@@ -49,6 +52,24 @@ internal sealed partial class MainWindow
             [Grid.ColumnProperty] = 2
         };
         var info = new TextBlock { Name = "OutputStatus", TextWrapping = TextWrapping.Wrap };
+        var automatic = new CheckBox { Content = "Auto · main", Name = "AutoBuffer", IsChecked = _settings.AutoBuffer };
+        var autoCue = new CheckBox { Content = "Auto · headphones", Name = "AutoCueBuffer",
+            IsChecked = _settings.AutoHeadphoneBuffer, IsEnabled = _settings.HeadphoneDevice.Length > 0 };
+        var target = new TextBlock { Name = "OutputTarget", VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        const string tip = "Starts at the selected buffer time or the last learned value for this device. Two underruns in 10 s increase the lead. After two stable minutes it can drop one step.";
+        ToolTip.SetTip(automatic, tip);
+        ToolTip.SetTip(autoCue, tip);
+        ToolTip.SetTip(buffer, "Manual buffer and starting value for new devices in automatic mode.");
+        automatic.IsCheckedChanged += (_, _) =>
+        {
+            _settings.AutoBuffer = automatic.IsChecked == true;
+            ConfigureMainOutput();
+        };
+        autoCue.IsCheckedChanged += (_, _) =>
+        {
+            _settings.AutoHeadphoneBuffer = autoCue.IsChecked == true;
+            _document.ConfigureMonitor();
+        };
         bool updating = false;
         output.SelectionChanged += (_, _) =>
         {
@@ -56,7 +77,7 @@ internal sealed partial class MainWindow
             if (_document.Monitor != player) _document.Monitor.Stop();
             _settings.OutputDevice = device.Id;
             _settings.OutputDeviceName = device.Id.Length == 0 ? "" : device.Name;
-            player.ConfigureOutput(device.Id, _settings.BufferMilliseconds);
+            ConfigureMainOutput();
         };
         cue.SelectionChanged += (_, _) =>
         {
@@ -64,14 +85,14 @@ internal sealed partial class MainWindow
             if (_document.Monitor != player) _document.Monitor.Stop();
             _settings.HeadphoneDevice = device.Id;
             _settings.HeadphoneName = device.Id.Length == 0 ? "" : device.Name;
-            level.IsEnabled = device.Id.Length > 0;
+            autoCue.IsEnabled = level.IsEnabled = device.Id.Length > 0;
             _document.ConfigureMonitor();
         };
         buffer.SelectionChanged += (_, _) =>
         {
             if (buffer.SelectedIndex < 0) return;
             _settings.BufferMilliseconds = Player.BufferSizes[buffer.SelectedIndex];
-            player.ConfigureOutput(_settings.OutputDevice, _settings.BufferMilliseconds);
+            ConfigureMainOutput();
             _document.ConfigureMonitor();
         };
 
@@ -107,7 +128,12 @@ internal sealed partial class MainWindow
                 cue.SelectedIndex = monitors.FindIndex(d => d.Id == _settings.HeadphoneDevice);
                 updating = false;
             }
-            counts.Text = $"Underruns {player.Underruns}  ·  Restarts {player.Reopened}";
+            var headphones = _document.Monitor;
+            bool separate = headphones != player;
+            counts.Text = $"Underruns {player.Underruns} · Restarts {player.Reopened} · Changes {player.DeviceChanges}" +
+                (separate ? $"\nHeadphones {headphones.Underruns} / {headphones.Reopened} / {headphones.DeviceChanges}" : "");
+            target.Text = separate ? $"Main {player.BufferMilliseconds} ms · HP {headphones.BufferMilliseconds} ms" :
+                $"Main {player.BufferMilliseconds} ms";
             string? cueWarning = devices is not null && _settings.HeadphoneDevice.Length > 0
                 ? Player.MonitorProblem(_settings.OutputDevice, _settings.HeadphoneDevice, devices) : null;
             bool warn = player.WaitingForOutput || missing || devices is { Count: 0 } || cueWarning is not null;
@@ -141,6 +167,10 @@ internal sealed partial class MainWindow
                             new TextBlock { Text = "Buffer", VerticalAlignment = VerticalAlignment.Center },
                             buffer, counts
                         }
+                    },
+                    new StackPanel
+                    {
+                        Orientation = Orientation.Horizontal, Spacing = 10, Children = { automatic, autoCue, target }
                     },
                     info
                 }

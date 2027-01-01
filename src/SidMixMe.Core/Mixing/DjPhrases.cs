@@ -5,12 +5,15 @@ namespace SidMixMe.Mixing;
 
 internal static partial class DjMix
 {
-    internal sealed record Match(int Bars, double Leave, double Enter, double OutBpm, double InBpm);
+    internal sealed record Match(int Bars, double Leave, double Enter, double OutBpm, double InBpm)
+    {
+        internal double Merit { get; init; }
+    }
     private readonly record struct Candidate(double At, double Score, ushort Notes, int Voice, double Period);
 
     // Stay on the original downbeats. The short section scan may have picked a
     // different subdivision, so verify the gates throughout each proposed overlap.
-    internal static Match? FindPhrases(Clip old, Clip next, BlendOptions options)
+    internal static Match? FindPhrases(Clip old, Clip next, BlendOptions options, List<Match>? offers = null)
     {
         static bool Ready(Clip c) => c is { GridByHand: false, GridAnchors: null or { Length: 0 },
             Loop: null, SpeedByHand: false, RoleMap: not { Active: true } } &&
@@ -61,9 +64,13 @@ internal static partial class DjMix
                     next, right.Voice, right.At, span * ratio / 2);
                 double fit = figure is double local ? 1.65 * local :
                     Math.Abs(old.Semitones - next.Semitones) < 0.1 && (left.Notes & right.Notes) != 0 ? 0.45 : 0;
-                double value = left.Score + right.Score + fit + 0.13 * bars - 0.15 * Math.Max(0, span - 31);
+                double length = Measured(old) && Measured(next) ? 0.065 : 0.13;
+                double value = left.Score + right.Score + fit + length * bars - 0.15 * Math.Max(0, span - 31);
+                if (offers == null && value <= score) continue;
+                var match = new Match(bars, left.At, right.At, a, b) { Merit = value };
+                offers?.Add(match);
                 if (value <= score) continue;
-                best = new(bars, left.At, right.At, a, b);
+                best = match;
                 score = value;
             }
         }
@@ -122,7 +129,7 @@ internal static partial class DjMix
                         return Math.Min(cell.Hits, 6) + ((cell.Gates | cell.Noise) & 1)
                             + (cell.Notes != 0 ? 1 : 0) - (grid.Part(bar) == DjPart.Break ? 4 : 0);
                     }
-                    for (int j = (int)Math.Ceiling(count * 0.33); j <= count * 0.69; j++)
+                    for (int j = (int)Math.Ceiling(count * 0.33); j <= count * 0.75; j++)
                         if (Strength(index + j) > Strength(handover)) handover = index + j;
                 }
                 if (grid.Part(handover) == DjPart.Break) score -= 1.5;

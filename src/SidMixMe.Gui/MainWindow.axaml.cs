@@ -407,7 +407,7 @@ internal sealed partial class MainWindow : Window
             Key.P when clip is not null && shift => () => HearLoop(clip),
             Key.P when clip is not null => () => Hear(clip),
             Key.H when clip is not null => () => _document.MatchLeader(clip),
-            Key.R when shift && AllTemposButton.IsEnabled => () => _document.ResetTempo(null),
+            Key.R when shift && AllTemposButton.IsEnabled => () => ResetProjectTempo(false),
             Key.R when !shift && clip is not null => () => _document.ResetTempo(clip),
             Key.K when clip is not null => () => _document.MatchKey(clip),
             Key.C when clip is not null => () => _document.ToggleCue(clip, _cursor, snap),
@@ -548,7 +548,8 @@ internal sealed partial class MainWindow : Window
             Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null, blend);
             Item("Tempo assistant…", () => TempoAssistant(clip));
             Item("Tempo overview…", ShowTempoOverview, "Ctrl+Shift+T");
-            Item("Original tempo", () => _document.ResetTempo(clip), "R", !MixDocument.HasOwnTempo(clip));
+            Item("Reset base and realign", () => _document.ResetTempo(clip), "R", !MixDocument.HasOwnTempo(clip));
+            Item("Remove tempo changes", () => _document.ResetTempo(clip, true), null, MixDocument.HasTempoChanges(clip));
             menu.Items.Add(new Separator());
             Item("Chip sound…", () => ShowSound(clip), "E");
             var colours = new MenuItem { Header = "Colour" };
@@ -571,7 +572,8 @@ internal sealed partial class MainWindow : Window
             Item("Markers & range…", ShowRanges, "Ctrl+Shift+M");
             Item("DJ sample library…", ShowSamples);
             Item("Blend all", _document.BlendAll, null, _document.Mix.Clips.Count > 1);
-            Item("Original tempo for all", () => _document.ResetTempo(null), "Shift+R", AllTemposButton.IsEnabled);
+            Item("Reset bases and realign", () => ResetProjectTempo(false), "Shift+R", AllTemposButton.IsEnabled);
+            Item("Remove tempo changes from all tunes", () => ResetProjectTempo(true), null, _document.Mix.Decks.Any(MixDocument.HasTempoChanges));
             Item("Make the mix from the setlist", () => _ = MakeMix(), "Ctrl+M", _document.Mix.Setlist.Count > 0);
             if (MixDocument.Examples.Length > 0)
             {

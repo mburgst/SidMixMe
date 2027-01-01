@@ -103,11 +103,18 @@ public static class MixExport
     public static Task ToFile(Mix mix, StemService stems, string path, AudioExportOptions options, Action<string, double>? progress, CancellationToken cancel) =>
         Task.Run(() => Write(mix, stems, path, options, progress, null, cancel), cancel);
 
-    public static Task<(MasterReport Report, MixPlan Plan)> Check(Mix mix, StemService stems, Action<string, double>? progress, CancellationToken cancel, MixRange? range = null) =>
+    public static async Task<(MasterReport Report, MixPlan Plan)> Check(Mix mix, StemService stems, Action<string, double>? progress, CancellationToken cancel, MixRange? range = null)
+    {
+        var result = await Inspect(mix, stems, progress, cancel, range).ConfigureAwait(false);
+        return (result.Report, result.Plan);
+    }
+
+    internal static Task<MixInspection> Inspect(Mix mix, StemService stems, Action<string, double>? progress, CancellationToken cancel, MixRange? range = null) =>
         Task.Run(async () =>
         {
             var (plan, _, _, reuse) = await Prepare(mix, stems, range, done => progress?.Invoke("Rendering voices", 0.6 * done), cancel).ConfigureAwait(false);
-            return (reuse.Measure(plan, range, done => progress?.Invoke("Checking levels", 0.6 + 0.4 * done), cancel), plan);
+            var report = reuse.Measure(plan, range, done => progress?.Invoke("Checking levels", 0.6 + 0.4 * done), cancel);
+            return new MixInspection(plan, report, reuse);
         }, cancel);
 
     internal static async Task<MasterReport?> Write(Mix mix, StemService stems, string path, AudioExportOptions options,

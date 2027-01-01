@@ -12,7 +12,17 @@ internal sealed partial class MainWindow
     {
         if (!_document.Mix.Decks.Any()) { Say("Add tunes to the timeline first."); return; }
         var dialog = PanelWindow("Tempo overview", 800);
-        var list = new ListBox { Name = "TempoRows", Height = 190 };
+        var list = new ListBox { Name = "TempoRows", Height = 122 };
+        var graph = new TempoGraph { Name = "TempoGraph", Height = 48, ClipToBounds = true };
+        var detail = new TextBlock { Name = "LiveSectionBpm", Foreground = Brush.Parse(Colours.Accent), TextTrimming = TextTrimming.CharacterEllipsis };
+        var restore = new Button { Content = "Reset base" };
+        var clear = new Button { Content = "Remove tempo changes" };
+        var protect = new Button { Content = "Protect original" };
+        var all = new Button { Content = "Clear tempo on all tunes" };
+        ToolTip.SetTip(graph, "Click to seek. Grey = original, dashed = base, blue = playback, amber = automatic glide.");
+        ToolTip.SetTip(restore, "Restore original base tempo and realign automatic transitions (R).");
+        ToolTip.SetTip(clear, "Remove all tempo changes in this tune, including automatic glides.");
+        ToolTip.SetTip(protect, "Preserve the original tempo in future updates too.");
         var parts = new ComboBox { Name = "TempoPart", Width = 104, ItemsSource = new[] { "Entry", "Main", "Exit" }, SelectedIndex = 1 };
         var value = new TextBox { Name = "SectionBpm", Width = 86, MaxLength = 8 };
         var down = new TextBox { Name = "MaxSlower", Width = 62, PlaceholderText = "Auto", MaxLength = 2 };
@@ -40,7 +50,7 @@ internal sealed partial class MainWindow
         }
         static Grid Cells(params TextBlock[] items)
         {
-            var grid = new Grid { ColumnDefinitions = new("205,90,90,90,90,123"), ColumnSpacing = 6 };
+            var grid = new Grid { ColumnDefinitions = new("173,80,74,78,78,78,125"), ColumnSpacing = 6 };
             for (int i = 0; i < items.Length; i++)
             {
                 Grid.SetColumn(items[i], i);
@@ -61,9 +71,21 @@ internal sealed partial class MainWindow
                 return cell;
             }
             int cap = c.TempoLimit ?? _document.Options.MaxTempoPercent;
-            return Cells(Text($"{i+1}   {c.Title}"), Text(Number(c.Bpm), Colours.Soft),
+            return Cells(Text($"{i+1}   {c.Title}"), Text(Number(c.Bpm), Colours.Soft), Text(Number(c.Bpm * c.Speed), Colours.Soft),
                 At(0), At(1), At(2), Text(c.ProtectTempo ? "Protected" :
                     c.Directional?.Describe(cap) ?? (cap > 0 ? $"±{cap}%" : "Unlimited"), Colours.Soft));
+        }
+
+        void ReadCursor()
+        {
+            if (Picked() is not { } c) return;
+            var at = MixDocument.PositionIn(c, _cursor);
+            var position = at ?? TempoOverview.Position(c, parts.SelectedIndex);
+            var r = TempoReading.At(c, position);
+            string origin = at.HasValue ? "Playhead" : "Section";
+            detail.Text = $"{origin}  {TimelineView.Clock(position, true)}    ·    Original  {Number(r.Original)}    Base  {Number(r.Base)}    Playback  {Number(r.Current)} BPM    ·    {r.Cause}";
+            double x = at.HasValue ? _cursor : MixDocument.PlaceOf(c, position);
+            if (Math.Abs(graph.At - x) > 0.0001) { graph.At = x; graph.InvalidateVisual(); }
         }
 
         void FocusPart()
@@ -73,15 +95,19 @@ internal sealed partial class MainWindow
             var (a, b) = TempoOverview.Section(c, part);
             var r = TempoReading.At(c, TempoOverview.Position(c, part));
             value.Text = r.Current.HasValue ? Number(r.Current) : "";
-            bool editable = !c.ProtectTempo && !Blend.Protected(mix).Contains(c);
+            bool locked = Blend.Protected(mix).Contains(c);
+            bool editable = !c.ProtectTempo && !locked;
+            protect.Content = c.ProtectTempo ? "Allow tempo edits" : "Protect original";
+            protect.IsEnabled = !locked;
+            clear.IsEnabled = restore.IsEnabled = editable;
+            ReadCursor();
             save.IsEnabled = value.IsEnabled = editable && r.Original.HasValue;
             reset.IsEnabled = limits.IsEnabled = down.IsEnabled = up.IsEnabled = editable;
             string neighbour = part == 0 && c.FadeIn != null && list.SelectedIndex > 0 ?
                 $"from {clips[list.SelectedIndex - 1].Title}" : part == 2 && c.FadeOut != null && list.SelectedIndex + 1 < clips.Length ?
                 $"into {clips[list.SelectedIndex + 1].Title}" : "";
-            why.Text = $"{TimelineView.Clock(a, true)} – {TimelineView.Clock(b, true)} in tune   ·   {r.Cause} {neighbour}   ·   {r.Factor - 1:+0.0%;-0.0%;0%}\n" +
-                (!editable ? "Unlock the transition or disable tempo protection first." :
-                "Set BPM edits a point. Original in section restores the whole interval. Adjacent fades realign without a new glide.");
+            why.Text = !editable ? (locked ? "Locked tune or transition. Unlock it first." : "Tempo protected. Choose Allow tempo edits to unlock.") :
+                $"{TimelineView.Clock(a, true)} – {TimelineView.Clock(b, true)}   ·   {r.Cause} {neighbour}   ·   {r.Factor - 1:+0.0%;-0.0%;0%}";
         }
 
         void Choose()
@@ -90,6 +116,7 @@ internal sealed partial class MainWindow
             down.Text = c.Directional?.Down?.ToString() ?? "";
             up.Text = c.Directional?.Up?.ToString() ?? "";
             feedback.Text = "";
+            graph.Update(c);
             FocusPart();
         }
 
@@ -137,6 +164,38 @@ internal sealed partial class MainWindow
             Refresh(c);
             feedback.Text = "Automatic limits applied. Manual points retain their values.";
         };
+        graph.Seek = seconds => { Seek(seconds); ReadCursor(); };
+        restore.Click += (_, _) => Reset(false);
+        clear.Click += (_, _) => Reset(true);
+        void Reset(bool curves)
+        {
+            if (Picked() is not { } c) return;
+            _document.ResetTempo(c, curves);
+            Refresh(c);
+            feedback.Text = curves ? "Original tempo throughout this tune. Ctrl+Z after closing." :
+                "Original base restored. Automatic transitions may still change playback speed.";
+        }
+        protect.Click += (_, _) =>
+        {
+            if (Picked() is not { } c) return;
+            bool enable = !c.ProtectTempo;
+            _document.Edit(() =>
+            {
+                Blend.SetTempoPolicy(mix, c, enable, c.TempoLimit, _document.Options.Blend, c.Directional);
+                if (c.SourceId is { } id && mix.Setlist.Find(e => e.Id == id && e.File == c.File && e.Song == c.Song) is { } linked)
+                {
+                    Blend.SetTempoPolicy(mix, linked, enable, linked.TempoLimit, _document.Options.Blend, linked.Directional);
+                    if (mix.AppliedSetlist?.Choices.GetValueOrDefault(id) is { } used)
+                        mix.AppliedSetlist.Choices[id] = used with { ProtectTempo = enable ? true : null };
+                }
+            }, "Protect original tempo");
+            Refresh(c);
+        };
+        all.Click += (_, _) =>
+        {
+            dialog.Close();
+            ResetProjectTempo(true);
+        };
         save.Click += (_, _) => Edit(false);
         reset.Click += (_, _) => Edit(true);
         parts.SelectionChanged += (_, _) => FocusPart();
@@ -148,20 +207,25 @@ internal sealed partial class MainWindow
             _document.Select(c);
             Seek(MixDocument.PlaceOf(c, TempoOverview.Position(c, parts.SelectedIndex)));
         };
-        var head = Cells(Text("Tune"), Text("Original"), Text("Entry"), Text("Main"), Text("Exit"), Text("Auto limits"));
+        var head = Cells(Text("Tune"), Text("Original"), Text("Base"), Text("Entry"), Text("Main"), Text("Exit"), Text("Auto limits"));
         head.Margin = new Thickness(12, 0, 0, 0);
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
-            Margin = new Thickness(16), Spacing = 8, Children =
+            Margin = new Thickness(14), Spacing = 6, Children =
             {
-                Text("BPM   ·   Blue indicates changes, amber above 6%, red above 12%. Select a tune to see why.", Colours.Soft),
-                head, list, why, Line(parts, value, Text("BPM"), save, reset),
+                Text("BPM   ·   Grey = original, dashed = base, blue = playback, amber = automatic glide. Click the graph to seek.", Colours.Soft),
+                head, list, detail, graph, why, Line(parts, value, Text("BPM"), save, reset),
+                Line(restore, clear, protect, all),
                 Line(Text("Slower up to"), down, Text("%    Faster up to"), up, Text("%"), limits,
                      Text("Blank inherits the current limit", Colours.Soft)),
                 feedback, DialogButtons(dialog, "Close", reveal)
             }
         }};
         Refresh(_document.Selected);
-        await dialog.ShowDialog(this);
+        var timer = new Avalonia.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(125) };
+        timer.Tick += (_, _) => ReadCursor();
+        timer.Start();
+        try { await dialog.ShowDialog(this); }
+        finally { timer.Stop(); }
     }
 }

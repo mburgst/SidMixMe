@@ -17,6 +17,21 @@ internal static class DeviceChecks
                 failed && native.Queued == 513 && native.Stop() == 513 && native.Queued == 0);
         }
 
+        // Model a backend that asks for five 10 ms periods during Start.
+        // Observe the first poll, before the producer can sleep and refill later.
+        const int startupLead = Player.SampleRate * 50 / 1000;
+        var burst = new SimulatedDevice { Available = true, ConsumeOnStart = startupLead };
+        using (var player = new Player(burst, milliseconds: () => 0) { Plan = plan })
+        {
+            player.ConfigureOutput("", 50);
+            player.Play(0);
+            bool ready = Wait(() => Volatile.Read(ref burst.FirstPoll) >= 0);
+            check("startup consumption is replenished before waiting, within the original 50 ms target",
+                ready && burst.FirstPoll >= startupLead && burst.FirstPoll < startupLead + 512 && burst.Underruns == 0 &&
+                Wait(() => player.Clock.Frame == startupLead) && burst.Starts == 1);
+        }
+
+        AdaptiveLead(check, plan);
         Headphones(check, plan);
         ScheduledComparison(check, plan);
         foreach (string mode in new[] { "mix", "loop", "preview" })
@@ -84,7 +99,7 @@ internal static class DeviceChecks
             device.Available = true;
             player.ConfigureOutput("usb", 100);
             check($"{mode}: the selected headset receives the untouched tail",
-                Wait(() => player.Reopened == 2 && player.Devices is { Count: 2 } && !player.WaitingForOutput)
+                Wait(() => player.Reopened == 2 && player.DeviceChanges == 1 && player.Devices is { Count: 2 } && !player.WaitingForOutput)
                 && device.Selected == "usb" && AtPosition() && device.Snapshot().SequenceEqual(remaining));
 
             if (mode == "loop")
@@ -160,6 +175,52 @@ internal static class DeviceChecks
             player.Stop();
             check($"{mode}: stop discards pending audio", Wait(() => !player.IsPlaying && !player.IsAuditioning && device.Queued == 0));
         }
+    }
+
+    private static void AdaptiveLead(Action<string, bool> check, MixPlan plan)
+    {
+        var history = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+        var main = new OutputBuffer("", 50, history);
+        AudioEndpoint[] devices = [new("speakers", "Speakers", true), new("usb", "Headset", false)];
+        main.Follow(devices, 0, true);
+        main.Observe(1, true, 1);
+        main.Observe(1, true, 12_001);
+        check("separate output interruptions do not accumulate", main.Target == 50);
+        main.Observe(1, true, 12_101);
+        var other = new OutputBuffer("speakers", 50, new());
+        check("main and headphones learn independently and restore a device after restart",
+            main.Target == 100 && other.Target == 50 && new OutputBuffer("speakers", 50, history).Target == 100);
+        main.Follow([new("usb", "Headset", true)], 13000, false);
+        check("a changed system default starts with its own buffer", main.Target == 50);
+        main.Follow(devices, 20_000, false);
+        main.Observe(0, true, 80_000);
+        main.Observe(0, false, 199_999);
+        bool held = main.Target == 100;
+        main.Observe(0, false, 200_000);
+        check("a stable device gives back one step after two minutes without pressure",
+            held && main.Target == 50 && history["speakers"] == 50);
+
+        int Bursts(bool automatic)
+        {
+            var device = new SimulatedDevice { Available = true };
+            using var player = new Player(device, milliseconds: () => 0) { Plan = plan };
+            player.ConfigureOutput("speakers", 50, automatic ? history : null);
+            player.Play(0);
+            bool ready = Wait(() => device.Starts == 1 && device.Queued >= 2205);
+            long consumed = 0;
+            for (int i = 0; i < 3 && ready; i++)
+            {
+                consumed += Math.Min(3000, device.Queued);
+                device.Read(3000);
+                ready = device.PolledAgain() && Wait(() => player.Clock.Frame == consumed &&
+                    device.Queued >= (automatic && i > 0 ? 4410 : 2205));
+            }
+            check($"burst buffering (auto={automatic}) preserves the clock without a device restart",
+                ready && device.Starts == 1 && player.BufferMilliseconds == (automatic ? 100 : 50));
+            return player.Underruns;
+        }
+        check("automatic buffering survives the third burst on the same simulated device",
+            Bursts(false) == 3 && Bursts(true) == 2);
     }
 
     private static void ScheduledComparison(Action<string, bool> check, MixPlan plan)
@@ -260,12 +321,14 @@ internal static class DeviceChecks
         public volatile bool Available, Headset;
         public volatile string? Selected, Attempted;
         public volatile int Starts;
+        public int ConsumeOnStart, FirstPoll = -1;
         public int Queued { get { lock (_samples) return _samples.Count / 2; } }
         private int _underruns, _polls;
         public int Underruns
         {
             get
             {
+                if (ConsumeOnStart > 0) Interlocked.CompareExchange(ref FirstPoll, Queued, -1);
                 Interlocked.Increment(ref _polls);
                 return Volatile.Read(ref _underruns);
             }
@@ -286,6 +349,7 @@ internal static class DeviceChecks
             Attempted = id;
             if (!Available) return false;
             Selected = id;
+            if (ConsumeOnStart > 0) Read(ConsumeOnStart);
             Starts++;
             return true;
         }

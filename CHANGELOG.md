@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.16
+
+- Compare up to three DJ arrangements, with cues, timing, strengths and trade-offs. Stereo auditions now consider up to five candidates across the full overlap.
+- Drag bass changes and voice loops on a beat grid. Adjust lengths, mute preview voices and reset individual parts.
+- Follow tempo across the whole tune. Restore base speed, clear glides or protect original speed. Set separate limits for groups of setlist entries.
+- Compare two setlists by SID content and subtune, review differences and combine their entries without losing intended repeats.
+- Preview several saved handovers together, resolve conflicts and apply them to the Studio draft in one undo step.
+- Check the chosen DJ transition with the surrounding mix, including extra layers, ducking, effects and limiting.
+- Compare mono and stereo during preview. Locate potential cancellations, weak bass and one-sided clicks or peaks.
+- Reuse DJ audition scores after reopening a project or moving both decks by the same number of audio frames.
+- Reuse timeline order and playback end times when resetting tempo. Cancel large operations without applying partial changes.
+- Optionally adapt buffers to playback conditions for each output device. Improve playback scheduling on Windows and refill the queue after startup.
+
 ## 0.5.15
 
 - Compare DJ styles for one handover with a graph, A/B listening, regeneration and a pair lock.

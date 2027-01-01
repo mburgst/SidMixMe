@@ -120,8 +120,52 @@ internal static class DjChecks515
         double warm = watch.Elapsed.TotalMilliseconds;
         int hits = preview.Hits - previous;
         int expected = again.Sum(c => c.FadeIn?.Dj?.Previews ?? 0);
+        check("audio finalists include distinct phrases and retain the actual winning cues",
+            again.Where(c => c.FadeIn?.Dj != null).All(c =>
+                c.FadeIn!.Dj is { Sections: >= 2, Previews: <= 5 } && c.FadeIn.Automatic?.MixIn == c.In));
         Console.WriteLine($"DJ style cache 5 tunes {expected} ratings {hits} hits cold {cold:F1} ms warm {warm:F1} ms saved {(1 - warm / cold) * 100:F1}%");
         check("cached DJ ratings preserve the chosen styles and tempo", expected > 0 && hits == expected &&
             first.Select(c => c.FadeIn?.Dj).SequenceEqual(again.Select(c => c.FadeIn?.Dj)));
+        var source = new Mix { Clips = [list[0].Copy(), list[1].Copy()], Options = options };
+        source.Clips[1].Start = 32;
+        source.Clips[1].Lane = 1;
+        string before = source.ToJson();
+        var choices = DjReview.Choices(source, 0, 1, options.Blend with { Preview = preview });
+        check("the editor offers three separately audible finalists ranked by actual stereo scoring",
+            choices.Count == 3 && choices.All(c => c.Cost.HasValue && c.Choice.Previews > 0) &&
+            choices.Select(c => c.Score).SequenceEqual(choices.Select(c => c.Score).OrderDescending()) &&
+            choices.Select(c => c.Mix.ToJson()).Distinct().Count() == 3);
+        if (choices.Count > 1 && choices.Max(c => c.Entry.From) - choices.Min(c => c.Entry.From) > 0.1)
+            check("the comparison explains the differing entry cues",
+                choices.All(c => c.Comparison(choices).Contains("intro")));
+        if (choices.Count == 3)
+        {
+            var edit = choices[1];
+            string start = edit.Mix.ToJson(), other = choices[0].Mix.ToJson();
+            var bass = edit.Choice.BassAt;
+            edit.Bass(bass < 0.5 ? 0.75 : 0.25, bars: true);
+            check("moving bass changes both deck EQ curves and preserves the other finalist",
+                edit.Choice.BassAt != bass && edit.Left.Bass.Curve.Points.Count > 0 &&
+                edit.Right.Bass.Curve.Points.Count > 0 && choices[0].Mix.ToJson() == other);
+            edit.ResetBass();
+            check("resetting a bass move is exact", start == edit.Mix.ToJson());
+            int track = edit.Left.Tracks.FindIndex(t => t.Loop?.Dj == true);
+            check("a measured finalist has a loop to edit", track >= 0);
+            if (track >= 0)
+            {
+                edit.Adjust(track, DjHandle.Start, 0);
+                edit.Length(track, 2);
+                edit.Adjust(track, DjHandle.Release, 1);
+                var loop = edit.Left.Tracks[track].Loop!;
+                edit.Mute(false, track, true);
+                check("the snapped loop stays inside the phrase and voice mutes are preview-only",
+                    Math.Abs(loop.From - edit.Exit.From) < 1e-6 && Math.Abs(edit.Position(loop.To) * edit.Beats - 2) < 1e-6 &&
+                    Math.Abs(loop.Until - edit.Exit.To) < 1e-6 && !edit.Left.Tracks[track].Mute &&
+                    edit.Preview().Clips[0].Tracks[track].Mute && !Mix.FromJson(edit.Mix.ToJson()).Clips[0].Tracks[track].Mute);
+                edit.ResetLoop(track);
+                check("resetting an individual loop restores the exact generated clip", start == edit.Mix.ToJson());
+            }
+        }
+        check("auditioning all three options is a private edit", source.ToJson() == before);
     }
 }

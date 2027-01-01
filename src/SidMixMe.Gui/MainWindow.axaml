@@ -172,7 +172,7 @@
             <TextBlock x:Name="TempoHint" Classes="soft" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" Margin="0,0,6,0" />
           </DockPanel>
           <Button x:Name="BlendAllButton" Grid.Column="5" Classes="tool" Content="Blend all" ToolTip.Tip="Apply the transition and tempo settings to the current timeline. Manually set speeds are kept." />
-          <Button x:Name="AllTemposButton" Grid.Column="6" Classes="tool" Content="Reset all tempos" ToolTip.Tip="Restore original tempos and return this project to Glide (Shift+R). Undo with Ctrl+Z." />
+          <Button x:Name="AllTemposButton" Grid.Column="6" Classes="tool" Content="Reset bases" ToolTip.Tip="Restore base tempos with automatic glides (Shift+R). Right-click to remove tempo curves too." />
         </Grid>
       </Grid>
     </Border>
@@ -361,7 +361,7 @@
                   <Button x:Name="TempoAssistantButton" Grid.Row="1" Content="Tempo…" Padding="5,2" VerticalAlignment="Center" ToolTip.Tip="Tempo assistant · Base, current and target BPM, automatic limit and original tempo protection" />
                   <Slider x:Name="SpeedSlider" SmallChange="0.0025" LargeChange="0.01" Grid.Row="1" Grid.Column="1" Minimum="0.5" Maximum="1.5" ToolTip.Tip="Double-click for the original tempo" />
                   <TextBlock x:Name="SpeedText" Grid.Row="1" Grid.Column="2" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                  <Button x:Name="OriginalTempoButton" Grid.Row="1" Grid.Column="3" Classes="accent" Content="Reset" Padding="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Restore the original tempo and remove tempo changes (R). Shift+R resets all tunes." />
+                  <Button x:Name="OriginalTempoButton" Grid.Row="1" Grid.Column="3" Classes="accent" Content="Reset" Padding="8,2" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center" ToolTip.Tip="Reset base and realign transitions (R). Ctrl+Shift+T also lets you remove automatic glides." />
                   <TextBlock Grid.Row="2" Text="End tempo" VerticalAlignment="Center" />
                   <Slider x:Name="DriftSlider" SmallChange="0.0025" LargeChange="0.01" Grid.Row="2" Grid.Column="1" Minimum="0.7" Maximum="1.3" ToolTip.Tip="Let the tune get steadily faster or slower from start to end. Double-click to keep it even. For anything else draw the curve (3)." />
                   <TextBlock x:Name="DriftText" Grid.Row="2" Grid.Column="2" Grid.ColumnSpan="2" Classes="soft" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />

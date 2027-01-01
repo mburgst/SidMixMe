@@ -21,12 +21,28 @@ internal interface IAudioDevice : IDisposable
 
 internal sealed unsafe class AudioDevice : IAudioDevice
 {
+    private readonly AudioScheduling _scheduling = new();
     private nint _handle;
 
-    public bool Start(string id) => SidMixNative.sidmix_audio_start(_handle, Player.SampleRate, id) == 0;
-    public int Stop() => _handle == 0 ? 0 : SidMixNative.sidmix_audio_stop(_handle);
+    public bool Start(string id)
+    {
+        // Register before the native call can start draining the prefilled queue.
+        _scheduling.Start();
+        if (SidMixNative.sidmix_audio_start(_handle, Player.SampleRate, id) == 0) return true;
+        _scheduling.Stop();
+        return false;
+    }
+
+    public int Stop()
+    {
+        int discarded = _handle == 0 ? 0 : SidMixNative.sidmix_audio_stop(_handle);
+        _scheduling.Stop();
+        return discarded;
+    }
+
     public void Disconnect()
     {
+        _scheduling.Stop();
         if (_handle != 0) SidMixNative.sidmix_audio_disconnect(_handle);
     }
 
@@ -67,6 +83,7 @@ internal sealed unsafe class AudioDevice : IAudioDevice
 
     public void Dispose()
     {
+        _scheduling.Dispose();
         if (_handle != 0) SidMixNative.sidmix_audio_close(_handle);
         _handle = 0;
     }

@@ -32,6 +32,10 @@ internal sealed partial class Settings
     public bool PreferFavourites { get; set; } = true;
     public bool ExcludeRepeats { get; set; } = true;
     public int BufferMilliseconds { get; set; } = Audio.Player.DefaultBufferMilliseconds;
+    public bool AutoBuffer { get; set; }
+    public bool AutoHeadphoneBuffer { get; set; }
+    public System.Collections.Concurrent.ConcurrentDictionary<string, int> OutputBuffers { get; set; } = new();
+    public System.Collections.Concurrent.ConcurrentDictionary<string, int> HeadphoneBuffers { get; set; } = new();
     public List<string> Recent { get; set; } = [];
 
     public void Remember(string path)

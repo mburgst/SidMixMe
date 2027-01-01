@@ -28,6 +28,7 @@ internal static class ExportChecks57
             await MixExport.ToFile(mix, stems, FileAt("full.wav"), null, default);
             var full = FileChecks.ReadWav(FileAt("full.wav"));
             await ExportChecks59.Run(check, folder.FullName, mix, stems, full);
+            await MonitorChecks516.Run(check, mix, stems, FileAt("context.wav"));
             // A missing file after the selection cannot affect this excerpt. A clip
             // just inside the limiter's lookahead must still be included.
             var future = new Clip { File = later, Song = 1, Length = 2, Out = 2, Start = 9 };

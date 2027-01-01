@@ -83,6 +83,34 @@ internal static class StudioChecks514
         studio.Undo();
         studio.SetTarget(1010);
         check("a new draft edit clears only the forward history", !studio.CanRedo && studio.CanUndo);
+
+        var group = new StudioDraft(plan);
+        var originalDraft = group.Mix.ToJson();
+        var otherDraft = group.Mix.WorkingCopy();
+        var cue = new TransitionSettings(4, TransitionShape.Linear, TransitionTempo.Keep, false);
+        otherDraft.Clips[1].Transition = cue;
+        otherDraft.Clips[2].Transition = cue;
+        var compare = VariantComparison.Between(group.Mix, otherDraft);
+        var rows516 = StudioTransfer.Describe(group.Mix, otherDraft, compare);
+        var picked = rows516.Where(r => r.Edge?.Changed == true).Select(r => r.Edge!).Reverse().ToArray();
+        var batch = StudioTransfer.Build(group.Mix, picked, default);
+        check("several saved recipes preview together in playback order without editing the current draft",
+            batch.Edges.Length == 2 && batch.Edges[0].To == group.Mix.Clips[1].Id &&
+            group.Mix.ToJson() == originalDraft && !group.CanUndo);
+        group.TakeTransitions(batch);
+        check("both selected neighbouring transitions use their saved recipes",
+            group.Mix.Clips[1].Transition == cue && group.Mix.Clips[2].Transition == cue &&
+            group.Mix.Clips[3].Transition == plan.After.Clips[3].Transition);
+        group.Undo();
+        check("one draft undo restores every transferred pair", !group.CanUndo && group.Mix.ToJson() == originalDraft);
+        var frozen = group.Mix.WorkingCopy();
+        frozen.Clips[2].Locked = true;
+        var conflicts = StudioTransfer.Describe(frozen, otherDraft, VariantComparison.Between(frozen, otherDraft));
+        bool blocked = false;
+        try { StudioTransfer.Build(frozen, picked, default); }
+        catch (InvalidOperationException) { blocked = true; }
+        check("blocked transfer reports locked neighbours and discards all partial edits",
+            blocked && frozen.Clips[1].Transition == null && conflicts.Count(c => c.Conflict == "Locked in current draft") == 2);
         var key = "test-studio-" + Guid.NewGuid().ToString("N");
         try
         {

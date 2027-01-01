@@ -5,64 +5,148 @@ namespace SidMixMe.Mixing;
 
 public static partial class Blend
 {
+    private sealed record Take(Clip A, Clip B, DjMix.Match Section, DjTrial Trial, string Result);
+
+    // Keep distinct musical choices in the final round. Tiny changes of the
+    // same cue must not crowd out a different phrase or a shorter overlap.
+    internal static IEnumerable<DjMix.Match> Sections(DjMix.Match first, List<DjMix.Match> offers)
+    {
+        yield return first;
+        var ranked = offers.OrderByDescending(c => c.Merit).ToArray();
+        if (ranked.FirstOrDefault(c => c.Bars == first.Bars &&
+            Math.Abs(c.Enter - first.Enter) * c.InBpm >= 479) is { } entry) yield return entry;
+        if (ranked.FirstOrDefault(c => c.Bars == first.Bars &&
+            Math.Abs(c.Leave - first.Leave) * c.OutBpm >= 479 &&
+            Math.Abs(c.Enter - first.Enter) * c.InBpm < 479) is { } exit) yield return exit;
+        if (ranked.FirstOrDefault(c => c.Bars != first.Bars) is { } shorter) yield return shorter;
+    }
+
+    private static IEnumerable<Take> Arrangements(Clip old, Clip next, BlendOptions project,
+        DjMix.Match first, List<DjMix.Match> offers)
+    {
+        double ratio = first.OutBpm / first.InBpm;
+        double gap = Math.Abs(Math.Log2(Beats.Fold(ratio)));
+        bool wide = ratio is > 1.41 or < 0.71 && gap > 0.20;
+        foreach (var section in Sections(first, offers))
+        foreach (var style in DjMix.Ranked(old, next, project, section).Take(4))
+        {
+            foreach (var tempo in Enum.GetValues<DjTempo>())
+            {
+                project.Cancel.ThrowIfCancellationRequested();
+                if (tempo != DjTempo.Glide && gap < 0.002) continue;
+                Clip a = old.Copy(), b = next.Copy();
+                b.Transition = next.Transition! with { Bars = section.Bars, MixOut = section.Leave, MixIn = section.Enter };
+                var trial = new DjTrial(style.Style, tempo, style.Score);
+                string? result = Draw(a, b, project with { Trial = trial }, automatic: true);
+                // An unavailable plateau falls back to the glide already tried.
+                if (!trial.Applied || result == null || trial.Tempo != tempo) continue;
+                trial.Score += 0.32 * (section.Merit - first.Merit);
+                trial.Score += tempo switch
+                {
+                    DjTempo.Glide => -Math.Min(0.5, 2 * gap),
+                    DjTempo.After when wide => 0.48,
+                    DjTempo.Before when wide => -0.25,
+                    DjTempo.Shared => gap * 0.5,
+                    _ => 0
+                };
+                yield return new(a, b, section, trial, result);
+            }
+        }
+    }
+
+    private static IEnumerable<Take> Finalists(Take[] ranked)
+    {
+        if (ranked.Length == 0) yield break;
+        var best = ranked[0];
+        yield return best;
+        var others = ranked.Skip(1);
+        var alternate = others.FirstOrDefault(t => t.Section == best.Section &&
+            t.Trial.Style == best.Trial.Style && t.Trial.Tempo != best.Trial.Tempo);
+        if (alternate != null) yield return alternate;
+        var sections = new HashSet<DjMix.Match> { best.Section };
+        foreach (var take in others)
+            if (sections.Add(take.Section)) yield return take;
+        foreach (var take in others)
+            if (take != alternate && take.Section == best.Section) yield return take;
+    }
+
     // Draw on copies. Only the winning pair gets committed, so rejected takes
     // cannot leave tempo points, loops or EQ on the timeline.
-    private static string? Audition(Clip old, Clip next, BlendOptions project, DjMix.Match match)
+    private static string? Audition(Clip old, Clip next, BlendOptions project, DjMix.Match match,
+        List<DjMix.Match> offers)
     {
-        var variants = DjMix.Ranked(old, next, project, match).Take(4).ToArray();
-        if (variants.Length == 0) return null;
+        var review = project.Review;
+        if (review?.Target != next.Id) review = null;
+        if (review?.Selected is { } known)
+        {
+            Restore(old, known.Left);
+            Restore(next, known.Right);
+            return known.Result;
+        }
+        var ranked = Arrangements(old, next, project, match, offers).OrderByDescending(t => t.Trial.Score).ToArray();
         var left = project.Preview?.Audio(old);
         var right = project.Preview?.Audio(next);
         int heard = 0;
-        double best = double.NegativeInfinity;
-        (Clip A, Clip B, DjTrial Trial, string Result)? winner = null;
-        foreach (var trial in variants)
+        var sections = new HashSet<DjMix.Match>();
+        List<(Take Take, double Score, double? Cost)> scores = [];
+        foreach (var candidate in Finalists(ranked).Take(5))
         {
             project.Cancel.ThrowIfCancellationRequested();
-            Clip a = old.Copy(), b = next.Copy();
-            string? result = Draw(a, b, project with { Trial = trial }, automatic: true);
-            if (!trial.Applied || result == null) continue;
-            double score = trial.Score;
-            if (trial.Tempo == DjTempo.Glide)
-                score -= Math.Min(0.5, 2 * Math.Abs(Math.Log2(Beats.Fold(match.OutBpm / match.InBpm))));
-            // For a wide half/double-time transition, prefer keeping the
-            // outgoing pulse and recovering afterwards over rushing the exit.
-            else if (match.OutBpm / match.InBpm is > 1.41 or < 0.71 &&
-                Math.Abs(Math.Log2(Beats.Fold(match.OutBpm / match.InBpm))) > 0.20)
-                score += trial.Tempo switch { DjTempo.After => 0.42, DjTempo.Before => -0.25, _ => 0 };
+            double score = candidate.Trial.Score;
+            double? cost = null;
             if (left != null && right != null)
             {
                 try
                 {
-                    score -= project.Preview!.Rate(a, b, left, right, trial.Swap, match.Bars, project.Cancel);
+                    cost = project.Preview!.Rate(candidate.A, candidate.B, left, right, candidate.Trial.Swap,
+                        candidate.Section.Bars, project.Cancel);
+                    score -= cost.Value;
                     heard++;
+                    sections.Add(candidate.Section);
                 }
                 catch (Exception ex) when (DjPreview.Recoverable(ex))
                 {
-                    // A failed read during an audition cannot be compared to
-                    // completed stereo scores. Rank this pair from scratch.
-                    var fallback = Audition(old, next, project with { Preview = null }, match);
+                    // Incomplete audio scores are not comparable with pattern scores.
+                    if (review != null) review.AudioFailed = true;
+                    var fallback = Audition(old, next, project with { Preview = null }, match, offers);
                     if (fallback != null && next.FadeIn is { Dj: { } choice } fade)
                         next.FadeIn = fade with { Dj = choice with { MissingAudio = true } };
                     return fallback;
                 }
             }
-            if (score > best) (best, winner) = (score, (a, b, trial, result));
+            scores.Add((candidate, score, cost));
         }
-        if (winner is not { } take) return null;
-        var plan = take.Trial;
-        take.B.FadeIn = take.B.FadeIn! with
+        if (scores.Count == 0) return null;
+        // Keep the real finalists only in the open editor. All other callers
+        // retain the best pair, with the original first-wins tie break.
+        foreach (var (take, score, cost) in scores.OrderByDescending(s => s.Score))
         {
-            Dj = new(plan.Style, plan.Tempo.ToString(), project.SwapBass ? plan.Swap : null, heard)
+            var plan = take.Trial;
+            take.B.FadeIn = take.B.FadeIn! with
             {
-                PreviousStyle = old.FadeIn?.Dj?.Style,
-                MissingAudio = project.Preview?.Failed(old) == true || project.Preview?.Failed(next) == true,
-                Guided = project.Style == plan.Style || project.Route?.GetValueOrDefault(next.Id) == plan.Style
+                Automatic = take.B.Transition,
+                Dj = new(plan.Style, plan.Tempo.ToString(), project.SwapBass ? plan.Swap : null, heard)
+                {
+                    Sections = sections.Count,
+                    PreviousStyle = old.FadeIn?.Dj?.Style,
+                    MissingAudio = review?.AudioFailed == true || project.Preview?.Failed(old) == true || project.Preview?.Failed(next) == true,
+                    Guided = project.Style == plan.Style || project.Route?.GetValueOrDefault(next.Id) == plan.Style
+                }
+            };
+            string result = $"{plan.Style} · {take.Result}";
+            if (review != null)
+                review.Ranked.Add(new(take.A, take.B, score, cost, result, plan.OutBassTrack, plan.InBassTrack));
+            else
+            {
+                Restore(old, take.A);
+                Restore(next, take.B);
+                return result;
             }
-        };
-        Restore(old, take.A);
-        Restore(next, take.B);
-        return $"{plan.Style} · {take.Result}";
+        }
+        var first = review!.Ranked[0];
+        Restore(old, first.Left);
+        Restore(next, first.Right);
+        return first.Result;
     }
 }
 
@@ -145,91 +229,123 @@ internal sealed class DjPreview
         return _cache.Measure(key, () => Penalty(a, b, left, right, swap, bars, cancel, _budget), cancel);
     }
 
-    // Listen to the first loop join, the bass change and the exit. Use the
-    // ordinary preview path with its per-voice arrangement, EQ and limiter.
+    // One uninterrupted pass. Carry limiter, EQ, resampler and meter state
+    // across worker yields. Keep only the 25 ms envelopes for longer phrases.
     internal static double Penalty(Clip a, Clip b, StemSet left, StemSet right, double swap, int bars,
         CancellationToken cancel, RenderBudget? budget = null)
     {
         var plan = MixPlan.Create(new Mix { Clips = [a, b] }, c => new(ReferenceEquals(c, a) ? left : right, false, true, 1, null));
         var time = new TimeMap(a.Speed, a.Tempo);
         double Heard(double at) => a.Start + time.ToHeard(at) - time.ToHeard(a.In);
-        double start = a.FadeOut!.From, span = a.Out - start;
-        double beat = (Heard(a.Out) - Heard(start)) / (4 * bars);
+        double start = a.FadeOut!.From, end = Heard(a.Out);
+        double beat = (end - Heard(start)) / (4 * bars);
+        double first = Math.Max(a.Start, Heard(start) - 2 * beat);
+        double last = Math.Min(MixPlan.EndOf(b), end + 8 * beat);
         const int rate = LoudnessMeter.Rate;
-        var samples = new float[rate * 4];
-        double sum = 0;
-        int n = 0;
-        var joins = a.Tracks.Where(t => t.Loop is { Dj: true }).Select(t => t.Loop!.To)
-            .Append(start + span * swap).Append(a.Out).Distinct().ToArray();
-        // One join at a time on the existing low-priority render pool.
+        var samples = new float[rate];
+        var renderer = new MixRenderer(rate);
+        var meter = new Meter();
+        long frame = (long)Math.Round(first * rate), stop = (long)Math.Round(last * rate);
         RenderPool.Run(1, budget ?? RenderPool.Default, cancel, _ =>
         {
             cancel.ThrowIfCancellationRequested();
-            long frame = (long)Math.Round(Math.Max(0, Heard(joins[n]) - 1) * rate);
-            new MixRenderer(rate).Render(plan, frame, samples);
-            sum += Analyse(samples, beat);
-            return ++n < joins.Length;
+            int frames = (int)Math.Min(stop - frame, samples.Length / 2);
+            var buffer = samples.AsSpan(0, frames * 2);
+            renderer.Render(plan, frame, buffer);
+            meter.Add(buffer);
+            frame += frames;
+            return frame < stop;
         }, analysis: true);
-        return sum / n;
+        return meter.Score(beat, Heard(start + (a.Out - start) * swap) - first, end - first);
     }
 
-    // Stereo blocks of 25 ms. Discard filter warm-up after each seek. Penalize
-    // low-end holes relative to the surrounding groove and pairs of kick attacks
-    // too close to form a subdivision. Use relative levels across different SIDs.
     internal static double Analyse(ReadOnlySpan<float> pcm, double beat)
     {
-        const int rate = LoudnessMeter.Rate, size = rate / 40;
-        int n = pcm.Length / (size * 2);
-        if (n < 12) return 0;
-        var level = new double[n];
-        var bass = new double[n];
-        double low = 0, smooth = 0, previous = 0, peak = 0;
-        double alpha = 1 - Math.Exp(-2 * Math.PI * 155 / rate);
-        for (int k = 0; k < n; k++)
+        var meter = new Meter();
+        meter.Add(pcm);
+        return meter.Score(beat);
+    }
+
+    private sealed class Meter
+    {
+        private const int Size = LoudnessMeter.Rate / 40;
+        private static readonly double Alpha = 1 - Math.Exp(-2 * Math.PI * 155 / LoudnessMeter.Rate);
+        private readonly List<double> _level = [], _bass = [];
+        private int _frames;
+        private double _power, _bottom, _low, _smooth, _previous, _peak;
+
+        internal void Add(ReadOnlySpan<float> pcm)
         {
-            for (int i = 0; i < size; i++)
+            for (int p = 0; p < pcm.Length; p += 2)
             {
-                int p = (k * size + i) * 2;
-                double x = (pcm[p] + pcm[p + 1]) / 2;
-                low += alpha * (x - low);
-                smooth += alpha * (low - smooth);
-                level[k] += x * x;
-                bass[k] += smooth * smooth;
-                if (Math.Abs(k - n / 2) <= 1) peak = Math.Max(peak, Math.Abs(x - previous));
-                previous = x;
+                double l = pcm[p], r = pcm[p + 1], x = (l + r) / 2;
+                _low += Alpha * (x - _low);
+                _smooth += Alpha * (_low - _smooth);
+                _power += (l * l + r * r) / 2;
+                _bottom += _smooth * _smooth;
+                if (_level.Count >= 4) _peak = Math.Max(_peak, Math.Abs(x - _previous));
+                _previous = x;
+                if (++_frames < Size) continue;
+                _level.Add(Math.Sqrt(_power / Size));
+                _bass.Add(Math.Sqrt(_bottom / Size));
+                _power = _bottom = _frames = 0;
             }
-            level[k] = Math.Sqrt(level[k] / size);
-            bass[k] = Math.Sqrt(bass[k] / size);
         }
-        double mean = level.Skip(4).Average(), bed = bass.Skip(4).Average();
-        if (mean < 0.0001) return 3;
-        double cost = 0;
-        int last = -100, run = 0;
-        for (int k = 5; k < n; k++)
+
+        internal double Score(double beat, params double[] joins)
         {
-            if (bass[k] < bed * 0.22 && bed > mean * 0.08)
+            int n = _level.Count;
+            if (n < 12) return 0;
+            double mean = _level.Skip(4).Average(), bed = _bass.Skip(4).Average();
+            if (mean < 0.0001) return 3;
+            int last = -100, run = 0, longest = 0;
+            double cost = 0;
+            for (int k = 5; k < n; k++)
             {
-                if (++run >= 5) cost += 0.06;
+                if (_bass[k] < bed * 0.22 && bed > mean * 0.08)
+                {
+                    if (++run >= 5) cost += 0.06;
+                    longest = Math.Max(longest, run);
+                }
+                else run = 0;
+                if (_bass[k] > 1.65 * bed && _bass[k] > _bass[k - 1] * 1.75)
+                {
+                    if (k - last >= 2 && k - last < Math.Min(6, beat * 9)) cost += 0.24;
+                    last = k;
+                }
+                if (k > 7 && Math.Abs(_level[k] - _level[k - 3]) > mean * 1.25) cost += 0.05;
             }
-            else run = 0;
-            if (bass[k] > 1.65 * bed && bass[k] > bass[k - 1] * 1.75)
+            // Normalise event counts by duration. Still catch a single bad
+            // bar, even if the remaining fifteen sound perfectly even.
+            int pulse = Math.Max(2, (int)Math.Round(beat * 40));
+            cost *= 80.0 / n;
+            cost += 0.13 * Math.Clamp((double)longest / pulse - 0.5, 0, 4);
+            cost += Math.Clamp(_peak / mean - 6, 0, 6) * 0.12;
+            int width = Math.Min(4 * pulse, (n - 4) / 2);
+            double Jump(int at)
             {
-                if (k - last >= 2 && k - last < Math.Min(6, beat * 9)) cost += 0.24;
-                last = k;
+                int w = Math.Min(width, Math.Min(at - 4, n - at));
+                if (w < 4) return 0;
+                double level = 0, bass = 0;
+                for (int i = at - w; i < at; i++)
+                {
+                    level += _level[i] - _level[i + w];
+                    bass += _bass[i] - _bass[i + w];
+                }
+                return (Math.Abs(level) / mean + 0.48 * Math.Abs(bass) / Math.Max(bed, mean * 0.08)) / w;
             }
-            if (k > 7 && Math.Abs(level[k] - level[k - 3]) > mean * 1.25) cost += 0.05;
+            double worst = 0;
+            for (int k = 4 + width; k <= n - width; k += pulse)
+                worst = Math.Max(worst, Jump(k));
+            cost += 0.52 * worst;
+            foreach (double join in joins) cost += 0.55 * Jump((int)Math.Round(join * 40));
+            if (pulse < n / 2)
+            {
+                double difference = 0;
+                for (int k = pulse + 4; k < n; k++) difference += Math.Abs(_level[k] - _level[k - pulse]);
+                if (difference < mean * (n - pulse - 4) * 0.055) cost += 0.18;
+            }
+            return cost;
         }
-        double before = level.Skip(4).Take(n / 2 - 4).Average();
-        double after = level.Skip(n / 2).Average();
-        cost += 0.84 * Math.Abs(before - after) / mean;
-        cost += Math.Clamp(peak / mean - 6, 0, 6) * 0.12;
-        int lag = (int)Math.Round(beat * 40);
-        if (lag > 1 && lag < n / 2)
-        {
-            double difference = 0;
-            for (int k = lag + 4; k < n; k++) difference += Math.Abs(level[k] - level[k - lag]);
-            if (difference < mean * (n - lag - 4) * 0.055) cost += 0.18;
-        }
-        return cost;
     }
 }

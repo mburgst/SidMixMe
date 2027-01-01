@@ -39,6 +39,7 @@ public sealed record BlendOptions(int Bars = 8, bool SwapBass = true, MixTempo T
     // One edit only. Reset automatic tempo realigns the volume fades without drawing new glides.
     internal bool KeepCurves { get; init; }
     internal DjTrial? Trial { get; init; }
+    internal DjReview? Review { get; init; }
     internal CancellationToken Cancel { get; init; }
     internal DjPreview? Preview { get; init; }
     internal DjMode Mode { get; init; }
@@ -193,7 +194,7 @@ public static partial class Blend
         DjMix.Follow(mix, options);
     }
 
-    private static void DrawEnds(Mix mix, Clip clip, BlendOptions options)
+    internal static void DrawEnds(Mix mix, Clip clip, BlendOptions options)
     {
         if (clip.FadeIn is not null && Previous(mix, clip) is { FadeOut: not null } old)
             DrawPair(mix, old, clip, options with { Bars = BarsOf(old, options), Tempo = MixTempo.Kept });
@@ -206,25 +207,8 @@ public static partial class Blend
             ? Math.Max(1, (int)Math.Round((fade.To - fade.From) * bpm / 60 / BeatsPerBar)) : options.Bars);
 
     /// <summary>Gives tunes their original tempo back. Their blends stay, and what lies behind moves along.</summary>
-    public static void ResetTempo(Mix mix, IReadOnlyList<Clip> clips, BlendOptions options)
-    {
-        var anchors = Protected(mix);
-        var editable = InOrder(mix).Where(c => clips.Contains(c) && !anchors.Contains(c)).ToList();
-        foreach (Clip clip in editable)
-        {
-            double end = MixPlan.EndOf(clip);
-            clip.Speed = 1;
-            clip.SpeedByHand = false;
-            clip.SpeedFromLeader = false;
-            SetDrift(clip, 1);
-            double moved = MixPlan.EndOf(clip) - end;
-            foreach (Clip behind in InOrder(mix).Where(c => c.Start > clip.Start).TakeWhile(c => !anchors.Contains(c)))
-                behind.Start = Math.Max(clip.Start, behind.Start + moved);
-        }
-        foreach (Clip clip in editable)
-            DrawEnds(mix, clip, options);
-        DjMix.Follow(mix, options);
-    }
+    public static void ResetTempo(Mix mix, IReadOnlyList<Clip> clips, BlendOptions options) =>
+        ResetGroup(mix, clips, options, default);
 
     /// <summary>The tempo curve as it is without the blends.</summary>
     public static Curve OwnTempo(Clip clip)
@@ -276,20 +260,21 @@ public static partial class Blend
         return result;
     }
 
-    private static string? DrawPair(Mix mix, Clip old, Clip next, BlendOptions options)
+    private static string? DrawPair(Mix mix, Clip old, Clip next, BlendOptions options, TempoSweep? sweep = null)
     {
-        var anchors = Protected(mix);
+        var anchors = sweep?.Anchors ?? Protected(mix);
         if (anchors.Contains(old) || anchors.Contains(next)) return null;
-        double wasEnd = MixPlan.EndOf(next), wasSpeed = next.Speed;
+        double wasStart = next.Start, wasEnd = MixPlan.EndOf(next), wasSpeed = next.Speed;
         double stop = anchors.Where(c => c.Start > next.Start).Select(c => c.Start).DefaultIfEmpty(double.PositiveInfinity).Min();
-        Clip[] behind = [.. mix.Decks.Where(c => c != old && c != next && c.Start > next.Start && c.Start < stop)];
+        Clip[] behind = sweep != null ? [] : [.. mix.Decks.Where(c => c != old && c != next && c.Start > next.Start && c.Start < stop)];
         Clip oldBefore = old.Copy(), nextBefore = next.Copy();
         TakeBack(old, next);
         SetSpeed(next, options, options.Tempo == MixTempo.Median ? MedianTempo(mix.Decks) : null);
 
         string? done = Draw(old, next, options);
         double moved = MixPlan.EndOf(next) - wasEnd;
-        if (done is null || next.Start >= stop || behind.Any(c => c.Start + moved >= stop))
+        if (done is null || next.Start >= stop || (sweep != null
+            ? !sweep.PlacePair(old, next, wasStart, moved, stop) : behind.Any(c => c.Start + moved >= stop)))
         {
             Restore(old, oldBefore);
             Restore(next, nextBefore);
@@ -297,7 +282,7 @@ public static partial class Blend
         }
         foreach (Clip clip in behind)
             clip.Start = Math.Max(0, clip.Start + moved);
-        next.Lane = FreeLane(mix, next);
+        if (sweep == null) next.Lane = FreeLane(mix, next);
         // At another speed the tune no longer keeps step with the one behind it.
         if (Math.Abs(next.Speed - wasSpeed) > Near && Following(mix, next) is { } following)
             DrawPair(mix, next, following, options with { Bars = BarsOf(next, options), Tempo = MixTempo.Kept });

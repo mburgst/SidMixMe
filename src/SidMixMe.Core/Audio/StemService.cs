@@ -38,6 +38,7 @@ public sealed class StemService : IDisposable
     private readonly StemCache _cache;
     private readonly RecordingCache _diskRecordings;
     private readonly string _machine;
+    internal string AuditionEngine => FormattableString.Invariant($"{_machine}-{_sampleRate}-v{FormatVersion}");
     private readonly Lock _gate = new();
     private readonly CancellationTokenSource _closing = new();
     private readonly Dictionary<string, Job> _jobs = [];

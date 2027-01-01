@@ -97,7 +97,8 @@ internal sealed partial class MixDocument : IDisposable
             });
         }
         _headphones.MonitorGain = _settings.HeadphoneVolume / 100f;
-        _headphones.ConfigureOutput(_settings.HeadphoneDevice, _settings.BufferMilliseconds);
+        _headphones.ConfigureOutput(_settings.HeadphoneDevice, _settings.BufferMilliseconds,
+            _settings.AutoHeadphoneBuffer ? _settings.HeadphoneBuffers : null);
     }
     public string? FilePath { get; private set; }
     public string? SelectedId { get; private set; }
@@ -713,19 +714,61 @@ internal sealed partial class MixDocument : IDisposable
     }
 
     /// <summary>Gives a tune its original tempo back, or all of them. Blends are drawn anew for it.</summary>
-    public void ResetTempo(Clip? clip)
+    public void ResetTempo(Clip? clip) => ResetTempo(clip, false);
+
+    internal static bool HasTempoChanges(Clip clip) => clip.Speed != 1 || clip.Tempo.Points.Any(p => p.Value != 1);
+
+    internal void ResetTempo(Clip? clip, bool clearCurves)
     {
+        if (clip?.Sample != null) { Failed?.Invoke("Select the host tune to edit its tempo."); return; }
+        var anchors = Blend.Protected(Mix);
+        if (clip != null && anchors.Contains(clip))
+        {
+            Failed?.Invoke("Skipped a locked tune. Unlock the tune or transition first.");
+            return;
+        }
         Edit(() =>
         {
-            if (clip is null)
-            {
-                Mix.Options = Options with { MedianTempo = false, DjMix = false };
-                if (Mix.AppliedSetlist is { Options: { } used } state)
-                    Mix.AppliedSetlist = state with { Options = used with { MedianTempo = false, DjMix = false } };
-            }
-            Blend.ResetTempo(Mix, clip is null ? [.. Mix.Clips] : [clip], Options.Blend);
-        });
-        Failed?.Invoke(clip is null ? "Every tune has its original tempo again." : clip.Bpm is double bpm ? $"{clip.Title} runs at its original {bpm:F1} BPM again." : $"{clip.Title} has its original tempo again.");
+            if (clip == null) ReturnToGlide();
+            Blend.ResetTempo(Mix, clip == null ? Mix.Clips : [clip], Options.Blend with { KeepCurves = clearCurves });
+        }, clearCurves ? "Clear tempo curves" : "Reset tempo");
+        Failed?.Invoke(TempoStatus(clip, clearCurves, clip == null ? anchors.Count : 0));
+    }
+
+    private void ReturnToGlide()
+    {
+        Mix.Options = Options with { MedianTempo = false, DjMix = false };
+        if (Mix.AppliedSetlist is { Options: { } used } state)
+            Mix.AppliedSetlist = state with { Options = used with { MedianTempo = false, DjMix = false } };
+    }
+
+    private string TempoStatus(Clip? clip, bool clear, int skipped)
+    {
+        string summary = clear ? "Original tempo, including transitions." : "Base tempo restored. Transitions can still glide.";
+        return (clip == null ? summary : $"{clip.Title} · {summary}") + (skipped == 0 ? "" : $"  Skipped {skipped} locked.");
+    }
+
+    internal async Task ResetLargeMix(bool clear, Action<double> progress, CancellationToken token)
+    {
+        if (IsEditing) throw new InvalidOperationException("Finish editing first.");
+        var revision = Revision;
+        var source = Mix;
+        var draft = new Mix { Clips = [.. source.Clips.Select(c => c.Copy())], Gain = source.Gain };
+        var options = Options with { MedianTempo = false, DjMix = false };
+        var skipped = Blend.Protected(draft).Count;
+        await Task.Run(() => Blend.ResetGroup(draft, draft.Clips, options.Blend with { KeepCurves = clear },
+            token, progress), token);
+        token.ThrowIfCancellationRequested();
+        if (source != Mix || revision != Revision || IsEditing)
+            throw new InvalidOperationException("Project changed. Tempo reset discarded.");
+        Edit(() =>
+        {
+            ReturnToGlide();
+            var previous = Mix.Clips;
+            Mix.Clips = draft.Clips;
+            Mix.FollowMarkers(previous);
+        }, clear ? "Clear tempo curves" : "Reset tempo");
+        Failed?.Invoke(TempoStatus(null, clear, skipped));
     }
 
     public static bool HasOwnTempo(Clip clip) => clip.Speed == 1 && (clip.Tempo.IsEmpty || Blend.OwnTempo(clip).Points.All(p => p.Value == 1));

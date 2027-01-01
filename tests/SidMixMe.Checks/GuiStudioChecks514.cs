@@ -72,6 +72,19 @@ internal static partial class GuiChecks
                 ButtonIn(files, "Resume draft").IsEnabled && Field<ComboBox>(files, "StudioPairs").ItemCount == 3, 10)
                 && Inside(ButtonIn(files, "Use transition"), files) && Inside(ButtonIn(files, "Resume draft"), files));
             Picture("515-drafts", files);
+            Window Transfers()
+            {
+                Activate(files, "Select transitions…");
+                Wait(0.15);
+                return files.OwnedWindows.Single(w => w.Title?.StartsWith("Transfer transitions", StringComparison.Ordinal) == true);
+            }
+            var transfer = Transfers();
+            var options = Field<ListBox>(transfer, "TransferRows");
+            Check("the studio identifies both conflicts around a locked first handover before applying",
+                options.Items.OfType<TransferRow>().Count(r => r.Conflict == "Locked in current draft") == 2 &&
+                Inside(ButtonIn(transfer, "Use selected"), transfer));
+            Activate(transfer, "Cancel");
+            Wait(0.1);
             Activate(files, "Cancel");
             Wait(0.1);
             Activate(dialog, "Undo draft");
@@ -79,6 +92,22 @@ internal static partial class GuiChecks
             files = Child("Studio drafts");
             Check("saved draft survives closing and reopening the shelf", WaitFor(() =>
                 Equals(Field<ComboBox>(files, "StudioFiles").SelectedItem, key) && ButtonIn(files, "Resume draft").IsEnabled, 10));
+            transfer = Transfers();
+            Activate(transfer, "All available");
+            Check("all three handovers can be selected and auditioned together at 960 x 600",
+                WaitFor(() => ButtonIn(transfer, "Use selected").IsEnabled, 10) &&
+                Field<ComboBox>(transfer, "HearTransfer").ItemCount == 3 &&
+                Inside(ButtonIn(transfer, "B · Result"), transfer) && document.Snapshot == original);
+            Picture("516-transfer", transfer);
+            Activate(transfer, "Use selected");
+            Check("the group transfers to the studio as one edit", WaitFor(() =>
+                !files.IsVisible && ButtonIn(dialog, "Undo draft").IsEnabled, 5) && document.Snapshot == original);
+            Activate(dialog, "Undo draft");
+            Check("one draft undo restores the state before all three transfers", !ButtonIn(dialog, "Undo draft").IsEnabled);
+            Activate(dialog, "Drafts…");
+            files = Child("Studio drafts");
+            Check("the saved draft remains available after transferring its recipes",
+                WaitFor(() => ButtonIn(files, "Resume draft").IsEnabled, 10));
             Activate(files, "Resume draft");
             Check("resume restores only the private snapshot", WaitFor(() =>
                 ButtonIn(dialog, "Undo draft").IsEnabled && !files.IsVisible, 5) && document.Snapshot == original);

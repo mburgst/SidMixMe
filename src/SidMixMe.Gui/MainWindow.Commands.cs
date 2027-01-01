@@ -65,8 +65,10 @@ internal sealed partial class MainWindow
         yield return new("Set or remove loop", "L", "repeat 4 bars", () => _document.ToggleLoop(c!, _cursor, Timeline.SnapToBeat, Timeline.Voice), canEdit);
         yield return new("Tempo assistant", "", "bpm glide median drift", () => TempoAssistant(c!), needClip);
         yield return new("Reset original tempo", "R", "bpm zurücksetzen", () => _document.ResetTempo(c!), needClip);
-        yield return new("Reset all tempos", "Shift+R", "original bpm", () => _document.ResetTempo(null),
+        yield return new("Reset all tempos", "Shift+R", "original bpm", () => ResetProjectTempo(false),
             AllTemposButton.IsEnabled ? null : "No tempo change to reset.");
+        yield return new("Remove tempo changes from all tunes", "", "tempo glides reset clear BPM",
+            () => ResetProjectTempo(true), playable);
         yield return new("Beat grid and cues", "", "tap hot cue tempo", () => EditGrid(c!), needClip);
         yield return new("Chip sound", "E", "sid voices engine filter", () => ShowSound(c!), needClip);
         yield return new("Markers and range", "Ctrl+Shift+M", "selection loop chapter", ShowRanges, playable);

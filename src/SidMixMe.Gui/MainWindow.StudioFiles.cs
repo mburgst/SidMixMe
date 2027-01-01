@@ -22,6 +22,7 @@ internal sealed partial class MainWindow
         var delete = new Button { Content = "Delete saved" };
         var resume = new Button { Content = studio == null ? "Open as copy" : "Resume draft", Classes = { "accent" } };
         var take = new Button { Content = "Use transition" };
+        var multiple = new Button { Content = "Select transitions…" };
         var hearA = new Button { Content = "A · Draft" };
         var hearB = new Button { Content = "B · Saved" };
         var stop = new Button { Content = "Stop" };
@@ -42,19 +43,20 @@ internal sealed partial class MainWindow
                     Children = { hearA, hearB, stop, compare.Controls } }
             }
         };
-        take.IsVisible = studio != null;
+        multiple.IsVisible = take.IsVisible = studio != null;
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
             Margin = new Thickness(14), Spacing = 8, Children =
             {
                 new TextBlock { Text = "Saved on this computer with references to your SID files. Keep those files available.", TextWrapping = TextWrapping.Wrap },
-                line, drafts, summary, review, status, DialogButtons(dialog, "Cancel", delete, take, resume)
+                line, drafts, summary, review, status, DialogButtons(dialog, "Cancel", delete, take, multiple, resume)
             }
         }};
         var hvsc = _settings.HvscFolder;
         var source = studio?.Mix;
         string? Selected() => drafts.SelectedItem as string;
         Mix? saved = null;
+        VariantComparison? differences = null;
         StudioRow[] rows = [];
         VariantEdge[] recipes = [];
         int request = 0;
@@ -67,6 +69,7 @@ internal sealed partial class MainWindow
             resume.IsEnabled = saved != null;
             delete.IsEnabled = replace.IsEnabled = Selected() != null;
             take.IsEnabled = Choice() != null;
+            multiple.IsEnabled = saved != null && differences != null;
             hearA.IsEnabled = hearB.IsEnabled = edge.SelectedItem is StudioRow;
         }
         bool Confirm(Button button)
@@ -82,6 +85,7 @@ internal sealed partial class MainWindow
             session.Stop();
             saved = null;
             confirm = null;
+            differences = null;
             changes.ItemsSource = null;
             edge.ItemsSource = null;
             recipes = [];
@@ -103,7 +107,9 @@ internal sealed partial class MainWindow
                 summary.Text = $"{saved.Decks.Count()} tunes   ·   {TimelineView.Clock(AutoMix.Duration(saved.Clips), true)}";
                 if (info.diff is { } diff)
                 {
-                    summary.Text += $"   ·   +{diff.Added} / −{diff.Removed}   ·   {diff.DifferentEdges} different transitions";
+                    differences = diff;
+                    summary.Text += $"   ·   +{diff.Added} / −{diff.Removed}   ·   {diff.DifferentEdges} different transitions\n" +
+                        $"Order {diff.Moved}   ·   Tempo {diff.TempoChanges}   ·   DJ samples {diff.SampleChanges}   ·   Automation {diff.AutomationChanges}";
                     changes.ItemsSource = diff.Details;
                     recipes = diff.Choices;
                     rows = info.pairs;
@@ -112,7 +118,7 @@ internal sealed partial class MainWindow
                         Array.FindIndex(rows, r => recipes.Any(e => e.Changed && e.To == r.Current!.Id)));
                 }
                 status.Text = studio == null ? "Open a working copy. Your saved draft stays unchanged." :
-                    "Compare matching pairs. Use transition transfers one editable recipe. Resume keeps the setlist pending.";
+                    "Use one transition or choose Select transitions to preview several together. Resume keeps the setlist pending.";
                 Enable();
             }
             catch (Exception ex) { if (generation == request) status.Text = ex.Message; }
@@ -135,7 +141,7 @@ internal sealed partial class MainWindow
             if (source == null) return;
             string key = (overwrite ? Selected() : name.Text)?.Trim() ?? "";
             if (overwrite && !Confirm(replace)) return;
-            line.IsEnabled = drafts.IsEnabled = delete.IsEnabled = resume.IsEnabled = take.IsEnabled = false;
+            line.IsEnabled = drafts.IsEnabled = delete.IsEnabled = resume.IsEnabled = take.IsEnabled = multiple.IsEnabled = false;
             request++;
             try
             {
@@ -171,6 +177,12 @@ internal sealed partial class MainWindow
             if (studio == null || Choice() is not { } recipe) return;
             try { studio.TakeTransition(recipe); dialog.Close(true); }
             catch (InvalidOperationException ex) { status.Text = ex.Message; }
+        };
+        multiple.Click += async (_, _) =>
+        {
+            if (studio == null || saved == null || differences == null) return;
+            session.Stop();
+            if (await TransferTransitions(dialog, studio, saved, differences)) dialog.Close(true);
         };
         resume.Click += (_, _) =>
         {

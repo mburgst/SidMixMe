@@ -30,6 +30,7 @@ internal sealed partial class MainWindow
         var detail = new TextBlock { TextWrapping = TextWrapping.Wrap, FontSize = 13 };
         var hear = new Button { Content = "Hear selection", IsEnabled = false };
         var stop = new Button { Content = "Stop", IsEnabled = false };
+        var mono = new CheckBox { Content = "Mono", Name = "ReviewMono", IsEnabled = false };
         var jump = new Button { Content = "Go to", Name = "ReviewGoTo", IsEnabled = false };
         var levels = new Button { Content = "Check levels", IsEnabled = false, IsVisible = !full };
         var accept = new CheckBox { Content = "Accept the listed warnings for this export", Name = "AcceptWarnings", IsVisible = false };
@@ -42,7 +43,7 @@ internal sealed partial class MainWindow
             {
                 summary, progress, duration, issues,
                 new ScrollViewer { Content = detail, Height = 50 },
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { jump, hear, stop, levels } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { jump, hear, stop, mono, levels } },
                 accept, buttons
             }
         };
@@ -50,16 +51,12 @@ internal sealed partial class MainWindow
         var list = new List<ExportFinding>();
         Mix? mix = null;
         MixPlan? plan = null;
-        Player? listening = null;
+        MixInspection? scan = null;
+        using var loop = new InspectionLoop(_document, stop, mono, text => detail.Text = text);
         ExportFinding? go = null;
         using var source = new CancellationTokenSource();
         var token = source.Token;
-        void Stop()
-        {
-            listening?.Stop();
-            listening = null;
-            stop.IsEnabled = false;
-        }
+
         ExportFinding? Current() => list.ElementAtOrDefault(issues.SelectedIndex);
         void Refresh()
         {
@@ -79,7 +76,7 @@ internal sealed partial class MainWindow
             };
             jump.IsEnabled = !busy && current is not null;
             levels.IsEnabled = !busy && !blocked && plan is null;
-            hear.IsEnabled = !busy && timed && plan is not null;
+            mono.IsEnabled = hear.IsEnabled = !busy && timed && plan is not null;
             accept.IsVisible = list.Count > 0 && !blocked && !busy;
             export.IsEnabled = !busy && !blocked && (list.Count == 0 || accept.IsChecked == true);
         }
@@ -99,15 +96,11 @@ internal sealed partial class MainWindow
         }
         void Hear()
         {
-            if (!hear.IsEnabled || plan is null || Current()?.At is not double at) return;
-            Stop();
+            if (!hear.IsEnabled || scan is null || plan is null || Current()?.At is not double at) return;
             double from = Math.Max(options.Range?.From ?? 0, at - 2);
             double to = Math.Min(Math.Min(options.Range?.To ?? plan.Length, plan.Length), at + 3);
-            if (to - from < 0.05) return;
-            listening = _document.Monitor;
-            if (listening == _document.Player) Seek(at);
-            listening.PlayLoop(from, to, plan);
-            stop.IsEnabled = true;
+            if (_document.Monitor == _document.Player) Seek(at);
+            loop.Hear(scan, from, to);
         }
         async Task Scan(bool initial)
         {
@@ -148,12 +141,18 @@ internal sealed partial class MainWindow
                     summary.Text = $"{p.Stage}  ·  {p.Share:P0}";
                     progress.Value = p.Share;
                 });
-                var result = await MixExport.Check(mix!, _document.Stems, (stage, share) =>
+                var result = await MixExport.Inspect(mix!, _document.Stems, (stage, share) =>
                     ((IProgress<(string, double)>)reporter).Report((stage, share)), token, options.Range);
                 token.ThrowIfCancellationRequested();
+                scan = result;
                 plan = result.Plan;
                 var report = result.Report;
-                list.AddRange(report.Issues.Select(i => new ExportFinding(ReviewArea.Audio, i.Message, At: i.At)));
+                list.AddRange(report.Issues.Select(i =>
+                {
+                    string context = result.Context(i.At);
+                    return new ExportFinding(ReviewArea.Audio,
+                        context.Length > 0 ? $"{i.Message} · {context}" : i.Message, At: i.At);
+                }));
                 string loudness = report.Lufs is double level ? $"{level:F1} LUFS" : "Silence";
                 string peak = double.IsFinite(report.TruePeakDb) ? $"{report.TruePeakDb:F1} dBTP" : "−∞ dBTP";
                 summary.Text = $"{loudness}  ·  {peak}  ·  Limiter max {report.ReductionDb:F1} dB  ·  {list.Count} to review";
@@ -177,7 +176,7 @@ internal sealed partial class MainWindow
         issues.SelectionChanged += (_, _) => Refresh();
         accept.IsCheckedChanged += (_, _) => Refresh();
         hear.Click += (_, _) => Hear();
-        stop.Click += (_, _) => Stop();
+
         void Go()
         {
             if (!jump.IsEnabled) return;
@@ -188,7 +187,7 @@ internal sealed partial class MainWindow
         issues.DoubleTapped += (_, _) => { if (hear.IsEnabled) Hear(); else Go(); };
         levels.Click += async (_, _) => await Scan(false);
         export.Click += (_, _) => { if (export.IsEnabled) dialog.Close(true); };
-        dialog.Closed += (_, _) => { source.Cancel(); Stop(); };
+        dialog.Closed += (_, _) => { source.Cancel(); loop.Dispose(); };
         var shown = dialog.ShowDialog<bool>(setup ?? this);
         await Scan(true);
         bool result = await shown;

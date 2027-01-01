@@ -41,6 +41,36 @@ internal static class SetlistChecks515
                 (ext != "json" || restored[0] is { GridByHand: true, Bpm: 117, FirstBeat: 0.25 }));
         }
 
+        var copyPath = Path.Combine(folder, "Renamed.sid");
+        File.Copy(sid, copyPath);
+        var renamed = Mix.NewEntry(first);
+        renamed.File = copyPath;
+        renamed.Directional = new TempoBounds(0, 7);
+        var incoming = new NamedSetlist("More", [renamed, Read(sid, 1), Mix.NewEntry(renamed)]);
+        var diff = SetlistComparison.Between(playlist, incoming, default);
+        check("comparison pairs renamed SIDs by content, keeps subtunes and counts reprises by occurrence",
+            diff.Rows.Length == 4 && diff.Rows[0] is { InA: 0, InB: 0, Difference: "tempo" } &&
+            diff.Rows.Count(row => row.Status == "Only B") == 2 && diff.Rows[^1].Status == "Only A");
+        var union = diff.Merge("Full", playlist, incoming);
+        var all = playlist.Tunes.Concat(incoming.Tunes).Concat(union.Tunes).ToArray();
+        check("merge preserves the first list, appends the extras in order and never shares an entry ID",
+            union.Tunes.Select(c => c.Song).SequenceEqual([2, 1, 1, 2]) && union.Tunes[0].Directional == null &&
+            union.Tunes[3].Directional == renamed.Directional && all.Select(c => c.Id).Distinct().Count() == all.Length);
+        check("copying only a missing reprise keeps its settings",
+            diff.MissingFromA(incoming, new HashSet<int> { 0, 2 }).Single().Directional == new TempoBounds(0, 7));
+        File.WriteAllBytes(copyPath, MixChecks.Tune(false));
+        check("a replaced file cannot silently collapse into another occurrence",
+            SetlistComparison.Between(playlist, incoming, default).Rows[0] is { InA: null, Verified: false });
+        var manual = Mix.NewEntry(first);
+        manual.Speed = 1.1;
+        manual.Tempo.Add(20, 1.12);
+        Blend.SetListTempoPolicy(manual, true, 6, new(0, 99));
+        check("protecting a setlist entry removes speed edits and preserves its dormant limits",
+            manual.ProtectTempo && manual.Speed == 1 && manual.Tempo.IsEmpty && manual.TempoLimits(6) == (0, 0));
+        Blend.SetListTempoPolicy(manual, false, 6, new(null, 99));
+        check("one side can inherit while the opposite side has an explicit limit",
+            manual.TempoLimits(12) == (0.06, 0.99));
+
         string plain = Path.Combine(folder, "plain.m3u8");
         File.WriteAllText(plain, "#EXTM3U\n#EXTINF:90,My file\nMy, files ä.sid\n");
         check("a relative path in a plain UTF-8 playlist resolves beside the playlist",

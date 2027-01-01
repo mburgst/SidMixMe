@@ -41,6 +41,8 @@ internal static partial class GuiChecks
         Part<TextBox>(edit, "BlockSeconds").Text = "21";
         Part<ComboBox>(edit, "BlockPin").SelectedIndex = 1;
         Part<ComboBox>(edit, "BlockLevel").SelectedIndex = 1;
+        Part<ComboBox>(edit, "BlockDown").SelectedIndex = 2;  // 0% slower
+        Part<ComboBox>(edit, "BlockUp").SelectedIndex = 14;   // 12% faster
         Wait(0.1);
         Check("correcting a block length enables Apply again",
             edit.GetVisualDescendants().OfType<Button>().Single(b => b.Content as string == "Apply").IsEnabled);
@@ -49,6 +51,9 @@ internal static partial class GuiChecks
         Check("one block edit sets pins, trim and level only for the two selected copies",
             document.Mix.Setlist.Skip(1).All(c => c.MaxSeconds == 21 && c.Pinned && c.SkipLeveling) &&
             document.Mix.Setlist[0].MaxSeconds != 21 && list.Selection.Count == 2);
+        Check("F2 sets independent limits on just the selected occurrences",
+            document.Mix.Setlist[0].Directional == null &&
+            document.Mix.Setlist.Skip(1).All(c => c.Directional == new TempoBounds(0, 12)));
         string edited = document.Snapshot;
         Wait(0.15);
         list.Focus();

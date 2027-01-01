@@ -45,6 +45,7 @@ internal sealed partial class MainWindow
         var move = new Button { Content = "Move selection" };
         var import = new Button { Content = "Import…" };
         var export = new Button { Content = "Export…" };
+        var compare = new Button { Content = "Compare & merge…" };
         var status = new TextBlock { Foreground = Brush.Parse(Colours.Accent), TextWrapping = TextWrapping.Wrap };
         var hint = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
         var controls = new StackPanel { Spacing = 8 };
@@ -59,7 +60,7 @@ internal sealed partial class MainWindow
         controls.Children.Add(lists);
         controls.Children.Add(Row(name, add, rename, use, remove));
         controls.Children.Add(hint);
-        controls.Children.Add(Row(copy, move, import, export));
+        controls.Children.Add(Row(copy, move, import, export, compare));
         controls.Children.Add(new TextBlock { TextWrapping = TextWrapping.Wrap, Text =
             "JSON keeps all tune settings. M3U8 and CSV keep paths, subtunes, play limits, pins and loudness choices. No music is embedded." });
         dialog.Content = new ScrollViewer { Content = new StackPanel
@@ -79,7 +80,7 @@ internal sealed partial class MainWindow
                 $"{n} selected in {mix.ActiveName}   ·   Choose another list above to copy or move them.";
             ToolTip.SetTip(hint, hint.Text);
             name.Text = lists.SelectedIndex >= 0 ? all[lists.SelectedIndex].Name : "";
-            remove.IsEnabled = use.IsEnabled = Index() >= 0;
+            remove.IsEnabled = use.IsEnabled = compare.IsEnabled = Index() >= 0;
             copy.IsEnabled = move.IsEnabled = Index() >= 0 && n > 0;
             rename.IsEnabled = lists.SelectedIndex >= 0;
             export.IsEnabled = lists.SelectedIndex >= 0 && all[lists.SelectedIndex].Tunes.Count > 0;
@@ -153,6 +154,11 @@ internal sealed partial class MainWindow
         }
         copy.Click += (_, _) => Transfer(false);
         move.Click += (_, _) => Transfer(true);
+        compare.Click += async (_, _) =>
+        {
+            if (Index() >= 0 && await CompareSetlists(dialog, all[0], all[lists.SelectedIndex]) is { } result)
+                Reload(0, result);
+        };
 
         async Task TransferFile(bool read)
         {

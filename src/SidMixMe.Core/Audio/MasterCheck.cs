@@ -26,6 +26,7 @@ internal sealed class MasterCheck
     private readonly List<double> _energies = [];
     private readonly Intersample _leftPeak = new(), _rightPeak = new();
     private LoudnessMeter.Weight _left, _right;
+    private readonly StereoCheck _stereo = new();
     private long _frames;
     private int _silence, _lastJump = -20, _lastReduction = -20;
     private double _power, _peak, _samplePeak, _reduction;
@@ -66,6 +67,7 @@ internal sealed class MasterCheck
 
     internal void Add(ReadOnlySpan<float> stereo, float minimumGain)
     {
+        _stereo.Add(stereo, _frames, _issues);
         double reduction = -Db(minimumGain);
         _reduction = Math.Max(reduction, _reduction);
         if (reduction > 3 && _energies.Count - _lastReduction >= 20)
@@ -102,6 +104,7 @@ internal sealed class MasterCheck
 
     internal MasterReport Finish()
     {
+        _stereo.Finish(_frames, _issues);
         for (int i = 0; i < Intersample.Taps; i++) Peak(0, 0, _frames + i);
         if (_frames % Step != 0) _energies.Add(_power / (_frames % Step));
         double integrated = _frames == 0 ? 0 : LoudnessMeter.IntegratedPower([.. _energies], _frames);

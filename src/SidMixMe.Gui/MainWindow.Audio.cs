@@ -23,7 +23,9 @@ internal sealed partial class MainWindow
         _settings.HeadphoneVolume = Math.Clamp(_settings.HeadphoneVolume, 0, 100);
         if (!Player.BufferSizes.Contains(_settings.BufferMilliseconds))
             _settings.BufferMilliseconds = Player.DefaultBufferMilliseconds;
-        _document.Player.ConfigureOutput(_settings.OutputDevice, _settings.BufferMilliseconds);
+        _settings.OutputBuffers ??= new();
+        _settings.HeadphoneBuffers ??= new();
+        ConfigureMainOutput();
         _document.ConfigureMonitor();
         RenderButton.Click += (_, _) => ShowAudio();
     }
@@ -206,7 +208,7 @@ internal sealed partial class MainWindow
         var choice = new ComboBox
         {
             Name = "CacheKind", Width = 235,
-            ItemsSource = new[] { "Unused rendered tracks", "Register recordings", "Analysis and browser index", "Loudness reports", "Mixer checkpoints" }
+            ItemsSource = new[] { "Unused rendered tracks", "Register recordings", "Analysis and browser index", "Loudness reports", "Mixer checkpoints", "DJ audition scores" }
         };
         choice.SelectedIndex = 0;
         var clear = new Button { Content = "Clear selected", IsEnabled = false };
@@ -236,6 +238,7 @@ internal sealed partial class MainWindow
                     $"Detailed analyses    {Size(totals.Details)}\n" +
                     $"Loudness reports    {Size(totals.LevelBytes)} on disk  ·  {totals.Levels} in RAM\n" +
                     $"Mixer checkpoints    {Size(totals.PointBytes)} on disk  ·  {totals.Points} in RAM\n" +
+                    $"DJ audition scores    {Size(totals.AuditionBytes)} on disk\n" +
                     $"Export recovery    {Size(totals.Recovery)}  ·  managed by the queue";
                 status.Text = remove.HasValue ? "Finished. Active files may remain. New work can repopulate the cache."
                     : "Projects, playlists, manual grids, cue points and queued work are preserved. Missing results are regenerated on demand.";

@@ -94,5 +94,28 @@ internal static partial class GuiChecks
         Check("undoing the edit restores the earlier approval", TransitionReview.Approved(document.Mix, Blend.Transitions(document.Mix)[0]));
         document.Undo();
         Check("a check is one undo step and hearing leaves all curves intact", document.Snapshot == initial);
+
+        var current = _window.ClientSize;
+        _window.Width = 960;
+        _window.Height = 600;
+        Wait(0.15);
+        var left = new Clip { File = document.Mix.Clips[0].File, Song = 1, Length = 2, Out = 2, Title = "Left",
+            FadeOut = new BlendMark(1, 2, Echo: true) };
+        var right = new Clip { File = left.File, Song = 1, Length = 2, Out = 2, Start = 1, Title = "Right",
+            FadeIn = new BlendMark(0, 1) };
+        _window.ShowDjContext(_window, new Mix { Clips = [left, right] }, right);
+        var context = Dialog("Check in mix");
+        var listen = Part<Button>(context, "ContextHear");
+        var mono = Part<CheckBox>(context, "ContextMono");
+        Check("transition inspection and mono preview fit at 960 x 600",
+            WaitFor(() => listen.IsEnabled, 60) && Part<ListBox>(context, "ContextFindings").ItemCount >= 2 &&
+            Inside(listen, context) && Inside(mono, context));
+        mono.IsChecked = true;
+        Picture("516-context", context);
+        Activate(context, "Close");
+        Check("inspecting a draft in context does not modify the project", document.Snapshot == initial);
+        _window.Width = current.Width;
+        _window.Height = current.Height;
+        Wait(0.15);
     }
 }

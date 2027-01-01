@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.15**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.16**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -128,6 +128,10 @@ choose **Open studio draft…** in **Ctrl+K** to open a separate project copy.
 Drafts are local to this user profile and refer to source files on disk.
 They contain the active setlist. Save the project to keep all lists.
 After an interruption, check the recovery offer on the next launch.
+
+For a group of handovers, open **Drafts… → Select transitions…**.
+Check the conflicts, select compatible pairs, listen to the result and
+apply the selection together. One draft undo restores the entire group.
 
 Compare **Same tune** for a particular occurrence, **Same time** to check
 what plays at a position, or **Same pair** to check a handover. Review
@@ -258,6 +262,12 @@ M3U8 and CSV also carry paths and subtune numbers. Other players may ignore
 the additional fields. These lists reference files. Use a project package
 to include the SID files.
 
+Select another list and choose **Compare & merge…**. Compare durations
+and repeated occurrences, including different settings for the same
+subtune. Bring selected entries across or create a combined setlist.
+The new list keeps the active order and settings, then appends missing
+occurrences from the other list. The timeline stays in place.
+
 Focus the setlist and press **Ctrl+F**, or use **Find in setlist…** on its
 context menu. Combine a title, composer or filename with a subtune such as
 `#2`, a BPM range, key and status filters. **Duplicates** compares SID contents
@@ -287,7 +297,10 @@ Undo restores the previous state.
 Use **Shift-click** for a range or **Ctrl-click** to add and remove individual
 entries. **Ctrl+A** selects the setlist. Right-click a selection or press **F2**
 to change its play times, pins and loudness choices. Leave any field on
-**Keep** to preserve its value separately for each tune.
+**Keep** to preserve its value separately for each tune. For multiple entries you can
+protect the original tempo or set separate slowdown and speedup limits
+before building a mix. **Keep each** preserves individual values.
+**Inherit** uses the existing general limit. Zero blocks that direction.
 
 Drag the selection to move it as a block. **Alt+Up/Down** moves the selected
 rows one place, **Ctrl+D** duplicates them after the last selected row and
@@ -474,12 +487,22 @@ Compare the timing and key indications, listen to A and B, then replace
 only that sample. **Regenerate** looks for a fresh alternative.
 
 Click the tempo readout or press **Ctrl+Shift+T** to compare original,
-entry, main and exit BPM. Select a tune and section to see the reason for
+base, entry, main and exit BPM. Click the whole-tune graph to seek. The
+readout follows the playhead. Amber segments mark automatic glides.
+Select a tune and section to see the reason for
 the change. **Set BPM** edits a point. **Original in section** restores the
 interval. Set separate automatic limits for slowing down and speeding up.
 Zero blocks that direction. An empty field inherits the existing limit.
 For example, set slower to 4% to keep a 120 BPM tune at or above 115.2 BPM
 when mixing it with a 94 BPM tune. Manual points retain their values.
+
+**Reset base** restores the tune's own speed and realigns the transitions.
+A 120 BPM tune can still slow down briefly when it follows a 94 BPM intro.
+Choose **Remove tempo changes** to also remove glides from this tune, or
+**Clear tempo on all tunes** to do so throughout the mix. **Protect original**
+keeps this speed for future updates and applies to the linked setlist entry.
+Locked tunes and locked pairs are skipped. A large project shows progress
+and offers cancellation. Undo takes the full operation back in one step.
 
 Choose **DJ Classic**, **DJ Club** or **DJ Creative** to mix SID voices.
 Club is the default profile for existing DJ mixes. Start with **16 bars** and
@@ -520,22 +543,49 @@ The planner weighs neighbouring styles, the energy goal and sample spacing
 across the sequence. A failed audio check leaves other sources available.
 Use **Retry audio** to try the affected pair again.
 
-The planner compares pairs of oscillators across all chips, including
-combinations of percussion, bass and pitched backing. Each loop has its own
-pickup, cycle of three, four, six or eight beats, and release. Other voices
-can keep playing. The outgoing melody can finish before a loop takes over.
-With **Swap bass**, the planner looks for a strong downbeat with an active
-incoming bass. A compatible figure can return for half a bar, one bar or
-two bars. Both bass faders and low EQ curves switch together.
+The initial ranking uses measured patterns. **Regenerate** includes stereo
+auditions where the audio is available. Use **Previous**, **Next** or the
+left and right arrow keys to compare up to three eligible versions. Review
+their cues, tempo, overlap and trade-offs before choosing one.
 
-For differing tempos the planner can make the change before the overlap,
+Drag the bass handover or a loop handle on the graph. Changes snap to beats.
+Hold Shift for bars. Pick a voice to set its loop length in beats, mute it in
+B or **Reset part**. **Mono** and **Mute in B** affect only what you hear
+during the comparison. Apply keeps your edits to the chosen transition.
+
+Choose **Check in mix…** to render the handover in its actual surroundings,
+including other clips, ducking, effects, master gain and limiting. Pick a
+warning to check the passage by ear. This step can take longer than the
+two-deck ranking because it also needs the other sources.
+
+The planner compares pairs of oscillators across all chips, including
+combinations of percussion, bass and pitched backing. Loops can start and
+stop independently. When two parts repeat together, the planner can give
+them a shared pickup, cycle and release. A three-beat figure can pair with
+a six-beat figure, for example. Other voices can keep playing.
+
+The planner looks for a pickup, a lead handover and a drum change in the
+two tunes. The outgoing voice can answer in gaps in the new melody. Longer
+answers can shrink from eight beats to four and then two. A final single
+beat or a short **Stutter Exit** fill can close the phrase.
+
+With **Swap bass**, a strong incoming downbeat can take over as late as
+three quarters of the way through the overlap. If the old bass oscillator
+also plays drums, its upper frequencies can continue over the new bass.
+A full bass return requires room in the new bass line or a sparse matching
+pedal note, plus a compatible lead. Both bass faders and low EQ curves
+switch together for the return.
+
+Each style can change tempo before the overlap,
 after it, on both sides of a shared tempo, or gradually through it. It
 respects the available space and tempo limits, including half-time,
 double-time and compatible three-against-four pulses.
 
-**Make the mix** can audition up to four arrangements per measured pair.
-It renders short stereo previews at loop joins, the bass exchange and the
-exit, then checks low-end gaps, closely spaced kick attacks, level jumps,
+**Make the mix** can audition up to five arrangements per measured pair.
+It compares different entry points, exits, overlap lengths and tempo
+curves where the source material allows. Each stereo preview covers the
+whole overlap and up to two bars of the incoming tune afterwards. The
+planner checks low-end gaps, closely spaced kick attacks, level jumps,
 repetition and clicks. These checks are estimates. Playback uses the
 editable curves and loops saved in the project. Without suitable source
 audio the planner uses the measured rhythms and pitches alone.
@@ -613,9 +663,9 @@ Check the reason under **Transitions**. Editing the beat grid by hand confirms
 the timing for that tune. Individual transition edits always take priority.
 
 To apply new settings to an existing timeline, use **Blend all**. This keeps speeds
-set by hand. **Reset** (R) restores the selected tune. **Reset all tempos** (Shift+R)
-restores the original speeds and switches the project back to Glide. Both keep existing
-transitions aligned. **Base tempo** sets a tune's speed, **End tempo** makes it gradually
+set by hand. **Reset** (R) restores the selected tune's base speed and
+realigns its transitions. **Reset bases** (Shift+R) does this for the
+whole mix and returns the project to Glide. **Base tempo** sets a tune's speed, **End tempo** makes it gradually
 speed up or slow down. Use **Tempo** (3) to draw a custom curve.
 
 If the bars do not meet, place the playhead on the first beat of a bar, press **Bar starts
@@ -900,6 +950,10 @@ limiter. It reports integrated loudness in LUFS, an estimate of true peak from
 to hear the passage in a loop. The check flags silence lasting at least one
 second, abrupt level changes, true peaks above −1 dBTP and more than 3 dB of
 limiting. A deliberate break can also appear on this list.
+The stereo check marks potential cancellations and loss of bass when
+folding to mono. It also checks for clicks and peaks on a single side.
+Treat the warnings as listening suggestions, especially for wide stereo
+effects or intentional breaks.
 
 **Normalise to** accepts whole numbers from −35 to −8 LUFS. The export applies
 a constant gain, limited to keep the true peak at or below −1 dBTP. This can
@@ -1014,7 +1068,7 @@ be done with it. The ones to begin with:
 | F2 | choose a subtune in search results, or edit length, loudness and pin position in the setlist |
 | Ctrl+Shift+O | recent projects and recovery |
 | Ctrl+I, Ctrl+M | add SID files to the setlist, make, update or rebuild the mix |
-| R, Shift+R | restore original tempo for one tune or all tunes |
+| R, Shift+R | reset base speed and realign transitions for one tune or all tunes |
 | H, K, E | match the beat, match the key, chip sound |
 | 1 to 8 | move, volume, tempo, loop, bass, mid, treble, filter |
 | Alt+Up, Down | bend the curve at the playhead |
@@ -1042,6 +1096,10 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   another output. Playback resumes when an output is available. The panel counts
   underruns and restarts. If playback breaks up, try increasing **Buffer** from
   the default 100 ms. The available sizes range from 50 to 500 ms.
+  Optional **Auto** buffer control works separately for the main and
+  headphone outputs. After repeated underruns it increases the buffer
+  by one step, then tries a smaller size after sustained stable playback.
+  It remembers the size per device. Manual buffer sizes remain available.
 - **Headphones.** In the same panel, choose a second output under
   **Headphones** and set its volume. Start the mix, then **Listen** to a
   browser song, compare transitions or audition a bridge. The mix keeps
@@ -1067,7 +1125,10 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   renderings, including originals and tempo or pitch changes. Files in use may temporarily
   exceed the limit. The cache lives in `SidMixMe/cache` below the local application data.
   **Manage cache…** shows usage by type. Clear unused tracks, register
-  recordings, analysis, loudness reports or mixer checkpoints separately.
+  recordings, analysis, loudness reports mixer checkpoints or DJ audition scores separately.
+  DJ audition scores occupy at most 2.5 MiB on disk. A whole-frame
+  move of a pair can reuse the same rating. A change to its source, mix
+  curves, relative timing, render engine or scoring version invalidates it.
   Personal grids, collections and queued recovery files are protected.
   Missing or corrupt entries are rebuilt when needed.
   The variable `SIDMIXME_DIR` moves that folder. Zooming out on a long mix uses
@@ -1155,7 +1216,7 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.13, 0.5.14 and the chosen revision on the same Linux runner.
+to time 0.5.14, 0.5.15 and the chosen revision on the same Linux runner.
 The six runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports

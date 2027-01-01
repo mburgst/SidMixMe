@@ -60,7 +60,12 @@ internal sealed partial class MainWindow
             menu.Open(ExamplesButton);
             Menu = menu;
         };
-        AllTemposButton.Click += (_, _) => _document.ResetTempo(null);
+        AllTemposButton.Click += (_, _) => ResetProjectTempo(false);
+        var removeTempo = new MenuItem { Header = "Remove all tempo changes, including glides" };
+        removeTempo.Click += (_, _) => ResetProjectTempo(true);
+        var overview = new MenuItem { Header = "Tempo overview…" };
+        overview.Click += (_, _) => ShowTempoOverview();
+        AllTemposButton.ContextMenu = new ContextMenu { Items = { overview, removeTempo } };
         SortButton.Click += async (_, _) => await MakeMix(sort: true);
         SmartBox.IsCheckedChanged += (_, _) =>
         {
@@ -502,12 +507,14 @@ internal sealed partial class MainWindow
         bool Waiting(int i) => _estimate.Transitions.Length < i || _document.IsAnalysing(setlist[i]) || _document.IsAnalysing(setlist[i - 1]);
         int Rating(int i) => i == 0 ? 0 : Waiting(i) ? 1 : _estimate.Transitions[i - 1].Score switch { >= 75 => 4, >= 45 => 3, _ => 2 };
         string Reason(int i) => i == 0 ? "Start of the setlist" : Waiting(i) ? "Analysing this transition…" : _estimate.Transitions[i - 1].Reason;
+        string TempoPolicy(Clip c) => c.ProtectTempo ? "Original tempo protected. " :
+            c.Directional?.Describe(c.TempoLimit ?? _document.Options.MaxTempoPercent) is { } limits ? $"Tempo limits {limits}. " : "";
         EntryLink Link(Clip c) => _links.Entries.GetValueOrDefault(c.Id) ?? new(null, false, false, false, null);
         bool built = _document.Mix.Clips.Count != 0;
         List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", (c.HasHighlights ? "★ " : "") + c.Title,
             string.Join("  ", new[] { c.Bpm is double bpm ? $"{(_document.IsProvisional(c) ? "≈" : "")}{bpm:F0} BPM" : _document.IsAnalysing(c) && !_document.HasQuickResult(c) ? "…" : "no beat", c.Key,
                 c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
-            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{(c.HasHighlights ? $"Must Play · {c.MustPlay!.Length} ranges\n" : "")}{Link(c).Explain}\n{Reason(i)}\n{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
+            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{(c.HasHighlights ? $"Must Play · {c.MustPlay!.Length} ranges\n" : "")}{Link(c).Explain}\n{Reason(i)}\n{TempoPolicy(c)}{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
             RatingColours[Rating(i)], built ? Link(c).Status : "",
             RatingColours[Link(c).Pending ? 3 : Link(c).Warning is not null ? 2 : 4], Link(c).Locked))];
         if (SetlistBox.ItemsSource is not List<SetlistRow> old || !old.SequenceEqual(rows))
