@@ -576,11 +576,31 @@ internal static partial class GuiChecks
         var flacType = new Avalonia.Platform.Storage.FilePickerFileType("FLAC, 24 bits, lossless and smaller");
         Check("the chosen format gives the ending, a typed one wins",
             MainWindow.ExportPath("my.mix", flacType) == "my.mix.flac" && MainWindow.ExportPath("a.MP3", flacType) == "a.MP3" && MainWindow.ExportPath("a", null) == "a.wav");
-        Task export = MixExport.ToFile(Mix.FromJson(document.Mix.ToJson()), document.Stems, wav, null, default);
-        bool written = WaitFor(() => export.IsCompleted, 300) && export.IsCompletedSuccessfully;
+        using var stopExport = new CancellationTokenSource();
+        Task export = MixExport.ToFile(Mix.FromJson(document.Mix.ToJson()), document.Stems, wav, null, stopExport.Token);
+        bool completed = WaitFor(() => export.IsCompleted, 300);
+        bool written = completed && export.IsCompletedSuccessfully && File.Exists(wav);
         Check($"exported in {clock.Elapsed.TotalSeconds:F0} s", written);
-        double seconds = (new FileInfo(wav).Length - 44) / 6.0 / 44100;
-        Check($"the file has {seconds:F2} s, the mix {document.Player.Plan.Length:F2} s", Math.Abs(seconds - document.Player.Plan.Length) < 0.01);
+        if (written)
+        {
+            double seconds = (new FileInfo(wav).Length - 44) / 6.0 / 44100;
+            Check($"the file has {seconds:F2} s, the mix {document.Player.Plan.Length:F2} s", Math.Abs(seconds - document.Player.Plan.Length) < 0.01);
+        }
+        else
+        {
+            if (!completed)
+            {
+                Console.WriteLine("      Export exceeded 300 s. Cancelling before the remaining window checks.");
+                stopExport.Cancel();
+                if (!WaitFor(() => export.IsCompleted, 30))
+                {
+                    Check("export stopped after cancellation", false);
+                    return;
+                }
+            }
+            if (export.Exception is { } failure) Console.WriteLine(failure.GetBaseException());
+            else if (completed) Console.WriteLine($"      Export ended with status {export.Status} and no usable WAV file.");
+        }
 
         // Dragging the tune out of the list onto the timeline.
         ListBoxItem row = list.GetVisualDescendants().OfType<ListBoxItem>().First();
