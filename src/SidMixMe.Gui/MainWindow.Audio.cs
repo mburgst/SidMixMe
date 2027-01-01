@@ -46,9 +46,10 @@ internal sealed partial class MainWindow
         if (!_document.IsEditing && (_reviewedVersion != _document.ViewVersion || Navigator.AnalysisChanged(_document.Mix)))
         {
             _reviewedVersion = _document.ViewVersion;
+            _document.Stems.Budget.Revision = _document.Revision;
             var transitions = Blend.Transitions(_document.Mix);
             _issues = transitions.Count(t => t.HasIssue);
-            Navigator.ShowMix(_document.Mix, transitions);
+            Navigator.ShowMix(_document.Mix, transitions, _document.Revision);
             _links = SetlistLinks.Of(_document.Mix, transitions);
         }
         TransitionsButton.IsVisible = _document.Mix.Clips.Count > 1;
@@ -181,7 +182,9 @@ internal sealed partial class MainWindow
         };
         var manage = new Button { Content = "Manage cache…" };
         manage.Click += (_, _) => ShowCache(dialog);
-        var buttons = DialogButtons(dialog, "Close", manage);
+        var events = new Button { Content = "Playback events…", Name = "PlaybackHistory" };
+        events.Click += (_, _) => ShowPlaybackEvents(dialog);
+        var buttons = DialogButtons(dialog, "Close", events, manage);
         Grid.SetRow(buttons, 1);
         dialog.Content = new Grid
         {

@@ -237,6 +237,157 @@ internal static class DjFigureChecks
         muted.Tracks[0].Volume.Add(72.01, 1);
         check("a muted loop can still answer later", DjMix.RepeatedBeats(muted, 1, 64, 16, 8) > 4);
 
+        // Use the same oscillators and source cues when comparing times.
+        static DjTrial Plan(DjTexture texture, double at = 0.5) =>
+            new("Mashup", DjTempo.Shared, 0) { Texture = texture, BassTarget = at };
+        var firstSwap = Plan(DjTexture.Space, 0.375);
+        var lastSwap = Plan(DjTexture.Space, 0.6875);
+        var leftEarly = Tune("first");
+        var leftLate = Tune("last");
+        DjMix.Perform(leftEarly, Tune("earlier"), 64, 96, 0, 32, 16, true, firstSwap, out _);
+        DjMix.Perform(leftLate, Tune("later"), 64, 96, 0, 32, 16, true, lastSwap, out _);
+        check("independent bass targets keep the style, loop sources and cycles",
+            firstSwap.Swap == 0.375 && lastSwap.Swap == 0.6875 &&
+            leftEarly.Tracks[0].Loop != null && leftEarly.Tracks.Select(t => t.Loop)
+                .SequenceEqual(leftLate.Tracks.Select(t => t.Loop)));
+
+        var spaced = Tune("second part");
+        spaced.Analysis = duo.Analysis;
+        DjMix.Perform(Tune("pickup"), spaced, 64, 96, 0, 32, 16, true, Plan(DjTexture.Space), out _);
+        check("leave the guide exposed until a later phrase before opening its backing",
+            spaced.Tracks[2].Volume.At(0.1) > 0.3 && spaced.Tracks[1].Volume.At(5) < 0.1 &&
+            spaced.Tracks[1].Volume.At(17) > 0.8);
+        var cycling = Tune("cycle");
+        DjMix.Perform(cycling, Tune("reply"), 64, 96, 0, 32, 16, true, Plan(DjTexture.Cycle), out _);
+        var returnPoints = cycling.Tracks[1].Volume.Points.Where(p => p.At > 80 && p.Value > 0.4).ToArray();
+        check("a stopped drum loop returns at its original phase for one whole cycle",
+            cycling.Tracks[1].Loop is { } cycle && cycling.Tracks[1].Volume.At(81) == 0 &&
+            returnPoints.Length == 2 && returnPoints[0].At >= 82 &&
+            Math.Abs(Math.IEEERemainder(returnPoints[0].At - cycle.From, cycle.To - cycle.From)) < 0.0001 &&
+            Math.Abs(returnPoints[1].At + 0.018 - returnPoints[0].At - (cycle.To - cycle.From)) < 0.0001);
+
+        var freshBusy = Tune("active pedal");
+        freshBusy.Analysis = busy.Analysis;
+        var replace = Plan(DjTexture.Replace);
+        var original = Tune("replace");
+        DjMix.Perform(original, freshBusy, 64, 96, 0, 32, 16, true, replace, out var exchange);
+        check("a replacement can clear an active bass for one compatible bar",
+            exchange is { } fill && replace.Trade && fill.To - fill.From == 1.0 / 16 &&
+            original.Tracks[0].Volume.At(64 + fill.From * 32 + 0.2) == 1 &&
+            freshBusy.Tracks[0].Volume.At(fill.From * 32 + 0.2) == 0 &&
+            freshBusy.Tracks[0].Volume.At(fill.To * 32 + 0.2) == 1);
+        var dissonant = Tune("protected");
+        dissonant.Analysis = hostile.Analysis;
+        check("replacement honours harmony and the project bass switch",
+            DjMix.Perform(Tune("old"), dissonant, 64, 96, 0, 32, 16, true, Plan(DjTexture.Replace), out var noClash)
+            && noClash == null &&
+            DjMix.Perform(Tune("old"), Tune("off"), 64, 96, 0, 32, 16, false, Plan(DjTexture.Replace), out var noReturn)
+            && noReturn == null);
+
+        var build = Plan(DjTexture.Rebuild);
+        var rebuild = Tune("build");
+        var ramp = Tune("build support");
+        ramp.Analysis = duo.Analysis;
+        DjMix.Perform(rebuild, ramp, 64, 96, 0, 32, 16, true, build, out _);
+        check("leave one bar of drums and bass, then rebuild the accompaniment",
+            build is { BreakKind: "Build", BreakBeats: 4 } && rebuild.Tracks[1].Volume.At(79) > 0.5 &&
+            ramp.Tracks[2].Volume.At(14.5) == 0 && ramp.Tracks[2].Volume.At(16.1) > 0.3 &&
+            ramp.Tracks[1].Volume.At(16.3) == 0 && ramp.Tracks[1].Volume.At(18) == 1);
+        var isolated = Tune("arpeggio");
+        isolated.Analysis!.Patterns!.Cells[7 * 3 + 2] = Line(0, 4, 7, 4);
+        var soloPart = Plan(DjTexture.Solo);
+        var soloOld = Tune("backing");
+        DjMix.Perform(soloOld, isolated, 64, 96, 0, 32, 16, true, soloPart, out _);
+        check("isolate a real pitched arpeggio for two beats",
+            soloPart is { BreakKind: "Solo", BreakBeats: 2 } &&
+            isolated.Tracks[2].Volume.At(15.5) >= 0.3 && soloOld.Tracks.All(t => t.Volume.At(79.5) == 0));
+        var stopPart = Plan(DjTexture.Stop);
+        var stopping = Tune("stop");
+        var restart = Tune("restart");
+        restart.Analysis!.Patterns!.Cells[7 * 3 + 2] = default;
+        DjMix.Perform(stopping, restart, 64, 96, 0, 32, 16, true, stopPart, out _);
+        check("a one-beat stop needs a rest and a fresh downbeat",
+            stopPart is { BreakKind: "Stop", BreakBeats: 1 } && stopping.Tracks.All(t => t.Volume.At(79.7) == 0) &&
+            restart.Tracks.All(t => t.Volume.At(15.7) == 0) && restart.Tracks[0].Volume.At(16) == 1);
+        var evolving = Pattern(1);
+        for (int i = 0; i < 16; i++) evolving.Cells[i * 3 + 2] = Line(i % 4, 4, 7, 9);
+        check("reward a developing phrase over extending a stationary backing",
+            DjMix.Development(evolving, 3, 0, 16) > DjMix.Development(evolving, 3, 0, 4) &&
+            DjMix.Development(evolving, 3, 0, 16) > DjMix.Development(Pattern(1), 3, 0, 16));
+        static short[] Tone(double hz) => [.. Enumerable.Range(0, 2205)
+            .Select(j => (short)(12000 * Math.Sin(2 * Math.PI * hz * j / 44100)))];
+        var high = DjAudibility.Measure(Tone(1250), 44100, 1, 1);
+        var low = DjAudibility.Measure(Tone(90), 44100, 1, 1);
+        var softer = DjAudibility.Measure(Tone(1250), 44100, 0.25, 1);
+        check("measure oscillator interference by register and level",
+            high.MaskedBy(high) > high.MaskedBy(low) && high.MaskedBy(softer) < high.MaskedBy(high) &&
+            DjAudibility.Measure(Tone(90), 44100, 1, 0).Low == 0);
+
+        var rise = new[] { 1, 4, 16, 128 };
+        int[] attacks = [1, 2, 1, 4];
+        check("match the rhythm and direction of a question, including an inverted answer",
+            DjMix.MotifFit(rise, [128, 32, 8, 1], attacks, attacks) >
+            DjMix.MotifFit(rise, [1, 1, 1, 1], attacks, attacks) &&
+            DjMix.MotifFit(rise, rise, attacks, attacks) > DjMix.MotifFit(rise, rise, attacks, [2, 1, 2, 1]));
+
+        var linkedTake = Tune("two rhythms", 6);
+        bool paired = DjMix.Perform(linkedTake, Tune("join"), 64, 96, 0, 32, 16, true, Plan(DjTexture.Ensemble), out _);
+        check("compare a common period even when the strongest individual periods are six and four",
+            paired && linkedTake.Tracks[0].Loop is { } both && both == linkedTake.Tracks[1].Loop &&
+            both.To - both.From == 3);
+
+        var pickup = Tune("preview");
+        pickup.Analysis = pickup.Analysis! with
+        {
+            Roles = roles, Sections = duo.Analysis.Sections
+        };
+        pickup.Analysis.Patterns!.Cells[2 * 3 + 1] = Line(0, 4, 7, 4);
+        var tease = Plan(DjTexture.Space);
+        DjMix.Perform(Tune("call"), pickup, 64, 96, 0, 32, 16, true, tease, out _);
+        var preview = pickup.Tracks[1].Volume;
+        check("open a short melodic pickup, leave room and bring the backing in later",
+            tease.HintVoice == 2 && preview.At(4.5) > 0.3 && preview.At(7) == 0 && preview.At(17) > 0.8);
+        var under = Tune("quiet phrases");
+        var shade = Plan(DjTexture.Space);
+        DjMix.Perform(under, Tune("lead in front"), 64, 96, 0, 32, 16, true, shade, out _);
+        check("soft replies have a changing level, leave the bass alone and close before release",
+            shade.Backing is { Count: > 0 } passages && passages.All(p => p.Track == 2 && p.From >= shade.Swap &&
+                p.To < 1 && under.Tracks[2].Volume.At(64 + 32 * p.To) < 0.01 &&
+                under.Tracks[2].Volume.At(64 + 16 * (p.From + p.To)) is > 0.1 and < 0.45));
+
+        var snare = Tune("carry");
+        snare.Analysis = pair.Analysis;
+        var intact = Tune("low");
+        intact.Analysis = busy.Analysis;
+        DjMix.Perform(snare, intact, 64, 96, 0, 32, 16, true, Plan(DjTexture.Space), out _);
+        check("carry complementary offbeats from a combined oscillator past the initial bar",
+            snare.Tracks[0].Volume.Points.Any(p => p.At > 82 && p.Value is > 0.15 and < 0.5) &&
+            snare.Tracks[0].Volume.At(95.9) == 0 && intact.Tracks[0].Volume.At(83) == 1);
+
+        var returnDonor = Tune("late source");
+        var newLow = Tune("switched");
+        newLow.Analysis = busy.Analysis;
+        var alternate = new DjTrial("Mashup", DjTempo.Shared, 0)
+            { Texture = DjTexture.Replace, BassTarget = 0.375, BassSource = 2 };
+        check("try another source bar and bass handover while keeping the return in phase",
+            DjMix.Perform(returnDonor, newLow, 64, 96, 0, 32, 16, true, alternate, out var substitution) &&
+            substitution != null && alternate.Swap == 0.375 && returnDonor.Tracks[0].Loop?.From == 68);
+
+        var gesture = new DjShape("Drums", 2, 0.5, 2, false, false, 0.25, 0.2);
+        var recent = new DjDecision("Mashup", "Shared", 0.5, 8) { Shape = gesture };
+        check("remember repeated breaks across style names for two previous handovers",
+            gesture.Repetition(recent) > 0.7 &&
+            gesture.Repetition(recent with { Earlier = gesture }) > gesture.Repetition(recent) &&
+            gesture.Repetition(recent with { Shape = gesture with { Break = "Solo", Beats = 1 } }) <
+                gesture.Repetition(recent));
+        var buildUp = Pattern(1);
+        for (int j = 2; j < 12; j++) buildUp.Cells[j * 3 + 2] = Line(0, 4, 7, 9) with { Gates = 0x5555 };
+        check("prefer a pickup leading into a hook that continues beyond the blend",
+            DjMix.BuildUp(buildUp, 3, 0, 8) > DjMix.BuildUp(buildUp, 3, 2, 8));
+        check("all new voice gestures keep their automation strictly ordered",
+            new[] { under, snare, intact, pickup, linkedTake, returnDonor, newLow }.SelectMany(c => c.Tracks)
+                .All(tr => tr.Volume.Points.Zip(tr.Volume.Points.Skip(1)).All(p => p.First.At < p.Second.At)));
+
         var steady = new float[LoudnessMeter.Rate * 4];
         for (int j = 0; j < steady.Length / 2; j++)
             steady[2 * j] = steady[2 * j + 1] = (float)(0.2 * Math.Sin(2 * Math.PI * 100 * j / LoudnessMeter.Rate));

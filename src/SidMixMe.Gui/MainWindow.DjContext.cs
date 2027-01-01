@@ -31,6 +31,26 @@ internal sealed partial class MainWindow
 
         internal string? Hearing => _pass?.Audible as string;
 
+        internal bool CanContinue()
+        {
+            if (_output != null && _output != _document.Monitor || _pass?.Error != null)
+            {
+                string message = _pass?.Error ?? "Audio output changed. Start the preview again.";
+                Stop();
+                _problem(message);
+                return false;
+            }
+            return _stop.IsEnabled;
+        }
+
+        internal void ListenEarly(Player.PreviewSlice slice, ComparePoint cue)
+        {
+            Stop();
+            _output = _document.Monitor;
+            _pass = _output.Preview(null, new Player.PreviewProgram(slice with { Cue = cue, Tag = "Quick cue" }), _mono.IsChecked == true);
+            _stop.IsEnabled = true;
+        }
+
         public async void Hear(MixInspection result, double from, double to, ComparePoint? cue = null, string? label = null)
         {
             if (cue.HasValue && _output == _document.Monitor) _active?.Cancel();
@@ -117,12 +137,14 @@ internal sealed partial class MainWindow
         };
         dialog.Closed += (_, _) => { clock.Stop(); source.Cancel(); loop.Dispose(); };
         var shown = dialog.ShowDialog(owner);
+        using var early = CancellationTokenSource.CreateLinkedTokenSource(token);
+        bool finished = false;
         try
         {
             var reporter = new Progress<(string Text, double Value)>(p =>
             {
-                if (token.IsCancellationRequested || hear.IsEnabled) return;
-                summary.Text = p.Text;
+                if (token.IsCancellationRequested || finished) return;
+                if (!hear.IsEnabled) summary.Text = p.Text;
                 progress.Value = p.Value;
             });
             var passages = versions.Select(v =>
@@ -131,10 +153,7 @@ internal sealed partial class MainWindow
                 return new MixExport.Passage(new Mix { Clips = [.. v.Mix.Clips.Select(c => c.Copy())], Gain = v.Mix.Gain },
                     new(range.From, range.To));
             }).ToArray();
-            var results = await MixExport.InspectTogether(passages, _document.Stems,
-                (step, value) => ((IProgress<(string, double)>)reporter).Report((step, value)), token);
-            token.ThrowIfCancellationRequested();
-            progress.Value = 1;
+            var results = new MixInspection?[versions.Count];
             var cues = versions.Select((v, i) => ComparePoint.For(v.Target, passages[i].Range.To)).ToArray();
             List<(double At, string Message)> points = [];
             bool filling = false;
@@ -142,7 +161,7 @@ internal sealed partial class MainWindow
             {
                 if (filling || (uint)list.SelectedIndex >= points.Count) return;
                 var point = points[list.SelectedIndex];
-                layers.Text = $"{point.Message}    ·    {results[chosen].Context(point.At)}";
+                layers.Text = $"{point.Message}    ·    {results[chosen]!.Context(point.At)}";
                 ToolTip.SetTip(layers, layers.Text);
             }
             void Fill(int index, double? focus)
@@ -151,13 +170,14 @@ internal sealed partial class MainWindow
                 chosen = index;
                 var take = versions[index];
                 var range = passages[index].Range;
-                var report = results[index].Report;
+                var report = results[index]!.Report;
                 header.Text = $"{take.Label}   ·   {take.Target.Title}   ·   {take.Target.FadeIn?.Dj?.Style ?? "Timeline"}   ·   " +
                     $"{TimelineView.Clock(range.From, true)} – {TimelineView.Clock(range.To, true)}";
                 foreach (var (i, button) in buttons.Index())
                 {
-                    button.IsEnabled = i != index;
-                    ToolTip.SetTip(button, $"{versions[i].Target.FadeIn?.Dj?.Style ?? "Timeline"} · {results[i].Report.Issues.Count} warnings");
+                    button.IsEnabled = i != index && results[i] != null;
+                    string detail = results[i] is { } result ? $"{result.Report.Issues.Count} warnings" : "Checking…";
+                    ToolTip.SetTip(button, $"{versions[i].Target.FadeIn?.Dj?.Style ?? "Timeline"} · {detail}");
                 }
                 string level = report.Lufs is double lufs ? $"{lufs:F1} LUFS" : "Silence";
                 summary.Text = $"{level}   ·   Limiter max {report.ReductionDb:F1} dB   ·   {report.Issues.Count} warnings in this passage";
@@ -182,7 +202,7 @@ internal sealed partial class MainWindow
                 if ((uint)list.SelectedIndex >= points.Count) return;
                 double at = points[list.SelectedIndex].At;
                 var range = passages[chosen].Range;
-                loop.Hear(results[chosen], Math.Max(range.From, at - 2), Math.Min(range.To, at + 3),
+                loop.Hear(results[chosen]!, Math.Max(range.From, at - 2), Math.Min(range.To, at + 3),
                     cues[chosen], versions[chosen].Label);
             }
             static PlaybackLoop WindowOf(MixRange range) => new(
@@ -193,15 +213,81 @@ internal sealed partial class MainWindow
                 long frame = cues[chosen].Map((long)Math.Round(time * Player.SampleRate),
                     WindowOf(passages[chosen].Range), cues[index], WindowOf(passages[index].Range));
                 Fill(index, (double)frame / Player.SampleRate);
-                if (stop.IsEnabled) Hear();
+                if (loop.CanContinue()) Hear();
             }
             list.SelectionChanged += (_, _) => Select();
-            Fill(chosen, null);
             foreach (var (i, button) in buttons.Index()) button.Click += (_, _) => Switch(i);
-            hear.IsEnabled = true;
-            hear.Click += (_, _) => Hear();
             list.DoubleTapped += (_, _) => Hear();
             if (switches.IsVisible) clock.Start();
+            int first = chosen;
+            var chosenClip = versions[first].Target;
+            double entryTime = chosenClip.FadeIn is { } startMark ? MixDocument.PlaceOf(chosenClip, startMark.From) : chosenClip.Start;
+            Player.PreviewSlice? quick = null;
+            hear.Click += (_, _) =>
+            {
+                if (results[chosen] != null) Hear();
+                else if (quick != null) loop.ListenEarly(quick, cues[first]);
+            };
+
+            async Task Cue()
+            {
+                try
+                {
+                    var section = passages[first].Range;
+                    var region = new MixRange(Math.Max(section.From, entryTime - 2), Math.Min(section.To, entryTime + 3));
+                    if (region.To - region.From < 0.05) return;
+                    var cue = await MixExport.ListenEarly(passages[first] with { Range = region }, _document.Stems, early.Token);
+                    if (early.IsCancellationRequested || results[first] != null) return;
+                    quick = cue;
+                    hear.Content = "Hear entry";
+                    hear.IsEnabled = true;
+                    summary.Text = $"{versions[first].Label} · Quick cue with 1 s of lead-in. Full mix measurements are pending.";
+                }
+                catch (OperationCanceledException) when (early.IsCancellationRequested) { }
+                catch (Exception ex) when (DjPreview.Recoverable(ex))
+                {
+                    // A preview is optional. The verified inspection reports
+                    // any underlying source error, even if it finishes later.
+                }
+            }
+
+            void Available(int index, MixInspection inspection)
+            {
+                if (token.IsCancellationRequested || results[index] != null) return;
+                results[index] = inspection;
+                if (index == first)
+                {
+                    early.Cancel();
+                    bool playing = quick != null && loop.CanContinue();
+                    quick = null;
+                    hear.Content = "Hear selection";
+                    hear.IsEnabled = true;
+                    Fill(first, playing ? entryTime : null);
+                    if (playing) Hear();
+                    return;
+                }
+                buttons[index].IsEnabled = true;
+                ToolTip.SetTip(buttons[index], $"{versions[index].Target.FadeIn?.Dj?.Style ?? "Timeline"} · {inspection.Report.Issues.Count} warnings");
+            }
+
+            var listen = Cue();
+            var delivery = new Progress<(int Index, MixInspection Item)>(p => Available(p.Index, p.Item));
+            try
+            {
+                var complete = await MixExport.InspectTogether(passages, _document.Stems,
+                    (step, value) => ((IProgress<(string, double)>)reporter).Report((step, value)), token,
+                    (index, item) => ((IProgress<(int, MixInspection)>)delivery).Report((index, item)), first);
+                token.ThrowIfCancellationRequested();
+                Available(first, complete[first]);
+                for (int i = 0; i < complete.Length; i++) Available(i, complete[i]);
+                progress.Value = 1;
+            }
+            finally
+            {
+                finished = true;
+                early.Cancel();
+                await listen;
+            }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e) { if (!token.IsCancellationRequested) summary.Text = $"Cannot check this passage. {e.GetBaseException().Message}"; }

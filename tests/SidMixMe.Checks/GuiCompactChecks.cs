@@ -12,6 +12,13 @@ internal static partial class GuiChecks
         _window.Width = 960;
         _window.Height = 600;
         Wait(0.25);
+        _window.ShowPlaybackEvents(_window);
+        var journal = Dialog("Playback events");
+        var history = journal.GetVisualDescendants().OfType<ListBox>().Single(b => b.Name == "PlaybackGaps");
+        Check("both output histories and navigation fit a 960 x 600 window", Inside(history, journal)
+            && Inside(journal.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "GapSeek"), journal));
+        Picture("518-playback", journal);
+        Activate(journal, "Close");
         var task = _window.ChooseExport("Test.wav");
         var export = Dialog("Audio export");
         var check = export.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "CheckMix");

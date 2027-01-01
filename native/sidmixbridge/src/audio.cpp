@@ -47,7 +47,9 @@ namespace
         ma_device device{};
         ma_pcm_rb ring{};
         bool contextReady = false, deviceReady = false, ringReady = false;
-        std::atomic<int32_t> underruns{0};
+        // One callback writer. Count callbacks and missing stereo frames in a
+        // single snapshot so polling never attributes a gap to the next event.
+        std::atomic<uint64_t> starvation{0};
         std::atomic<bool> playing{false}, inCallback{false};
 
         ~Audio()
@@ -96,7 +98,9 @@ namespace
             {
                 // Silence for what is missing.
                 std::memset(target, 0, frames * Channels * sizeof(float));
-                underruns.fetch_add(1, std::memory_order_relaxed);
+                const uint64_t old = starvation.load(std::memory_order_relaxed);
+                const uint64_t count = (old >> 32) + 1;
+                starvation.store((count << 32) | static_cast<uint32_t>(old + frames), std::memory_order_relaxed);
             }
         }
 
@@ -235,5 +239,6 @@ int32_t sidmix_audio_write(SidMixAudio handle, const float* stereo, int32_t fram
 }
 
 int32_t sidmix_audio_queued(SidMixAudio handle) { return static_cast<int32_t>(ma_pcm_rb_available_read(&static_cast<Audio*>(handle)->ring)); }
-int32_t sidmix_audio_underruns(SidMixAudio handle) { return static_cast<Audio*>(handle)->underruns.load(std::memory_order_relaxed); }
+uint64_t sidmix_audio_starvation(SidMixAudio handle) { return static_cast<Audio*>(handle)->starvation.load(std::memory_order_relaxed); }
+int32_t sidmix_audio_underruns(SidMixAudio handle) { return static_cast<int32_t>(sidmix_audio_starvation(handle) >> 32); }
 void sidmix_audio_close(SidMixAudio handle) { delete static_cast<Audio*>(handle); }

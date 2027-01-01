@@ -30,8 +30,19 @@ internal static class DjInspectionChecks
             return new MixExport.Passage(mix, new(b.Start - 0.7, b.Start + 3));
         }).ToArray();
         var timer = Stopwatch.StartNew();
-        var reports = await MixExport.InspectTogether(passages, stems, null, default);
+        var quick = MixExport.ListenEarly(passages[1], stems, default);
+        List<int> order = [];
+        double first = -1;
+        var reports = await MixExport.InspectTogether(passages, stems, null, default, (i, _) =>
+        {
+            if (order.Count == 0) first = timer.Elapsed.TotalMilliseconds;
+            order.Add(i);
+        }, 1);
         double shared = timer.Elapsed.TotalMilliseconds;
+        var cue = await quick;
+        check("the selected cue is playable and exact results arrive in priority order",
+            cue.Captured is { Length: > 0 } samples && samples.Any(x => x != 0) &&
+            first >= 0 && first <= shared && order.SequenceEqual(new[] { 1, 0, 2 }));
         bool identical = true, audible = false;
         for (int i = 0; i < passages.Length; i++)
         {
@@ -62,6 +73,16 @@ internal static class DjInspectionChecks
         }
         check("all three DJ drafts have full-export PCM, warning times and levels across a shared checkpoint", identical && audible);
         Console.WriteLine($"DJ context {reports.Length} alternatives combined {shared:F1} ms, PCM exact {identical}");
+        using var step = new CancellationTokenSource();
+        int received = 0;
+        bool interrupted = false;
+        try
+        {
+            await MixExport.InspectTogether(passages, stems, null, step.Token,
+                (_, _) => { received++; step.Cancel(); }, 2);
+        }
+        catch (OperationCanceledException) when (step.IsCancellationRequested) { interrupted = true; }
+        check("closing after one streamed take cancels later results", interrupted && received == 1);
         using var cancel = new CancellationTokenSource();
         cancel.Cancel();
         bool stopped = false;
@@ -94,12 +115,19 @@ internal static class DjInspectionChecks
         }
         double separate = watch.Elapsed.TotalMilliseconds;
         watch.Restart();
-        var shared = await MixExport.InspectTogether(variants, stems, null, default);
+        double firstReport = -1;
+        var early = MixExport.ListenEarly(variants[0] with { Range = new(entry - 2, entry + 3) }, stems, default);
+        var batch = MixExport.InspectTogether(variants, stems, null, default,
+            (index, _) => { if (index == 0) firstReport = watch.Elapsed.TotalMilliseconds; });
+        var cue = await early;
+        double playable = watch.Elapsed.TotalMilliseconds;
+        var shared = await batch;
         double together = watch.Elapsed.TotalMilliseconds;
         bool same = shared.Length == baseline.Count && shared.Zip(baseline).All(pair =>
             pair.First.Report.Lufs == pair.Second.Lufs && pair.First.Report.TruePeakDb == pair.Second.TruePeakDb &&
             pair.First.Report.ReductionDb == pair.Second.ReductionDb && pair.First.Report.Issues.SequenceEqual(pair.Second.Issues));
         Console.WriteLine($"DJ context 60 min, 3 variants, independent cold scans {separate:F1} ms, batch {together:F1} ms, speedup {separate / together:F2}x, identical {same}");
-        return same;
+        Console.WriteLine($"DJ context 60 min, quick cue {playable:F1} ms, first exact report {firstReport:F1} ms, all {together:F1} ms, quick cue saving {100 * (1 - playable / together):F1}%");
+        return same && firstReport > 0 && cue.Captured is { Length: 5 * Player.SampleRate * 2 };
     }
 }

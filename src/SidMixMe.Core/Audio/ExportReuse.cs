@@ -13,13 +13,13 @@ internal sealed partial class ExportReuse
     internal static (int Levels, int Points) Count(StemService stems)
     {
         if (!Histories.TryGetValue(stems, out var history)) return default;
-        lock (history.Gate) return (history.Levels.Count, history.Points.Count);
+        lock (history.Gate) return (history.Levels.Count, history.Points.Count + history.Scans.Count);
     }
 
     internal static void Clear(StemService stems, bool levels)
     {
         if (levels) MasterReportCache.Clear();
-        else MixerPointCache.Clear();
+        MixerPointCache.Clear(scansOnly: levels);
         if (!Histories.TryGetValue(stems, out var history)) return;
         lock (history.Gate)
         {
@@ -104,7 +104,7 @@ internal sealed partial class ExportReuse
                 ordinal, route = _ordinals[c.Id], source = verified[c.File], c.Song, c.Length, c.Start, c.In, c.Out,
                 sound = c.Sound?.Reduced, slot.ArrangedKey, stretch = c.KeepPitch && c.ChangesTempo,
                 c.Speed, tempo = PlaybackShape.Points(c.Tempo), c.Semitones, c.Loop,
-                c.LevelFactor, c.Gain, volume = PlaybackShape.Points(c.Volume),
+                c.LevelFactor, c.Gain, c.LevelCuts, volume = PlaybackShape.Points(c.Volume),
                 bass = Eq(c.Bass), mid = Eq(c.Mid), treble = Eq(c.Treble),
                 c.Filter, filterCurve = PlaybackShape.Points(c.FilterCurve),
                 echo = c.FadeOut is { Echo: true } echo ? new { echo.From, echo.To, bpm = c.Bpm ?? 120 } : null,
@@ -140,9 +140,21 @@ internal sealed partial class ExportReuse
         return frame;
     }
 
+    // Private trials change only a gain envelope, starting well after the
+    // requested lead-in. Share that verified lead-in across all half-dB
+    // trials without publishing their temporary mixer states to disk.
+    internal void SeedLevelTrial(ExportReuse original, long start)
+    {
+        if (start < ExportWindow.Block || !_ids.SequenceEqual(original._ids) || _ordinals.Count != _ids.Length) return;
+        var renderer = new MixRenderer(Player.SampleRate);
+        long frame = original.Resume(start, ref renderer);
+        if (frame > 0 && MixerPointCache.Encode(renderer, PointKey(frame), _ordinals) is { } data)
+            _anchor = (frame, data);
+    }
+
     internal long Resume(long start, ref MixRenderer renderer)
     {
-        if (_anchor is { } anchor)
+        if (_anchor is { } anchor && anchor.Frame <= start)
         {
             renderer = MixerPointCache.Decode(anchor.Data, PointKey(anchor.Frame), anchor.Frame, _ids)
                 ?? throw new InvalidDataException("Invalid prepared mixer checkpoint.");

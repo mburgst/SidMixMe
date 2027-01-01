@@ -41,7 +41,7 @@ public sealed record MasterReport(double? Lufs, double TruePeakDb, double Reduct
 }
 
 /// <summary>Stream 100 ms K-weighted energies and 4x oversampled peaks. No hour-long PCM allocation.</summary>
-internal sealed class MasterCheck
+internal sealed partial class MasterCheck
 {
     private const int Step = LoudnessMeter.Rate / 10;
     private List<MasterIssue> _issues = [];
@@ -56,21 +56,8 @@ internal sealed class MasterCheck
     private int _silenceIndex = -1, _limiterIndex = -1;
     internal int HistorySize => _energies.Count * sizeof(double) + _issues.Count * 160 + 2048;
 
-    // Include all detector history. Resuming the mixer alone would lose
-    // integrated loudness, partially accumulated blocks and ongoing warnings.
-    internal MasterCheck Snapshot()
-    {
-        var copy = (MasterCheck)MemberwiseClone();
-        copy._issues = [.. _issues];
-        copy._energies = [.. _energies];
-        copy._leftPeak = _leftPeak.Copy();
-        copy._rightPeak = _rightPeak.Copy();
-        copy._stereo = _stereo.Copy();
-        return copy;
-    }
-
     public static MasterReport Measure(MixPlan plan, Action<double>? progress, CancellationToken token, MixRange? range = null,
-        ExportReuse? reuse = null)
+        ExportReuse? reuse = null, bool store = true)
     {
         var window = ExportWindow.Of(plan.Length, range);
         var inspector = new MasterCheck();
@@ -82,8 +69,11 @@ internal sealed class MasterCheck
         for (long at = begin; at < window.End; at += ExportWindow.Block)
         {
             token.ThrowIfCancellationRequested();
-            reuse?.Remember(at, window.Start, renderer);
-            if (window.Start == 0) reuse?.SaveScan(at, window.End, renderer, inspector);
+            if (store)
+            {
+                reuse?.Remember(at, window.Start, renderer);
+                if (window.Start == 0) reuse?.SaveScan(at, window.End, renderer, inspector);
+            }
             Span<float> stereo = window.Read(plan, renderer, block, at);
             float gain = renderer.TakeMinimumGain();
             if (!stereo.IsEmpty) inspector.Add(stereo, gain);
@@ -188,11 +178,22 @@ internal sealed class MasterCheck
         private static readonly float[] A = Coefficients(0.25), B = Coefficients(0.5), C = Coefficients(0.75);
         private readonly float[] _ring = new float[Taps * 2];
         private int _index;
-        internal Intersample Copy()
+        internal void SaveState(BinaryWriter writer)
         {
-            var copy = new Intersample { _index = _index };
-            _ring.CopyTo(copy._ring, 0);
-            return copy;
+            writer.Write(_index);
+            for (int i = 0; i < Taps; i++) writer.Write(_ring[i]);
+        }
+
+        internal void LoadState(BinaryReader reader)
+        {
+            _index = reader.ReadInt32();
+            if ((uint)_index >= Taps) throw new InvalidDataException("Invalid true-peak cursor.");
+            for (int i = 0; i < Taps; i++)
+            {
+                float value = reader.ReadSingle();
+                if (!float.IsFinite(value)) throw new InvalidDataException("Invalid true-peak sample.");
+                _ring[i] = _ring[i + Taps] = value;
+            }
         }
 
         internal float Next(float sample)

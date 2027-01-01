@@ -30,6 +30,7 @@ internal sealed partial class MixDocument : IDisposable
         _settings = settings;
         _roms = FindRoms();
         Stems = new StemService(_roms, Player.SampleRate, (long)settings.CacheGiB << 30);
+        Stems.Budget.Follow(Player, null);
         Mix.Options = settings.Defaults;
         _saved = Snapshot;
         // A rendering takes a while, so it waits until the last change has settled.
@@ -83,12 +84,14 @@ internal sealed partial class MixDocument : IDisposable
         {
             _headphones?.Dispose();
             _headphones = null;
+            Stems.Budget.Follow(Player, null);
             return;
         }
         if (_headphones is null)
         {
             if (Player.IsAuditioning) Player.Stop();
             _headphones = Player.CreateMonitor();
+            Stems.Budget.Follow(Player, _headphones);
             _headphones.Stopped += error => Dispatcher.UIThread.Post(() =>
             {
                 if (_closing.IsCancellationRequested) return;

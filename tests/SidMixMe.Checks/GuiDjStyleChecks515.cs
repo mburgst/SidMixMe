@@ -56,6 +56,14 @@ internal static partial class GuiChecks
                 list.ItemCount >= 3 && Inside(list, events) && events.GetVisualDescendants().OfType<Button>()
                     .Where(b => b.Content is string).All(b => Inside(b, events)) && document.Snapshot == origin);
             Picture("517-dj-events", events);
+            var bars = events.GetVisualDescendants().OfType<CheckBox>().Single(b => b.Name == "DjBars");
+            bars.IsChecked = true;
+            Wait(0.1);
+            Check("each bar has a fit and reason with compact controls at 960 x 600",
+                list.ItemCount == winner.Beats / 4 && Inside(bars, events) &&
+                events.GetVisualDescendants().OfType<Button>().Where(b => b.Content is string)
+                    .All(b => Inside(b, events)) && document.Snapshot == origin);
+            Picture("518-dj-bars", events);
             Activate(events, "Close");
             Wait(0.08);
             Activate(dialog, "Check in mix…");
@@ -103,6 +111,15 @@ internal static partial class GuiChecks
                 Check("voice length and preview mute are independent of Apply",
                     choice.Edited && choice.HasMutes && Inside(length, dialog) && document.Snapshot == origin);
                 Picture("516-dj-edit", dialog);
+                var keep = Part<CheckBox>("DjKeep");
+                keep.IsChecked = true;
+                Wait(0.08);
+                Check("keeping a loop deactivates length changes and leaves the timeline alone",
+                    !length.IsEnabled && keep.IsChecked == true && Inside(keep, dialog) &&
+                    Inside(Part<Button>("DjRelease"), dialog) && document.Snapshot == origin);
+                Picture("518-dj-kept", dialog);
+                Activate(dialog, "Release parts");
+                Check("releasing parts restores the loop editor", keep.IsChecked == false && length.IsEnabled);
                 var unchanged = choice.Mix.ToJson();
                 Activate(dialog, "Re-evaluate");
                 Wait(0.15);

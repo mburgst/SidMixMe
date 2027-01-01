@@ -27,7 +27,19 @@ internal sealed partial class MainWindow
         var measured = new TextBlock { Name = "DjMeasurement", TextWrapping = TextWrapping.Wrap, MinHeight = 34,
             Text = "Compare the generated take with this edit. Preview mutes are excluded." };
         var grades = new StackPanel { Name = "DjGrades", Spacing = 3 };
-        var moments = take.Events();
+        var bars = new CheckBox { Content = "Bar ratings", Name = "DjBars" };
+        var soften = new Button { Content = "Soften clash", Name = "DjSoften", IsEnabled = false };
+        var undo = new Button { Content = "Undo bar", Name = "DjUndoBar", IsEnabled = false };
+        ToolTip.SetTip(soften, "Reduce a competing outgoing melody only in this bar. Kept parts stay untouched. Apply in the editor to save.");
+        var edits = new Stack<(int Bar, Action Revert)>();
+        DjMoment[] moments = [];
+        DjBar[] ratings = [];
+        void Enable()
+        {
+            soften.IsEnabled = score.IsEnabled && bars.IsChecked == true &&
+                (uint)list.SelectedIndex < ratings.Length && take.CanSoften(ratings[list.SelectedIndex]);
+            undo.IsEnabled = score.IsEnabled && edits.Count > 0;
+        }
         double When(DjMoment e) => MixDocument.PlaceOf(take.Left, take.Exit.From + e.Fraction * (take.Exit.To - take.Exit.From));
         var review = ReviewRange(new TransitionInfo(take.Left, take.Right, TransitionKind.Manual, null), 2, 2);
         static StackPanel Row(params Control[] controls)
@@ -58,6 +70,7 @@ internal sealed partial class MainWindow
         async Task ListenAndRate()
         {
             score.IsEnabled = false;
+            Enable();
             try
             {
                 Rate();
@@ -70,37 +83,95 @@ internal sealed partial class MainWindow
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { if (!token.IsCancellationRequested) measured.Text = ex.GetBaseException().Message; }
-            finally { if (!token.IsCancellationRequested) score.IsEnabled = true; }
+            finally { if (!token.IsCancellationRequested) { score.IsEnabled = true; Enable(); } }
         }
         void Hear(bool isolated)
         {
-            if (list.SelectedIndex < 0) return;
+            if ((uint)list.SelectedIndex >= moments.Length) return;
             var moment = moments[list.SelectedIndex];
             double t = When(moment);
             double from = Math.Max(review.From, t - 1.5), to = Math.Min(review.To, t + 2.5);
+            if (bars.IsChecked == true)
+            {
+                double end = When(moment with { Fraction = (list.SelectedIndex + 1.0) / moments.Length });
+                (from, to) = (Math.Max(review.From, t - 0.4), Math.Min(review.To, end + 0.4));
+            }
             session.Compare(isolated ? take.Isolated(moment) : take.Mix, from, to, take.Right, false);
             status.Text = (isolated ? $"Isolated {moment.Voices}" : "Full mix") + $"   ·   {TimelineView.Clock(t, true)}";
         }
         session.Status = text => { if (!session.Active) status.Text = text; };
-        list.ItemsSource = moments.Select(e =>
+        void Fill(int selected = -1)
         {
-            int beat = (int)Math.Floor(e.Fraction * take.Beats + 1e-6);
-            return $"{TimelineView.Clock(When(e), true)}    ·    Bar {1 + beat / 4}, beat {1 + beat % 4}    ·    {e.What}    {e.Voices}";
-        }).ToArray();
-        ruler.Items = moments;
+            session.Stop();
+            list.SelectedIndex = -1;
+            bool byBar = bars.IsChecked == true;
+            ratings = byBar ? take.Bars() : [];
+            moments = byBar ? [.. ratings.Select(b => new DjMoment((b.Number - 1.0) / ratings.Length,
+                b.Label, b.Outgoing, b.Incoming))] : take.Events();
+            ruler.Items = moments;
+            ruler.Ratings = ratings;
+            list.ItemsSource = moments.Select(e =>
+            {
+                int beat = (int)Math.Floor(e.Fraction * take.Beats + 1e-6);
+                if (byBar) return $"{TimelineView.Clock(When(e), true)}    ·    {e.What}";
+                return $"{TimelineView.Clock(When(e), true)}    ·    Bar {1 + beat / 4}, beat {1 + beat % 4}    ·    {e.What}    {e.Voices}";
+            }).ToArray();
+            play.Content = byBar ? "Hear bar" : "Hear event";
+            play.IsEnabled = moments.Length > 0;
+            solo.IsEnabled = false;
+            status.Text = byBar ? "Lowest fit selected first. Soften clash edits the draft only." : "";
+            if (moments.Length > 0)
+            {
+                list.SelectedIndex = selected >= 0 ? Math.Min(selected, moments.Length - 1) :
+                    byBar ? Array.IndexOf(ratings, ratings.MinBy(b => b.Score)) : 0;
+                list.ScrollIntoView(list.SelectedIndex);
+            }
+            Enable();
+            ruler.InvalidateVisual();
+        }
         ruler.Bars = take.Beats / 4;
         ruler.Choose = index => { list.SelectedIndex = index; list.ScrollIntoView(index); Hear(false); };
         list.SelectionChanged += (_, _) =>
         {
             ruler.Selected = list.SelectedIndex;
             ruler.InvalidateVisual();
-            if (list.SelectedIndex < 0) return;
+            Enable();
+            if ((uint)list.SelectedIndex >= moments.Length) return;
             var m = moments[list.SelectedIndex];
             solo.IsEnabled = m.Incoming > 0 || m.Outgoing > 0;
+            if (bars.IsChecked == true)
+            {
+                var bar = ratings[list.SelectedIndex];
+                status.Text = $"Activity change {bar.Change:+0%;-0%;0%}   ·   {bar.Reason}" +
+                    (bar.Outgoing > 0 && !take.CanSoften(bar) ? "   ·   Kept part" : "");
+            }
             if (session.Active) Hear(false);
         };
-        list.SelectedIndex = moments.Length > 0 ? 0 : -1;
-        if (moments.Length == 0) play.IsEnabled = solo.IsEnabled = false;
+        Fill();
+        bars.IsCheckedChanged += (_, _) => Fill();
+        soften.Click += (_, _) =>
+        {
+            int index = list.SelectedIndex;
+            if (take.Soften(index) is not { } revert)
+            {
+                status.Text = "No safe improvement for this bar. The draft is unchanged.";
+                return;
+            }
+            edits.Push((index, revert));
+            int previous = ratings[index].Score;
+            Fill(index);
+            Rate();
+            measured.Text = $"Bar {index + 1} fit {previous} → {ratings[index].Score}/100. Hear the draft and re-evaluate the stereo signal.";
+        };
+        undo.Click += (_, _) =>
+        {
+            if (!edits.TryPop(out var edit)) return;
+            edit.Revert();
+            bars.IsChecked = true;
+            Fill(edit.Bar);
+            Rate();
+            measured.Text = "Bar restored. Re-evaluate to refresh the stereo comparison.";
+        };
         list.DoubleTapped += (_, _) => Hear(false);
         play.Click += (_, _) => Hear(false);
         solo.Click += (_, _) => Hear(true);
@@ -113,8 +184,9 @@ internal sealed partial class MainWindow
             Margin = new Thickness(14), Spacing = 7,
             Children =
             {
-                new TextBlock { Text = $"{take.Choice.Style}   ·   {take.Beats / 4} bars   ·   Click a marker or double-click an event", FontWeight = FontWeight.SemiBold },
-                ruler, list, Row(play, solo, stop, score), status, grades,
+                Row(bars, new TextBlock { Text = $"{take.Choice.Style}   ·   {take.Beats / 4} bars   ·   Click a marker to listen",
+                    FontWeight = FontWeight.SemiBold, VerticalAlignment = VerticalAlignment.Center }),
+                ruler, list, Row(play, solo, stop, score, soften, undo), status, grades,
                 new TextBlock { Text = "Estimates use beat patterns and faders. The stereo test measures both decks.", FontSize = 12, Foreground = Brush.Parse(Colours.Soft) },
                 measured, DialogButtons(dialog, "Close")
             }
@@ -128,6 +200,7 @@ internal sealed partial class MainWindow
     private sealed class DjEventRuler : Control
     {
         internal DjMoment[] Items { get; set; } = [];
+        internal DjBar[] Ratings { get; set; } = [];
         internal Action<int>? Choose { get; set; }
         internal int Bars { get; set; }
         internal int Selected { get; set; } = -1;
@@ -137,8 +210,15 @@ internal sealed partial class MainWindow
             dc.FillRectangle(Brush.Parse("#0B1018"), new Rect(Bounds.Size));
             for (int i = 0; i <= Bars; i++)
                 dc.FillRectangle(Brushes.DimGray, new Rect((Bounds.Width - 1) * i / Bars, 0, 1, Bounds.Height));
+            foreach (var bar in Ratings)
+            {
+                double w = (Bounds.Width - 1) / Bars, h = 2 + bar.Score * 0.28;
+                var colour = bar.Score < 70 ? Brushes.IndianRed : bar.Score < 90 ? Brushes.Orange : Brushes.MediumSeaGreen;
+                dc.FillRectangle(colour, new Rect((bar.Number - 1) * w + 1, Bounds.Height - h, Math.Max(1, w - 2), h));
+            }
             foreach (var (index, item) in Items.Index())
             {
+                if (Ratings.Length != 0) break;
                 double x = 2 + item.Fraction * (Bounds.Width - 5);
                 if (item.Incoming > 0) dc.FillRectangle(Brushes.MediumSeaGreen, new Rect(x - 2, 4, 5, 12));
                 if (item.Outgoing > 0) dc.FillRectangle(Brushes.DeepSkyBlue, new Rect(x - 2, 20, 5, 12));

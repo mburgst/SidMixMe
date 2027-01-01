@@ -115,11 +115,4 @@ internal sealed class TempoCurveEdit(Clip original, int projectLimit)
         Anchor = left;
         Focus = left + pieces;
     }
-
-    internal void CopyTo(Clip target)
-    {
-        target.Tempo = Draft.Tempo.Copy();
-        if (target.FadeIn != null && Draft.FadeIn?.Tempo == null) target.FadeIn = target.FadeIn with { Tempo = null };
-        if (target.FadeOut != null && Draft.FadeOut?.Tempo == null) target.FadeOut = target.FadeOut with { Tempo = null };
-    }
 }

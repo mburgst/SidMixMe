@@ -24,6 +24,23 @@ internal static class LoudnessMeter
     internal struct Weight
     {
         private double _s1, _s2, _h1, _h2;
+        internal readonly void SaveState(BinaryWriter writer)
+        {
+            writer.Write(_s1);
+            writer.Write(_s2);
+            writer.Write(_h1);
+            writer.Write(_h2);
+        }
+
+        internal void LoadState(BinaryReader reader)
+        {
+            _s1 = reader.ReadDouble();
+            _s2 = reader.ReadDouble();
+            _h1 = reader.ReadDouble();
+            _h2 = reader.ReadDouble();
+            if (!double.IsFinite(_s1) || !double.IsFinite(_s2) || !double.IsFinite(_h1) || !double.IsFinite(_h2))
+                throw new InvalidDataException("Invalid K-weighting history.");
+        }
 
         public double Energy(double sample)
         {

@@ -33,6 +33,7 @@ internal static partial class GuiChecks
         _window.MouseUp(OnMap(0.35), MouseButton.Left);
         Check("dragging the navigator scrolls without modifying the project", timeline.OffsetX < after && document.Snapshot == initial);
         Picture("51-navigator");
+        NavigatorAudioChecks(nav, document);
         timeline.ZoomToFit();
         int count = document.Mix.Clips.Count;
         var last = document.Mix.Setlist[^1];
@@ -47,6 +48,7 @@ internal static partial class GuiChecks
         Check("the correct duplicate is revealed without appending another clip", document.Mix.Clips.Count == count &&
             document.Selected?.SourceId == last.Id && document.Snapshot == initial);
         document.Edit(() => last.MaxSeconds = 12);
+        Check("a changed arrangement invalidates the last navigator measurement", !nav.Measured);
         Check("a new per-tune limit shows up in the setlist", list.Items[^1] is SetlistRow { State: "Δ" });
         var reminder = _window.ConfirmTimelineExport();
         var warn = Dialog("Setlist changes");
@@ -131,6 +133,12 @@ internal static partial class GuiChecks
                     Inside(start, panel) && Inside(Part<Button>(panel, "IssueApply"), panel) &&
                     Part<ComboBox>(panel, "IssueTarget").ItemCount >= 2);
                 Picture("517-diagnosis", panel);
+                var local = Part<CheckBox>(panel, "IssueLocal");
+                Check("the passage option and test fit together at 960 x 600", local.IsChecked == true && Inside(local, panel));
+                Picture("518-local-gain", panel);
+                local.IsChecked = false;
+                Check("switching correction scope discards the previous trial",
+                    !Part<Button>(panel, "IssueApply").IsEnabled && !Part<Button>(panel, "IssueSuggestion").IsEnabled);
                 Activate(panel, "Cancel");
                 Check("cancelled correction leaves the project untouched", WaitFor(() => result.IsCompleted, 3) &&
                     result.Result is null && document.Snapshot == initial);

@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.18
+
+- See both neighbouring transition scores and the estimated duration while moving setlist entries. Preview the best slot and hear both handovers.
+- Keep a start, end or handover fixed when changing tempo. Preview gaps and overlaps and optionally move later tunes and their linked samples.
+- Keep a bass exchange, looped voice or incoming part when regenerating a DJ handover.
+- Find measured audio warnings in the navigator. Seek or loop a passage and see when a new measurement is needed.
+- Limit a gain correction to one passage with short ramps while keeping existing automation.
+- Review each DJ bar for competing voices and changes in activity. Soften individual clashes and compare by ear.
+- Hear the entry while the full mix is checked. Switch to each measured take as it becomes available.
+- Resume master measurements from compatible mixer and meter checkpoints across restarts.
+- Test smaller level changes first, in half-decibel steps. Check the warning and nearby audio for side effects.
+- Track buffer shortages separately for speakers and headphones. Slow down rendering and encoding as the playback buffer drains.
+
 ## 0.5.17
 
 - Review main handovers and samples together or separately. Jump to uncovered gaps and measure silence in the rendered mix.

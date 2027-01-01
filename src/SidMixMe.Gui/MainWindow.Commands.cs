@@ -41,6 +41,8 @@ internal sealed partial class MainWindow
         yield return new("Open studio draft…", "", "draft recovery open Entwurf", OpenStudioDraft, null);
         yield return new("Tempo overview…", "Ctrl+Shift+T", "bpm slower faster entry main exit Tempoübersicht", ShowTempoOverview, playable);
         yield return new("DJ overview", "", "navigator samples ducking Must Play DJ Übersicht", () => Navigator.Switch(NavigatorMode.DJ), playable);
+        yield return new("Audio Check · measure whole mix…", "", "navigator limiter silence audio analysis Pegel Stille", MeasureNavigator, playable);
+        yield return new("Playback events…", "", "buffer underrun audio dropout Puffer Aussetzer", () => ShowPlaybackEvents(this), null);
         yield return new("Quick Mix", "Ctrl+Alt+M", "quick preview sofort schnell", () => _ = MakeMix(quick: true), needList);
         yield return new("Mix studio…", "", "draft preview compare blind Zielzeit Entwurf Vorhören", () => _ = MakeMix(studio: true), needList);
         yield return new("Optimize mix", "", "analyse refine verbessern", () => _ = MakeMix(optimize: true), needList ?? playable);

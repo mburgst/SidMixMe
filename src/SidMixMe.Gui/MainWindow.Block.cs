@@ -97,6 +97,7 @@ internal sealed partial class MainWindow
             menu.Items.Add(item);
         }
         Add($"Edit {count} tunes…", EditBlock);
+        if (count < _document.Mix.Setlist.Count) Add("Preview move…", () => PreviewMove(MarkedIds()));
         Add("Move up", () => StepListed(-1));
         Add("Move down", () => StepListed(1));
         Add("Duplicate block", DuplicateListed);

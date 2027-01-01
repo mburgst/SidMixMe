@@ -20,6 +20,14 @@ internal sealed partial class MainWindow
         var choice = new ComboBox { Name = "IssueTarget", HorizontalAlignment = HorizontalAlignment.Stretch,
             ItemsSource = targets.Select(t => t.Label).ToArray(), SelectedIndex = targets.Length > 0 ? 0 : -1 };
         var test = new Button { Content = "Test selection", IsEnabled = targets.Length > 0, Name = "IssueTest" };
+        var local = new CheckBox { Content = "This passage only", IsChecked = true, Name = "IssueLocal" };
+        ToolTip.SetTip(local, "Apply a separate gain envelope with 100 ms ramps around this warning. Clear to adjust the entire source.");
+        var back = new Button { Content = "Previous", Name = "IssuePrevious" };
+        var next = new Button { Content = "Next", Name = "IssueNext" };
+        var where = new TextBlock { VerticalAlignment = VerticalAlignment.Center };
+        var parts = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, IsVisible = false,
+            Children = { back, where, next } };
+        int part = 0;
         var a = new Button { Content = "Original", IsEnabled = false };
         var minus = new Button { Content = "Without", IsEnabled = false };
         var b = new Button { Content = "Suggestion", IsEnabled = false, Name = "IssueSuggestion" };
@@ -32,6 +40,7 @@ internal sealed partial class MainWindow
         IssueTrial? trial = null;
         string time = TimelineView.Clock(issue.At, true);
         if (issue.Duration >= 0.001) time += " – " + TimelineView.Clock(issue.At + issue.Duration, true);
+        var scope = new TextBlock { FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) };
         dialog.Content = new StackPanel
         {
             Margin = new Thickness(14), Spacing = 8, Children =
@@ -39,19 +48,36 @@ internal sealed partial class MainWindow
                 new TextBlock { Text = $"{time}   ·   {issue.Description}", TextWrapping = TextWrapping.Wrap,
                     FontWeight = FontWeight.SemiBold },
                 new TextBlock { Text = "Compare a tune, insert or SID voice in the processed mix." },
-                choice, test, findings,
+                choice, new StackPanel { Orientation = Orientation.Horizontal, Spacing = 16, Children = { test, local } },
+                findings, parts,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8,
                     Children = { a, minus, b, stop, mono } },
                 hint,
-                new TextBlock { Text = "Applying changes the entire selected clip or voice and returns to the editor. Ctrl+Z undoes the change.",
-                    FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
+                scope,
                 DialogButtons(dialog, "Cancel", apply)
             }
         };
+        void Part(int selected)
+        {
+            if (trial == null) return;
+            loop.Dispose();
+            part = Math.Clamp(selected, 0, trial.Segments - 1);
+            var range = trial.Audition(part);
+            parts.IsVisible = trial.Segments > 1;
+            back.IsEnabled = part > 0;
+            next.IsEnabled = part + 1 < trial.Segments;
+            where.Text = $"{TimelineView.Clock(range.From, true)} – {TimelineView.Clock(range.To, true)}  ·  {part + 1}/{trial.Segments}";
+        }
+        back.Click += (_, _) => Part(part - 1);
+        next.Click += (_, _) => Part(part + 1);
         void Reset()
         {
             loop.Dispose();
             trial = null;
+            parts.IsVisible = false;
+            scope.Text = local.IsChecked == true
+                ? "Adds a local cut with 100 ms ramps. Existing automation stays in place. Undo with Ctrl+Z."
+                : "Changes the entire selected clip or voice. Recheck the full mix after applying. Undo with Ctrl+Z.";
             a.IsEnabled = minus.IsEnabled = b.IsEnabled = apply.IsEnabled = false;
             b.Content = "Suggestion";
             findings.Text = targets.Length == 0 ? "No active clips here. Check the timeline for a gap." :
@@ -68,38 +94,48 @@ internal sealed partial class MainWindow
         }
         Reset();
         choice.SelectionChanged += (_, _) => Reset();
+        local.IsCheckedChanged += (_, _) => Reset();
         test.Click += async (_, _) =>
         {
             if ((uint)choice.SelectedIndex >= targets.Length) return;
             var target = targets[choice.SelectedIndex];
             Reset();
-            test.IsEnabled = choice.IsEnabled = false;
-            findings.Text = "Checking original, muted and corrected audio…";
+            test.IsEnabled = choice.IsEnabled = local.IsEnabled = false;
+            findings.Text = "Checking original and muted audio…";
+            hint.Text = "Checking the full warning and nearby audio in 0.5 dB steps down to −24 dB.";
             try
             {
-                var result = await scan.Test(mix, issue, target, _document.Stems, token);
+                var progress = new Progress<double>(db =>
+                {
+                    if (!token.IsCancellationRequested && trial == null) findings.Text = $"Testing {db:0.0} dB…";
+                });
+                var result = await scan.Test(mix, issue, target, _document.Stems, token, local.IsChecked == true, progress);
                 if (token.IsCancellationRequested) return;
                 trial = result;
+                Part(0);
                 a.IsEnabled = minus.IsEnabled = b.IsEnabled = true;
                 b.Content = $"{result.AdjustmentDb} dB";
                 apply.IsEnabled = result.CanApply(mix);
-                findings.Text = result.Before <= 0 ? "This warning did not repeat in the short test window." :
+                findings.Text = result.Before <= 0 ? "This warning did not repeat in the test window." :
                     result.Without < result.Before ? "Muting this source reduced the warning. It may contribute to the problem." :
                     "Muting this source did not reduce the warning. Check other layers or voices.";
                 if (result.Improved)
-                    hint.Text = $"At {result.AdjustmentDb} dB the selected warning " +
-                        (result.After <= 0 ? "disappears in this passage." : "is less pronounced here.") +
-                        (apply.IsEnabled ? " Listen before applying." : " This source is locked.");
+                    hint.Text = (result.After <= 0
+                        ? $"Smallest safe cut that cleared the warning here  ·  {result.AdjustmentDb} dB"
+                        : $"Best partial improvement  ·  {result.AdjustmentDb} dB. The warning remains.") +
+                        (apply.IsEnabled ? "  Listen before applying." : "  This source is locked.");
                 else if (result.Before > 0)
-                    hint.Text += $" The {result.AdjustmentDb} dB trial did not improve this warning.";
+                    hint.Text = "No safe improvement found. Cuts that introduced or worsened other warnings were excluded.";
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { if (!token.IsCancellationRequested) findings.Text = ex.GetBaseException().Message; }
-            finally { if (!token.IsCancellationRequested) test.IsEnabled = choice.IsEnabled = true; }
+            finally { if (!token.IsCancellationRequested) test.IsEnabled = choice.IsEnabled = local.IsEnabled = true; }
         };
         void Hear(MixInspection? selected)
         {
-            if (selected != null && trial is { } result) loop.Hear(selected, result.Range.From, result.Range.To);
+            if (selected == null || trial == null) return;
+            var range = trial.Audition(part);
+            loop.Hear(selected, range.From, range.To, new ComparePoint(0, 0));
         }
         a.Click += (_, _) => Hear(trial?.Original);
         minus.Click += (_, _) => Hear(trial?.Muted);

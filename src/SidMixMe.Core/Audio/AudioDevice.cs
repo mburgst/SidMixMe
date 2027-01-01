@@ -14,8 +14,10 @@ internal interface IAudioDevice : IDisposable
     void Disconnect();
     int Queued { get; }
     int Underruns { get; }
+    OutputLoss Loss => new(Underruns, null);
     void Write(ReadOnlySpan<float> stereo);
-    // Enumeration uses an independent context, off the producer thread.
+    // Enumeration uses an independent context. Callers must treat returned
+    // snapshots as immutable. An unchanged scan may return the same array.
     AudioEndpoint[] Enumerate();
 }
 
@@ -48,6 +50,24 @@ internal sealed unsafe class AudioDevice : IAudioDevice
 
     public int Queued => _handle == 0 ? 0 : SidMixNative.sidmix_audio_queued(_handle);
     public int Underruns => _handle == 0 ? 0 : SidMixNative.sidmix_audio_underruns(_handle);
+    private bool _legacy;
+    public OutputLoss Loss
+    {
+        get
+        {
+            if (_handle == 0) return default;
+            if (!_legacy)
+            {
+                try
+                {
+                    ulong value = SidMixNative.sidmix_audio_starvation(_handle);
+                    return new((int)(value >> 32), (uint)value);
+                }
+                catch (EntryPointNotFoundException) { _legacy = true; }
+            }
+            return new(Underruns, null);
+        }
+    }
 
     public void Write(ReadOnlySpan<float> stereo)
     {
@@ -60,23 +80,48 @@ internal sealed unsafe class AudioDevice : IAudioDevice
                 throw new InvalidOperationException("Could not queue the complete audio block.");
     }
 
+    // A cue can also probe synchronously before opening. Give overlapping
+    // probes independent storage without making either wait for the other.
+    private DeviceScan? _scan;
+
     public AudioEndpoint[] Enumerate()
     {
-        for (int capacity = 16; ; )
+        var scan = Interlocked.Exchange(ref _scan, null) ?? new DeviceScan();
+        try { return scan.Read(); }
+        finally { Volatile.Write(ref _scan, scan); }
+    }
+
+    private sealed class DeviceScan
+    {
+        private NativeEndpoint[] _buffer = new NativeEndpoint[16];
+        private NativeEndpoint[] _previous = [];
+        private AudioEndpoint[] _list = [];
+
+        public AudioEndpoint[] Read()
         {
-            fixed (NativeEndpoint* devices = new NativeEndpoint[capacity])
+            while (true)
             {
-                int count = SidMixNative.sidmix_audio_devices(devices, capacity);
-                if (count > capacity)
+                fixed (NativeEndpoint* devices = _buffer)
                 {
-                    capacity = count;
-                    continue;
+                    int count = SidMixNative.sidmix_audio_devices(devices, _buffer.Length);
+                    if (count > _buffer.Length)
+                    {
+                        _buffer = new NativeEndpoint[count];
+                        continue;
+                    }
+                    // The bridge zero-initializes each endpoint. Decode only
+                    // changed snapshots and never mutate a published list.
+                    var current = _buffer.AsSpan(0, count);
+                    if (MemoryMarshal.AsBytes(current).SequenceEqual(MemoryMarshal.AsBytes(_previous.AsSpan())))
+                        return _list;
+
+                    var result = new AudioEndpoint[count];
+                    for (int i = 0; i < count; i++)
+                        result[i] = new(Marshal.PtrToStringUTF8((nint)devices[i].Id)!,
+                            Marshal.PtrToStringUTF8((nint)devices[i].Name)!, devices[i].IsDefault != 0);
+                    _previous = current.ToArray();
+                    return _list = result;
                 }
-                var result = new AudioEndpoint[count];
-                for (int i = 0; i < count; i++)
-                    result[i] = new(Marshal.PtrToStringUTF8((nint)devices[i].Id)!,
-                        Marshal.PtrToStringUTF8((nint)devices[i].Name)!, devices[i].IsDefault != 0);
-                return result;
             }
         }
     }

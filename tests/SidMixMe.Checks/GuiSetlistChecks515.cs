@@ -8,6 +8,23 @@ internal static partial class GuiChecks
     {
         int start = doc.History.Past;
         var ids = doc.Mix.Setlist.Select(c => c.Id).ToArray();
+        string snapshot = doc.Snapshot;
+        _window.PreviewMove([ids[2]], 1);
+        var move = Dialog("Preview move");
+        var slots = move.GetVisualDescendants().OfType<ListBox>().Single(b => b.Name == "MoveSlots");
+        Button Action(string title) => move.GetVisualDescendants().OfType<Button>().Single(b => Equals(b.Content, title));
+        Check("a middle insertion previews both neighbours without editing the timeline",
+            WaitFor(() => Action("Move").IsEnabled, 35) && slots.ItemCount == 3 && slots.SelectedIndex == 1 &&
+            Action("Hear entry").IsEnabled && Action("Hear exit").IsEnabled && doc.Snapshot == snapshot);
+        Check("the insertion scores and controls stay inside the compact dialog",
+            Inside(slots, move) && Inside(Action("Best position"), move) && Inside(Action("Cancel"), move));
+        Picture("518-move", move);
+        Activate(move, "Move");
+        Wait(0.1);
+        Check("apply moves the selected occurrence exactly once", doc.History.Past == start + 1 &&
+            doc.Mix.Setlist.Select(c => c.Id).SequenceEqual([ids[0], ids[2], ids[1]]));
+        doc.JumpHistory(start - doc.History.Past);
+        Check("a single undo restores the entire project before the move", doc.Snapshot == snapshot);
         _window.FindListed();
         var find = Dialog("Find in setlist");
         Activate(find, "Select matches");

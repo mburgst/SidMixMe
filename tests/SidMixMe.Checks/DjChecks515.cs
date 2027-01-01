@@ -53,6 +53,7 @@ internal static class DjChecks515
             b.LockTransition = true;
             check("DJ style respects a lock · " + style, Blend.Edit(mix, a, b, null, profile.Blend) == null);
         }
+        DjReviewChecks518.Run(check, profile, clips);
         var pair = clips[..2];
         var approved = new Mix { Clips = AutoMix.Plan(pair, profile, null, 2, default).Clips, Options = profile };
         var handover = Blend.Transitions(approved).Single();

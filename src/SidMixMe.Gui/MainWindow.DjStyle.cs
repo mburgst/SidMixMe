@@ -33,6 +33,7 @@ internal sealed partial class MainWindow
         var compare = new PreviewSwitch(session);
         var settings = _document.Options with { DjMix = true, MedianTempo = false };
         var current = pair.To.FadeIn?.Dj;
+        var held = DjHeldParts.From(pair.From, pair.To);
         var header = new TextBlock
         {
             Text = $"{pair.From.Title}  →  {pair.To.Title}    ·    {current?.Style ?? "No DJ style yet"}",
@@ -45,8 +46,12 @@ internal sealed partial class MainWindow
             Name = "DjStyle", ItemsSource = new[] { "Automatic" }.Concat(DjMix.Styles).ToArray(),
             SelectedIndex = 0, Width = 186
         };
-        var bass = new CheckBox { Content = "Swap bass", IsChecked = settings.SwapBass, Name = "DjSwap" };
+        var bass = new CheckBox { Content = "Swap bass", IsChecked = held?.Locks.Bass == true || settings.SwapBass, IsEnabled = held?.Locks.Bass != true, Name = "DjSwap" };
         var protect = new CheckBox { Content = "Lock this pair", Name = "DjProtect" };
+        var keep = new CheckBox { Content = "Keep part", Name = "DjKeep", IsEnabled = false };
+        var release = new Button { Content = "Release parts", Name = "DjRelease", IsEnabled = held != null };
+        ToolTip.SetTip(keep, "Keep the selected part on Regenerate. A voice includes its fader, entry and loop. Both bass voices and EQ move together.");
+        ToolTip.SetTip(release, "Release all parts. The current handover stays in place until you regenerate.");
         var regenerate = new Button { Content = "Regenerate" };
         var retry = new Button { Content = "Retry audio" };
         var project = new Button { Content = "Set project mode" };
@@ -87,7 +92,7 @@ internal sealed partial class MainWindow
         var grid = new StackPanel { Spacing = 7, Margin = new Thickness(14) };
         var proof = new TextBlock { Name = "DjProof", VerticalAlignment = VerticalAlignment.Center, Foreground = Brush.Parse(Colours.Accent) };
         grid.Children.Add(header);
-        grid.Children.Add(Row(new TextBlock { Text = "Project", VerticalAlignment = VerticalAlignment.Center }, mode, project, protect));
+        grid.Children.Add(Row(new TextBlock { Text = "Project", VerticalAlignment = VerticalAlignment.Center }, mode, project, protect, keep, release));
         grid.Children.Add(Row(style, bass, regenerate, retry, events, assess));
         grid.Children.Add(Row(prev, count, next, proof));
         grid.Children.Add(reason);
@@ -121,7 +126,14 @@ internal sealed partial class MainWindow
             try { await Update(attempt.Token); }
             catch (OperationCanceledException) when (attempt.IsCancellationRequested) { }
             catch (Exception ex) { if (!attempt.IsCancellationRequested) note.Text = ex.Message; }
-            finally { if (active == attempt) active = null; }
+            finally
+            {
+                if (active == attempt)
+                {
+                    active = null;
+                    release.IsEnabled = held != null;
+                }
+            }
         }
 
         async Task Update(CancellationToken cancel)
@@ -130,7 +142,7 @@ internal sealed partial class MainWindow
             choices.Clear();
             count.Text = proof.Text = reason.Text = details.Text = "";
             second.IsEnabled = use.IsEnabled = next.IsEnabled = prev.IsEnabled = false;
-            length.IsEnabled = mute.IsEnabled = reset.IsEnabled = voice.IsEnabled = check.IsEnabled = events.IsEnabled = assess.IsEnabled = false;
+            keep.IsEnabled = release.IsEnabled = length.IsEnabled = mute.IsEnabled = reset.IsEnabled = voice.IsEnabled = check.IsEnabled = events.IsEnabled = assess.IsEnabled = false;
             graph.Show(pair.From, pair.To, null);
             if (!Valid()) { note.Text = "The project changed. Reopen this editor."; return; }
             var options = Options();
@@ -138,11 +150,12 @@ internal sealed partial class MainWindow
             var blend = options.Blend with
             {
                 Style = forced, Tempo = pair.To.Speed == 1 ? MixTempo.Own : MixTempo.Kept, SwapBass = bass.IsChecked == true,
-                Bars = Math.Max(4, pair.To.FadeIn?.Automatic?.Bars ?? options.Bars), Preview = audio, Cancel = cancel
+                Bars = held?.Bars ?? Math.Max(4, pair.To.FadeIn?.Automatic?.Bars ?? options.Bars), Preview = audio, Cancel = cancel
             };
             var mix = new Mix { Clips = [.. source.Clips.Select(c => c.Copy())], Gain = source.Gain, Options = options };
             note.Text = "Scoring this handover…";
-            var ranked = await Task.Run(() => DjReview.Choices(mix, left, right, blend), cancel);
+            var locks = held;
+            var ranked = await Task.Run(() => DjReview.Choices(mix, left, right, blend, locks), cancel);
             if (cancel.IsCancellationRequested || !Valid()) return;
             choices = ranked;
             if (choices.Count == 0)
@@ -153,6 +166,7 @@ internal sealed partial class MainWindow
                     "Needs compatible measured phrases, a steady grid, room for four bars and free voice loops. Manual curves and protected notes stay intact.";
                 note.Text = pair.From.Analysis == null || pair.To.Analysis == null
                     ? "Missing analysis. Check the SID files and use Retry audio." : "Showing current transition.";
+                if (held != null) note.Text = "No compatible take with the kept parts. Choose another style or release the parts.";
                 return;
             }
             SelectTake(0);
@@ -175,21 +189,33 @@ internal sealed partial class MainWindow
             var to = TempoReading.At(draft.Right, draft.Entry.To);
             details.Text = $"{draft.Beats / 4} bars   ·   Out {TimelineView.Clock(draft.Exit.From, true)}   ·   In {TimelineView.Clock(draft.Entry.From, true)}" +
                 $"   ·   {choice.Tempo}   ·   {from.Current:0.#} → {to.Current:0.#} BPM";
+            // Retain the selected voice across regeneration and comparison,
+            // even if the new take adds or removes the bass swap row.
+            int previous = voice.SelectedIndex;
+            var focus = (uint)previous < parts.Count ? parts[previous] : default;
             parts.Clear();
             if (choice.BassAt != null) parts.Add(("Bass swap", false, -1));
             void AddVoices(Clip clip, bool incoming)
             {
                 foreach (var (i, track) in clip.Tracks.Index())
                     if (i % SidMixMe.Mixing.Clip.TracksPerChip != 3)
-                        parts.Add(($"{(incoming ? "In" : "Out")} · V{i - i / 4 + 1}{(track.Loop?.Dj == true && !incoming ? " · loop" : "")}", incoming, i));
+                    {
+                        int number = i - i / 4 + 1;
+                        string hint = incoming && number == choice.Guide ? " · lead" :
+                            track.Loop?.Dj == true && !incoming ? " · loop" : "";
+                        parts.Add(($"{(incoming ? "In" : "Out")} · V{number}{hint}", incoming, i));
+                    }
             }
             AddVoices(draft.Left, false);
             AddVoices(draft.Right, true);
             syncing = true;
             voice.ItemsSource = parts.Select(p => p.Title).ToArray();
-            voice.SelectedIndex = 0;
+            voice.SelectedIndex = focus.Title == null ? 0 : Math.Max(0,
+                parts.FindIndex(p => p.Incoming == focus.Incoming && p.Track == focus.Track));
             syncing = false;
-            note.Text = "Drag bass or loop handles to a beat. Shift snaps to bars. Green sets the loop length.";
+            note.Text = held == null
+                ? "Drag bass or loop handles to a beat. Shift snaps to bars. Green sets the loop length."
+                : "Kept parts stay on the same phrases during regeneration. Release parts to try new cues.";
             Edited();
         }
 
@@ -200,6 +226,9 @@ internal sealed partial class MainWindow
             graph.FocusTrack = incoming ? -2 : track;
             graph.InvalidateVisual();
             syncing = true;
+            keep.IsEnabled = true;
+            keep.IsChecked = draft.Held(incoming, track);
+            bass.IsEnabled = held?.Locks.Bass != true;
             mute.IsEnabled = track >= 0;
             mute.IsChecked = draft.Muted(incoming, track);
             length.IsEnabled = false;
@@ -214,9 +243,41 @@ internal sealed partial class MainWindow
                     length.SelectedIndex = Math.Clamp((int)Math.Round((draft.Position(loop.To) - draft.Position(loop.From)) * draft.Beats) - 1, 0, max - 1);
                 }
             }
-            reset.IsEnabled = track == -1 || length.IsEnabled || mute.IsChecked == true;
+            length.IsEnabled &= keep.IsChecked != true;
+            reset.IsEnabled = (track == -1 && keep.IsChecked != true) || length.IsEnabled || mute.IsChecked == true;
             syncing = false;
         }
+
+        // A part is kept from the selected version. Other finalists do not
+        // contain that edit, so retire them until scoring the new constraints.
+        void PartsChanged()
+        {
+            if (draft == null)
+            {
+                held = null;
+                bass.IsEnabled = true;
+                Refresh();
+                return;
+            }
+            held = DjHeldParts.From(draft.Left, draft.Right);
+            release.IsEnabled = held != null;
+            choices = [draft];
+            SelectTake(0);
+            note.Text = held == null ? "Parts released. Regenerate to compare new takes." :
+                "Regenerate to compare new takes with the kept parts. Apply saves your selections.";
+        }
+        keep.IsCheckedChanged += (_, _) =>
+        {
+            if (syncing || draft == null || voice.SelectedIndex < 0) return;
+            var part = parts[voice.SelectedIndex];
+            draft.Keep(part.Incoming, part.Track, keep.IsChecked == true);
+            PartsChanged();
+        };
+        release.Click += (_, _) =>
+        {
+            draft?.SetLocks(null);
+            PartsChanged();
+        };
 
         void Edited()
         {

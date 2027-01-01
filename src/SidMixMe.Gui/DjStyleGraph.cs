@@ -55,6 +55,7 @@ internal sealed class DjStyleGraph : Control
         }
         if (_drag == -2) return;
         Picked?.Invoke(_drag);
+        if (pair.Held(false, _drag)) { _drag = -2; e.Handled = true; return; }
         if (point.X >= X0 - 4)
         {
             e.Pointer.Capture(this);
@@ -121,6 +122,7 @@ internal sealed class DjStyleGraph : Control
         for (int i = 0; i <= Math.Min(64, bars); i++)
             dc.FillRectangle(Brushes.DimGray, new Rect(x + width * i / bars, 6, 1, 84));
         string swap = style.BassAt is double at ? $"Bass → bar {1 + at * bars:0.#}" : "Bass · no swap";
+        if (Alternative?.Held(false, -1) == true) swap += " · kept";
         Label(swap, 9);
         if (style.BassAt != null)
         {
@@ -147,7 +149,7 @@ internal sealed class DjStyleGraph : Control
             double y = VoiceY(row);
             bool muted = Alternative?.Muted(false, index) == true;
             if (muted) dc.FillRectangle(Violet, new Rect(0, y - 5, X0 - 3, 23));
-            Label($"V{index - index / 4 + 1} · {period * bars * 4 / (fade.To - fade.From):0.#} beats", y - 2);
+            Label($"V{index - index / 4 + 1} · {period * bars * 4 / (fade.To - fade.From):0.#} beats{(Alternative?.Held(false, index) == true ? " · kept" : "")}", y - 2);
             for (int n = 0; n < 128 && loop.From + period * n < loop.Until; n++)
             {
                 double begin = X(loop.From + period * n), end = X(Math.Min(loop.Until, loop.From + period * (n + 1)));

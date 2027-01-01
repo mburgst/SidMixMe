@@ -19,7 +19,7 @@ internal sealed partial class MainWindow
         int cap = _document.Options.MaxTempoPercent;
         var edit = new TempoCurveEdit(clip, cap);
         var dialog = PanelWindow("Tempo curve", 774);
-        var plot = new TempoCurveView(edit) { Name = "TempoPlot", Height = 172, ClipToBounds = true, Focusable = true };
+        var plot = new TempoCurveView(edit) { Name = "TempoPlot", Height = 155, ClipToBounds = true, Focusable = true };
         var shape = new ComboBox { Name = "TempoRamp", ItemsSource = new[] { "Linear", "Ease out", "S-curve" }, Width = 108, SelectedIndex = 0 };
         var draw = new Button { Content = "Draw ramp" };
         ToolTip.SetTip(draw, "Replace the points between the first and last selected points.");
@@ -53,15 +53,45 @@ internal sealed partial class MainWindow
         var compare = new PreviewSwitch(session);
         session.Status = s => status.Text = s;
 
-        // Only the edited clip needs a private copy. Preview and Apply use
-        // identical values, just like placing tempo points on the timeline.
+        var placement = new TempoPlacement(source, clip);
+        string[] anchors = placement.Handover is double mark
+            ? ["Start", "End", $"Handover · {TimelineView.Clock(mark, true)}"] : ["Start", "End"];
+        var hold = new ComboBox { Name = "HoldTime", ItemsSource = anchors, Width = 172, SelectedIndex = 0 };
+        var ripple = new CheckBox { Name = "ShiftLater", Content = "Move later tunes" };
+        ToolTip.SetTip(hold, "Keep this point at its project time. Handover holds the start of the outgoing fade or the end of the incoming fade.");
+        ToolTip.SetTip(ripple, "Keep the start fixed and move following tunes and their samples by the duration change.");
+        var extent = Text("", Colours.Soft);
+        extent.Name = "TempoPlacement";
+        extent.Width = 358;
+        var left = Text("");
+        var right = Text("");
+        left.Name = "TempoPrevious";
+        right.Name = "TempoNext";
+        left.Width = right.Width = 364;
+        static void Neighbour(TextBlock label, Clip? other, bool before, double? was, double? now)
+        {
+            static string Spacing(double? gap) => gap switch
+            {
+                > 0.0005 => $"Gap {gap:0.##}s",
+                < -0.0005 => $"Overlap {-gap:0.##}s",
+                _ => "Joined"
+            };
+            label.Foreground = Brush.Parse(now > 0.0005 ? Colours.Bad : Math.Abs((now - was) ?? 0) > 0.0005 ? Colours.Warning : Colours.Soft);
+            if (other == null) { label.Text = before ? "First tune" : "Last tune"; return; }
+            var bpm = TempoReading.At(other, before ? other.Out : other.In).Current;
+            string speed = bpm.HasValue ? $"{bpm:0.#} BPM" : "No grid";
+            label.Text = (before ? "← " : "→ ") + Spacing(now) + $"  ·  {speed}  ·  {other.Title}";
+            ToolTip.SetTip(label, $"{other.Title}  ·  {speed}\n{Spacing(was)} → {Spacing(now)}");
+        }
+        TempoPlacement.Plan Position() => placement.Prepare(edit.Draft, (TempoAnchor)hold.SelectedIndex, ripple.IsChecked == true);
+
         void Listen(bool edited)
         {
             if (!Valid()) { session.Stop(); status.Text = "Project changed. Reopen this editor."; return; }
-            var draft = new Mix { Clips = [.. source.Clips], Gain = source.Gain };
-            Clip target = clip.Copy();
-            edit.CopyTo(target);
-            draft.Clips[source.Clips.IndexOf(clip)] = target;
+            var plan = Position();
+            if (plan.Error != null) { session.Stop(); status.Text = plan.Error; return; }
+            var draft = placement.Preview(edit.Draft, plan);
+            var target = draft.Clips[source.Clips.IndexOf(clip)];
             double lo = edit.Selected ? edit.Points[edit.First].At : clip.In;
             double hi = edit.HasRange ? edit.Points[edit.Last].At : lo;
             PreviewSwitch.Region Region(Mix mix, Clip c)
@@ -84,7 +114,19 @@ internal sealed partial class MainWindow
         {
             plot.InvalidateVisual();
             bool changed = edit.Changed;
-            apply.IsEnabled = revert.IsEnabled = changed;
+            var plan = Position();
+            plot.HoldAt = hold.SelectedIndex == (int)TempoAnchor.Handover ? placement.Handover : null;
+            ripple.IsEnabled = placement.Next != null && hold.SelectedIndex == 0;
+            Neighbour(left, placement.Previous, true, placement.LeftGap, plan.LeftGap);
+            Neighbour(right, placement.Next, false, placement.RightGap, plan.RightGap);
+            extent.Text = plan.Error ?? $"{TimelineView.Clock(plan.Start, true)} – {TimelineView.Clock(plan.End, true)}" +
+                (plan.Shift != 0 ? $"  ·  later {plan.Shift:+0.00;-0.00}s" : "");
+            ToolTip.SetTip(extent, extent.Text);
+            extent.Foreground = Brush.Parse(plan.Error == null ? Colours.Accent : Colours.Bad);
+            revert.IsEnabled = changed;
+            apply.IsEnabled = changed && plan.Error == null;
+            a.IsEnabled = b.IsEnabled = plan.Error == null;
+            if (plan.Error != null && session.Active) session.Stop();
             reset.IsEnabled = remove.IsEnabled = edit.Selected;
             draw.IsEnabled = edit.HasRange;
             double? basis = Beats.Tempo(clip, edit.At);
@@ -107,6 +149,12 @@ internal sealed partial class MainWindow
             refresh.Start();
         }
         plot.Update = Update;
+        hold.SelectionChanged += (_, _) =>
+        {
+            if (hold.SelectedIndex != 0) ripple.IsChecked = false;
+            Update();
+        };
+        ripple.IsCheckedChanged += (_, _) => Update();
         full.IsCheckedChanged += (_, _) => plot.Fit(full.IsChecked == true);
         draw.Click += (_, _) => { edit.Ramp(shape.SelectedIndex); Update(); };
         reset.Click += (_, _) => { edit.Original(); Update(); };
@@ -129,9 +177,10 @@ internal sealed partial class MainWindow
         apply.Click += (_, _) =>
         {
             if (!Valid()) { status.Text = "Project changed. Reopen this editor."; return; }
-            if (!edit.Changed) return;
+            var plan = Position();
+            if (!edit.Changed || plan.Error != null) return;
             session.Stop();
-            _document.Edit(() => edit.CopyTo(clip), "Edit tempo curve");
+            _document.Edit(() => placement.Apply(edit.Draft, plan), "Edit tempo curve");
             applied = true;
             dialog.Close();
         };
@@ -141,7 +190,9 @@ internal sealed partial class MainWindow
             {
                 Text(clip.Title + "   ·   Original speed = 100%   ·   Arranged time"),
                 Text("Click or Insert to add. Shift-click to extend. Drag to move. Use arrows to select and adjust.", Colours.Soft),
+                Row(left, right),
                 plot, limit, detail,
+                Row(Text("Hold"), hold, ripple, extent),
                 Row(number, set, shape, draw, reset, remove, full),
                 Row(a, b, stop, compare.Controls),
                 status, DialogButtons(dialog, "Cancel", revert, apply)

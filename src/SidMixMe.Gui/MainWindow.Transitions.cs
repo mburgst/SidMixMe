@@ -222,6 +222,7 @@ internal sealed partial class MainWindow
                 var (report, _) = await MixExport.Check(copy, _document.Stems, (t, d) => progress.Report((t, d)), work.Token);
                 work.Token.ThrowIfCancellationRequested();
                 if (mix != _document.Mix || revision != _document.Revision) { status.Text = "Mix changed. Reopen Transitions."; return; }
+                Navigator.SetReport(report, null, revision);
                 silence = [.. report.Issues.Where(i => i.Kind == MasterProblem.Silence)
                     .Select(i => new TransitionEvent(i.At, null, null, i))];
                 mode.SelectedIndex = 3;

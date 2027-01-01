@@ -131,5 +131,65 @@ internal static class SetlistChecks515
         try { Mix.FromJson(mix.ToJson()); }
         catch (InvalidDataException) { duplicate = true; }
         check("ambiguous project list names are rejected case-insensitively", duplicate);
+        Placement(check);
+    }
+
+    private static void Placement(Action<string, bool> check)
+    {
+        static Clip Deck(string name, double start) => new()
+        {
+            File = name + ".sid", Title = name, Start = start, Bpm = 120, Length = 90, Out = 90
+        };
+        var first = Deck("First", 0);
+        first.Pinned = true;
+        var centre = Deck("Centre", 80);
+        var next = Deck("Next", 160);
+        var last = Deck("Last", 240);
+        var move = new SetlistPlacement([first, centre, next, last], new HashSet<string> { centre.Id, last.Id }, new());
+        check("insertion positions preserve the lifted order and avoid disturbing pins in the suggestion",
+            move.Slots.Length == 3 && move.Best > 0 && !move.Slots[0].Eligible && move.AtBoundary(3) == 2 &&
+            move.Order(2).Select(c => c.Id).SequenceEqual([first.Id, next.Id, centre.Id, last.Id]));
+        var between = move.Preview(1, default);
+        check("both outside handovers of the preview refer to the correct occurrences",
+            between.Entry?.SourceId == centre.Id && between.Exit?.SourceId == next.Id && between.Seconds > 0 &&
+            Math.Abs(between.Seconds - AutoMix.Estimate(move.Order(1), new()).Seconds) < 1e-6);
+        var many = Enumerable.Range(0, 1000).Select(i => Deck($"Row {i}", 0)).ToArray();
+        var positions = new SetlistPlacement(many, new HashSet<string> { many[800].Id }, new());
+        check("all 1000 insertion slots map to stable drop boundaries",
+            positions.Slots.Length == 1000 && positions.Slots.All(s => positions.AtBoundary(positions.Boundary(s.Index)) == s.Index));
+        centre.FadeOut = new(80, 90);
+        var snare = Deck("Sample", 100);
+        snare.Sample = new(centre.Id, 0, 20, 24) { Layer = true };
+        var kick = Deck("Insert", 180);
+        kick.Sample = new(next.Id, 0, 20, 24) { Layer = true };
+        var mix = new Mix { Clips = [first, centre, snare, next, kick, last] };
+        var draft = centre.Copy();
+        draft.Tempo.Add(0, 1.25);
+        var placement = new TempoPlacement(mix, centre);
+        var held = placement.Prepare(draft, TempoAnchor.Handover, true);
+        check("hold the outgoing fade start at the same project time",
+            held.Error == null && held.Shift == 0 && Math.Abs(held.Start + 80 / 1.25 - 160) < 1e-6);
+        var end = placement.Prepare(draft, TempoAnchor.End, false);
+        check("hold the end and expose a new gap before the edited tune",
+            end.Error == null && end.End == 170 && end.LeftGap == 8 && end.RightGap == -10);
+        var fixedStart = placement.Prepare(draft, TempoAnchor.Start, false);
+        check("keep other decks fixed by default and identify the gap",
+            fixedStart.Start == centre.Start && fixedStart.RightGap == 8);
+        var ripple = placement.Prepare(draft, TempoAnchor.Start, true);
+        var preview = placement.Preview(draft, ripple);
+        check("ripple is private, preserves overlap and carries both hosts' samples",
+            ripple.Error == null && ripple.RightGap == -10 && next.Start == 160 && snare.Start == 100 &&
+            preview.Clips.Select(c => c.Start).SequenceEqual([0d, 80, 96, 142, 162, 222]));
+        last.Locked = true;
+        check("a protected tail blocks ripple instead of compressing an overlap",
+            new TempoPlacement(mix, centre).Prepare(draft, TempoAnchor.Start, true).Error != null);
+        last.Locked = false;
+        snare.Locked = true;
+        check("a locked sample cannot move under an edited host",
+            new TempoPlacement(mix, centre).Prepare(draft, TempoAnchor.Start, false).Error != null);
+        snare.Locked = false;
+        placement.Apply(draft, ripple);
+        check("applying a ripple uses the private preview times and curves",
+            mix.ToJson() == preview.ToJson());
     }
 }

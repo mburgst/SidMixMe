@@ -46,10 +46,46 @@ public static partial class MixExport
 {
     internal sealed record Passage(Mix Mix, MixRange Range);
 
+    // The chosen entry can play with a short lead-in while the exact
+    // comparisons are running. Do not mix this preview into meter readings,
+    // the export, or reusable checkpoints. Include echo tails and ducking.
+    internal static Task<Player.PreviewSlice> ListenEarly(Passage passage, StemService stems,
+        CancellationToken token) => Task.Run(async () =>
+    {
+        var mix = passage.Mix;
+        var window = ExportWindow.Of(AutoMix.Duration(mix.Clips), passage.Range);
+        if (window.End - window.Start > Player.SampleRate * 12L)
+            throw new ArgumentOutOfRangeException(nameof(passage));
+        const int block = ExportWindow.Block;
+        long from = Math.Max(0, window.Start - Player.SampleRate) / block * block;
+        bool solo = mix.Clips.Any(c => c.Solo);
+        var nearby = Required(mix, passage.Range).Where(c => !c.Mute && (!solo || c.Solo)).ToArray();
+        var audible = nearby.Where(c => MixPlan.LastFrameExclusive(c) > from).ToHashSet();
+        var hosts = audible.Where(c => c.Sample == null).Select(c => c.Id).ToHashSet();
+        Clip[] needed = [.. nearby.Where(c => audible.Contains(c) || Ducks(c, hosts))];
+        var sounds = await stems.FinalSounds(needed, null, token).ConfigureAwait(false);
+        int next = 0;
+        var plan = MixPlan.Create(mix, c => next < needed.Length && c == needed[next]
+            ? sounds[next++] : new ClipSound(null, true, true, 1, null));
+        var renderer = new MixRenderer(Player.SampleRate);
+        var buffer = new float[block * 2];
+        var pcm = new float[2 * (int)(window.End - window.Start)];
+        for (long at = from; at < window.End; at += block)
+        {
+            token.ThrowIfCancellationRequested();
+            var span = window.Read(plan, renderer, buffer, at);
+            if (!span.IsEmpty) span.CopyTo(pcm.AsSpan((int)Math.Max(0, at - window.Start) * 2));
+        }
+        token.ThrowIfCancellationRequested();
+        return new Player.PreviewSlice(new(window.Start, window.End), plan, null, null, Captured: pcm);
+    }, token);
+
     internal static Task<MixInspection[]> InspectTogether(IReadOnlyList<Passage> variants, StemService stems,
-        Action<string, double>? progress, CancellationToken token) => Task.Run(async () =>
+        Action<string, double>? progress, CancellationToken token,
+        Action<int, MixInspection>? ready = null, int selected = 0) => Task.Run(async () =>
     {
         if (variants.Count == 0) return Array.Empty<MixInspection>();
+        if ((uint)selected >= variants.Count) throw new ArgumentOutOfRangeException(nameof(selected));
         var clips = variants.Select(t => Required(t.Mix, t.Range)).ToArray();
         var keys = new ExportReuse[variants.Count];
         Dictionary<string, string> sources = [];
@@ -87,12 +123,18 @@ public static partial class MixExport
         }
         ExportReuse.SharePrefix(keys, plans[0], before, p => progress?.Invoke("Preparing common audio", 0.30 + 0.30 * p), token);
         var results = new MixInspection[variants.Count];
-        for (int i = 0; i < results.Length; i++)
+        // Deliver the selected draft first, then the current take and the
+        // remaining alternatives. Keep result indexes stable for A/B switching.
+        for (int step = 0; step < results.Length; step++)
         {
+            int i = step == 0 ? selected : step <= selected ? step - 1 : step;
             token.ThrowIfCancellationRequested();
             var report = keys[i].Measure(plans[i], variants[i].Range,
-                p => progress?.Invoke($"Checking mix {i + 1} of {results.Length}", 0.60 + 0.40 * (i + p) / results.Length), token);
+                p => progress?.Invoke($"Checking mix {step + 1} of {results.Length}", 0.60 + 0.40 * (step + p) / results.Length), token);
+            token.ThrowIfCancellationRequested();
             results[i] = new(plans[i], report, keys[i]);
+            ready?.Invoke(i, results[i]);
+            token.ThrowIfCancellationRequested();
         }
         return results;
     }, token);

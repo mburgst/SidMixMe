@@ -88,6 +88,19 @@ internal static partial class GuiChecks
         Activate(editor, "Draw ramp");
         Wait(0.1);
         Picture("517-tempo-curve", editor);
+        var shift = editor.GetVisualDescendants().OfType<CheckBox>().Single(c => c.Name == "ShiftLater");
+        var hold = editor.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "HoldTime");
+        var next = editor.GetVisualDescendants().OfType<TextBlock>().Single(c => c.Name == "TempoNext");
+        var target = document.Mix.Decks.OrderBy(c => c.Start).Last();
+        double oldStart = target.Start, oldEnd = SidMixMe.Audio.MixPlan.EndOf(clip);
+        Check("edit shows the next tune's tempo and proposed spacing",
+            Inside(next, editor) && next.Text?.Contains("BPM") == true && Inside(shift, editor) && Inside(hold, editor));
+        hold.SelectedIndex = 1;
+        Check("a fixed end keeps later starts in place", !shift.IsEnabled);
+        hold.SelectedIndex = 0;
+        shift.IsChecked = true;
+        Wait(0.1);
+        Picture("518-tempo", editor);
         Check("graph edits stay in the draft", beforePlot == document.Snapshot);
         int history = document.History.Past;
         Activate(editor, "Apply");
@@ -95,6 +108,8 @@ internal static partial class GuiChecks
         Check("S curve commits the preview points in one edit", document.History.Past == history + 1 &&
             clip.Tempo.Points.Count >= 33 && list.SelectedIndex == 0 &&
             Math.Abs(clip.Tempo.At(clip.In + (clip.Out - clip.In) * 0.505) * clip.Speed - 0.98) < 0.02);
+        Check("tempo ripple preserves the next overlap on Apply",
+            Math.Abs(target.Start - oldStart - (SidMixMe.Audio.MixPlan.EndOf(clip) - oldEnd)) < 1e-6);
         var drawing = new TempoCurveEdit(clip, 10);
         drawing.Add(clip.In + 0.21 * (clip.Out - clip.In), 0.9, false);
         drawing.Add(clip.In + 0.27 * (clip.Out - clip.In), 1.1, true);

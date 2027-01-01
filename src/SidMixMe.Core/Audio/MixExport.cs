@@ -120,10 +120,20 @@ public static partial class MixExport
     internal static async Task<MasterReport?> Write(Mix mix, StemService stems, string path, AudioExportOptions options,
         Action<string, double>? progress, Action? wait, CancellationToken cancel, AudioExportJob? job = null)
     {
+        using var exporting = stems.Budget.Exporting();
+        long nextYield = 0;
         void Checkpoint()
         {
             cancel.ThrowIfCancellationRequested();
             wait?.Invoke();
+            int pressure = stems.Budget.Pressure;
+            if (pressure > 0 && Environment.TickCount64 >= nextYield)
+            {
+                // Yield occasionally even when an encoder is working from
+                // cached stems and bypasses the shared render workers.
+                nextYield = Environment.TickCount64 + 25;
+                Thread.Sleep(pressure == 2 ? 4 : 1);
+            }
         }
 
         Checkpoint();

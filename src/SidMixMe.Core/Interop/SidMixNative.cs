@@ -63,5 +63,8 @@ internal static unsafe partial class SidMixNative
     public static partial int sidmix_audio_underruns(nint audio);
 
     [LibraryImport(Library)]
+    public static partial ulong sidmix_audio_starvation(nint audio);
+
+    [LibraryImport(Library)]
     public static partial void sidmix_audio_close(nint audio);
 }

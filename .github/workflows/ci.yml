@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       benchmark:
-        description: Compare synthetic PCM and performance against 0.5.15 and 0.5.16
+        description: Compare synthetic PCM and performance against 0.5.16 and 0.5.17
         type: boolean
         default: false
 

@@ -7,7 +7,7 @@ using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
 
-internal enum NavigatorMode { Timeline, Tempo, Energy, Loudness, DJ }
+internal enum NavigatorMode { Timeline, Tempo, Energy, Loudness, DJ, AudioCheck }
 
 /// <summary>A whole-set view in the horizontal scroll track. Motion uses cached time ranges, never PCM.</summary>
 internal sealed partial class MixNavigator : Control
@@ -49,17 +49,25 @@ internal sealed partial class MixNavigator : Control
         var menu = new ContextMenu();
         foreach (var mode in Enum.GetValues<NavigatorMode>())
         {
-            var item = new MenuItem { Header = mode.ToString() };
-            item.Click += (_, _) => Switch(mode);
+            var item = new MenuItem { Header = mode == NavigatorMode.AudioCheck ? "Audio Check" : mode.ToString() };
+            item.Click += (_, _) =>
+            {
+                Switch(mode);
+                if (mode == NavigatorMode.AudioCheck && !Measured) RequestScan?.Invoke();
+            };
             menu.Items.Add(item);
         }
+        var scan = new MenuItem { Header = "Measure whole mix…" };
+        scan.Click += (_, _) => RequestScan?.Invoke();
+        menu.Items.Add(new Separator());
+        menu.Items.Add(scan);
         ContextMenu = menu;
     }
 
     internal void Switch(NavigatorMode mode)
     {
         _mode = mode;
-        Height = mode == NavigatorMode.DJ ? 32 : 17;
+        Height = mode is NavigatorMode.DJ or NavigatorMode.AudioCheck ? 32 : 17;
         _dj = null;
         _graphSize = default;
         InvalidateVisual();
@@ -125,8 +133,9 @@ internal sealed partial class MixNavigator : Control
             EnergyChart.DrawGoal(context, Bounds.Size, goal, _goalRange.Low, _goalRange.High);
     }
 
-    public void ShowMix(Mix mix, IReadOnlyList<TransitionInfo> transitions)
+    public void ShowMix(Mix mix, IReadOnlyList<TransitionInfo> transitions, long revision = 0)
     {
+        _revision = revision;
         _duration = AutoMix.Duration(mix.Clips);
         _mix = mix;
         _analysis = [.. mix.Clips.Select(clip => clip.Analysis)];
@@ -167,6 +176,7 @@ internal sealed partial class MixNavigator : Control
         int lanes = _hasThird ? 3 : 2;
         double height = (h - 3) / lanes - 1;
         if (_mode == NavigatorMode.DJ) DrawDj(context);
+        else if (_mode == NavigatorMode.AudioCheck) DrawAudio(context);
         else if (_mode != NavigatorMode.Timeline) Plot(context);
         else foreach (var b in _blocks)
         {
@@ -178,11 +188,15 @@ internal sealed partial class MixNavigator : Control
         double left = Math.Min(w - 3, X(_left)), right = Math.Max(left + 3, X(_left + _width));
         if (left > 0) context.FillRectangle(Shade, new Rect(0, 0, left, h));
         if (right < w) context.FillRectangle(Shade, new Rect(right, 0, w - right, h));
-        foreach (var marker in _markers)
-            context.FillRectangle(Colours.Tunes[Math.Abs(marker.Colour % Colours.Tunes.Length)].Title,
-                new Rect(Math.Clamp(X(marker.At) - 1, 0, w - 2), 0, 2, h - 4));
-        foreach (double warning in _warnings)
-            context.FillRectangle(Alert, new Rect(Math.Clamp(X(warning) - 2, 0, w - 4), h - 5, 4, 5));
+        if (_mode != NavigatorMode.AudioCheck)
+        {
+            foreach (var marker in _markers)
+                context.FillRectangle(Colours.Tunes[Math.Abs(marker.Colour % Colours.Tunes.Length)].Title,
+                    new Rect(Math.Clamp(X(marker.At) - 1, 0, w - 2), 0, 2, h - 4));
+            foreach (double warning in _warnings)
+                context.FillRectangle(Alert, new Rect(Math.Clamp(X(warning) - 2, 0, w - 4), h - 5, 4, 5));
+        }
+        else DrawCaption(context);
         context.DrawRectangle(null, Border, new Rect(left + 0.5, 0.5, right - left - 1, h - 1), 2, 2);
         context.FillRectangle(Brushes.White, new Rect(Math.Clamp(X(_position) - 1, 0, w - 2), 0, 2, h));
     }
@@ -191,6 +205,7 @@ internal sealed partial class MixNavigator : Control
     {
         if (_duration <= 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
         _pressed = true;
+        _doubleClick = e.ClickCount == 2;
         _moving = false;
         _down = e.GetPosition(this).X;
         double time = At(_down);
@@ -205,8 +220,9 @@ internal sealed partial class MixNavigator : Control
     {
         if (!_pressed)
         {
-            string hint = "Click to seek, drag to pan. Right-click for DJ, tempo, energy or loudness.";
-            if (_mode == NavigatorMode.DJ)
+            string hint = "Click to seek, drag to pan. Right-click for DJ, tempo, energy, loudness or Audio Check.";
+            if (_mode == NavigatorMode.AudioCheck) hint = AudioHint(e.GetPosition(this));
+            else if (_mode == NavigatorMode.DJ)
             {
                 var point = e.GetPosition(this);
                 var item = FindDj(point);
@@ -250,8 +266,11 @@ internal sealed partial class MixNavigator : Control
                 at = Math.Clamp(at, item.Start, item.End);
                 Chosen?.Invoke(item.Clip);
             }
+            var issue = _mode == NavigatorMode.AudioCheck ? FindIssue(point) : null;
+            if (issue != null) at = Math.Clamp(issue.At, 0, _duration);
             Pan(at - _width / 2);
-            JumpTo?.Invoke(at);
+            if (issue != null && _doubleClick) LoopIssue?.Invoke(issue);
+            else JumpTo?.Invoke(at);
         }
         e.Pointer.Capture(null);
         e.Handled = true;

@@ -129,34 +129,59 @@ internal static partial class DjMix
         return (best, parts);
     }
 
-    // Pull back upper voices only if an actual pulse survives until the
-    // downbeat. Rewrite just the generated segment, retaining the line after it.
+    // Breaks are anchored to the swap. A stop needs an answering attack,
+    // a solo needs an actual pitched figure. Only the pulse variants require
+    // continuous drums. Do not mask an accidental dropout as a planned stop.
     private static void BreakBeforeSwap(Deck a, Deck b, int drum, double beat, DjTrial trial)
     {
-        if (trial.Texture != DjTexture.Drop && trial.Style != Break) return;
-        double end = trial.Swap;
-        int length = trial.Style == Break ? 2 : 1;
-        double from = end - length * beat;
-        int pulse = a.Mask(drum, end - beat, beat) | a.Mask(a.Roles.Bass, end - beat, beat);
+        bool solo = trial.Texture == DjTexture.Solo, stop = trial.Texture == DjTexture.Stop;
+        int length = trial.Texture switch
+        {
+            DjTexture.Stop => 1,
+            DjTexture.Rebuild => 4,
+            DjTexture.Solo or DjTexture.Pulse => 2,
+            _ when trial.Style == Break => 2,
+            DjTexture.Drop => 1,
+            _ => 0
+        };
+        double end = trial.Swap, from = end - length * beat;
+        if (length == 0 || from < 2 * beat) return;
         int attack = b.Mask(b.Roles.Bass, end, beat) | b.Mask(b.Roles.Drums, end, beat);
-        if (pulse == 0 || attack == 0) return;
+        if (attack == 0) return;
+        if (stop && ((attack & 1) == 0 || a.Span * beat > 0.55 ||
+            b.Notes(b.Roles.Melody, end - 0.5 * beat) != 0 && b.Part(end) == b.Part(end - beat))) return;
+        if (solo)
+        {
+            var figure = b.Cell(b.Roles.Melody, from);
+            if (BitOperations.PopCount(figure.Notes) < 2 || figure.Hits < 3) return;
+        }
+        for (int j = 0; j < length; j++)
+        {
+            double at = from + j * beat;
+            if (solo && (b.Notes(b.Roles.Melody, at + beat / 2) == 0 ||
+                b.Gain(b.Roles.Melody, at + beat / 2) < 0.3)) return;
+            if (!stop && !solo && (a.Mask(drum, at, beat) | a.Mask(a.Roles.Bass, at, beat)) == 0) return;
+        }
         bool changed = false;
         foreach (var deck in new[] { a, b })
         {
             bool outgoing = deck.Clip == a.Clip;
-            var phrase = new Phrase(deck.From, deck.At(1), outgoing ? DjSide.Exit : DjSide.Entry);
+            var side = outgoing ? DjSide.Exit : DjSide.Entry;
+            var phrase = new Phrase(deck.From, deck.At(1), side);
             for (int i = 0; i < deck.Clip.Tracks.Count; i++)
             {
                 int v = Voice(i);
-                if (v == 0 || v == deck.Roles.Bass || v == (outgoing ? drum : deck.Roles.Drums) &&
-                    v != deck.Roles.Melody) continue;
+                if (solo && !outgoing && v == deck.Roles.Melody) continue;
+                if (!stop && !solo && (v == 0 || v == deck.Roles.Bass ||
+                    v == (outgoing ? drum : deck.Roles.Drums) && v != deck.Roles.Melody)) continue;
                 var curve = deck.Clip.Tracks[i].Volume;
-                double ramp = Math.Min(beat * 0.1, 0.02 / deck.Span);
+                double ramp = Math.Min(beat * 0.1, 0.018 / deck.Span);
                 double before = curve.At(deck.At(from - ramp)), after = curve.At(deck.At(end));
-                if (curve.At(deck.At((from + end) / 2)) <= 0.12) continue;
-                curve.Points.RemoveAll(p => p.Dj == (outgoing ? DjSide.Exit : DjSide.Entry) &&
-                    p.At >= deck.At(from - ramp) && p.At <= deck.At(end));
-                phrase.Line(curve, (from - ramp, before), (from, 0.06), (end - ramp, 0.06), (end, after));
+                if (!solo && !stop && !Enumerable.Range(0, length)
+                    .Any(k => curve.At(deck.At(from + (k + 0.5) * beat)) > 0.12)) continue;
+                curve.Points.RemoveAll(p => p.Dj == side && p.At >= deck.At(from - ramp) - 1e-8 &&
+                    p.At <= deck.At(end) + 1e-8);
+                phrase.Line(curve, (from - ramp, before), (from, 0), (end - ramp, 0), (end, after));
                 changed = true;
             }
         }

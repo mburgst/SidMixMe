@@ -417,6 +417,7 @@ internal sealed partial class MainWindow
         Item(menu, "Find in setlist…", FindListed);
         Item(menu, "Manage setlists…", ManageSetlists);
         Item(menu, "Find bridge before…", () => FindBridge(clip), index > 0);
+        Item(menu, "Preview move…", () => PreviewMove([clip.Id]), _document.Mix.Setlist.Count > 1);
         Item(menu, "Replace tune…", () => FindBridge(clip, replace: true), _document.Mix.Setlist.Count > 1);
         Item(menu, "Play time and position…", () => EditListed(clip));
         Item(menu, "Must Play…", () => ShowHighlights(clip));
@@ -514,7 +515,7 @@ internal sealed partial class MainWindow
         List<SetlistRow> rows = [.. setlist.Select((c, i) => new SetlistRow(c.Id, $"{i + 1}{(c.Pinned ? " •" : "")}", (c.HasHighlights ? "★ " : "") + c.Title,
             string.Join("  ", new[] { c.Bpm is double bpm ? $"{(_document.IsProvisional(c) ? "≈" : "")}{bpm:F0} BPM" : _document.IsAnalysing(c) && !_document.HasQuickResult(c) ? "…" : "no beat", c.Key,
                 c.MaxSeconds switch { null => TimelineView.Clock(c.Length, false), 0 => "Whole", int n => $"≤{TimelineView.Clock(n, false)}" } }.OfType<string>()),
-            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{(c.HasHighlights ? $"Must Play · {c.MustPlay!.Length} ranges\n" : "")}{Link(c).Explain}\n{Reason(i)}\n{TempoPolicy(c)}{(c.Pinned ? "Pinned for Best order. " : "")}F2 to edit, F3 to find a bridge before this tune.\n{c.File}",
+            $"{c.Title}, {c.Author}{(c.Song > 1 ? $", song {c.Song}" : "")}\n{(c.HasHighlights ? $"Must Play · {c.MustPlay!.Length} ranges\n" : "")}{Link(c).Explain}\n{Reason(i)}\n{TempoPolicy(c)}{(c.Pinned ? "Pinned for Best order. " : "")}Drag to move. Shift-drop to preview both handovers. F2 to edit, F3 to find a bridge.\n{c.File}",
             RatingColours[Rating(i)], built ? Link(c).Status : "",
             RatingColours[Link(c).Pending ? 3 : Link(c).Warning is not null ? 2 : 4], Link(c).Locked))];
         if (SetlistBox.ItemsSource is not List<SetlistRow> old || !old.SequenceEqual(rows))
@@ -569,15 +570,16 @@ internal sealed partial class MainWindow
         // after the last row merely because containers are still unmeasured.
         SetlistBox.UpdateLayout();
         double y = e.GetPosition(SetlistBox).Y;
-        int place = count;
-        for (int i = 0; i < count; i++)
+        int place = count, last = -1;
+        foreach (var row in SetlistBox.GetRealizedContainers())
         {
-            if (SetlistBox.ContainerFromIndex(i) is not { } row || Avalonia.VisualExtensions.TranslatePoint(row, new Avalonia.Point(0, row.Bounds.Height / 2), SetlistBox) is not { } middle || y >= middle.Y)
+            int i = SetlistBox.IndexFromContainer(row);
+            if (i < 0 || Avalonia.VisualExtensions.TranslatePoint(row, new Avalonia.Point(0, row.Bounds.Height / 2), SetlistBox) is not { } middle)
                 continue;
-            place = i;
-            break;
+            last = Math.Max(last, i);
+            if (y < middle.Y) place = Math.Min(place, i);
         }
-        return place;
+        return place == count && last >= 0 ? last + 1 : place;
     }
 
     internal async Task MakeMix(bool sort = false, bool quick = false, bool optimize = false, bool warningsOnly = false, bool studio = false)

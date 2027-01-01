@@ -37,4 +37,6 @@ SIDMIX_API int32_t sidmix_audio_write(SidMixAudio audio, const float* stereo, in
 SIDMIX_API int32_t sidmix_audio_queued(SidMixAudio audio);
 /// How often the device found too little in the buffer.
 SIDMIX_API int32_t sidmix_audio_underruns(SidMixAudio audio);
+/// High 32 bits: underrun count. Low 32 bits: missing frames modulo 2^32.
+SIDMIX_API uint64_t sidmix_audio_starvation(SidMixAudio audio);
 SIDMIX_API void sidmix_audio_close(SidMixAudio audio);

@@ -17,6 +17,7 @@ internal sealed class TempoCurveView(TempoCurveEdit edit) : Control
     private Point _origin;
     private CurvePoint[]? _before;
     private int _collapse = -1;
+    internal double? HoldAt { get; set; }
     private bool _full;
     internal Action? Update;
     private double _low = 0.75, _high = 1.25;
@@ -71,6 +72,8 @@ internal sealed class TempoCurveView(TempoCurveEdit edit) : Control
             Label(x - 15, bottom + 7, TimelineView.Clock(clip.In + (clip.Out - clip.In) * i / 5, true));
         }
         dc.DrawLine(Base, new(left, Y(1)), new(right, Y(1)));
+        if (HoldAt is double atHold)
+            dc.DrawLine(new Pen(Glide, 2, DashStyle.Dash), new(X(atHold), top), new(X(atHold), bottom));
         Point previous = Position(clip.In, clip.Tempo.At(clip.In) * edit.Scale);
         double prevAt = clip.In;
         void Line(double at, double factor)

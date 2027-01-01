@@ -21,7 +21,7 @@ internal sealed class DjAuditionCache(string? folder = null, string engine = "")
     private const string Filename = "dj-scores.bin";
     // The slot includes a digest of the engine, analysis revision, key and
     // value. Collisions, concurrent writes and torn records are cache misses.
-    internal const int Revision = 3;
+    internal const int Revision = 5;
     private const int SlotBytes = 48; // 65,536 scores with original render duration, bounded to 3 MiB
     internal static long Bytes => File.Exists(Path.Combine(AppFolders.Cache, Filename))
         ? new FileInfo(Path.Combine(AppFolders.Cache, Filename)).Length : 0;

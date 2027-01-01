@@ -1,5 +1,6 @@
 using SidMixMe.Audio;
 using SidMixMe.Mixing;
+using SidMixMe.Sid;
 
 internal static class MonitorChecks516
 {
@@ -46,6 +47,45 @@ internal static class MonitorChecks516
                 test.Proposal.Capture(test.Range, default).Captured!.SequenceEqual(heard.Capture(test.Range, default).Captured!));
             revised.Clips[^1].Locked = true;
             check("locked inserts refuse level corrections", !test.CanApply(revised));
+
+            var patch = await result.Test(context, limiter, target, stems, default, local: true);
+            Console.WriteLine($"Local gain search {patch.Attempts} trials · {patch.AdjustmentDb} dB · reduction {patch.Before:F1} → {patch.After:F1}");
+            check("local diagnosis chooses a safe half-dB step and leaves the input unchanged",
+                patch.Local && patch.CanApply(context) && patch.AdjustmentDb < 0 && patch.AdjustmentDb * 2 % 1 == 0 &&
+                (patch.After > 0 || patch.Attempts == -2 * patch.AdjustmentDb) && context.ToJson() == snapshot);
+            if (patch.CanApply(context))
+            {
+                var copy = Mix.FromJson(snapshot);
+                patch.Apply(copy);
+                copy = Mix.FromJson(copy.ToJson());
+                var insert = copy.Clips[^1];
+                var updated = await MixExport.Inspect(copy, stems, null, default, patch.Range);
+                check("local ramp survives save/reload and preserves automation, ducking and the exact audition",
+                    insert.LevelCuts is { Length: 1 } && insert.Gain == layer.Gain && insert.Volume.Points.SequenceEqual(layer.Volume.Points) &&
+                    updated.Plan.Clips[0].Tracks[0].Settings.Volume.At(0.5) < 1e-6 &&
+                    patch.Proposal.Capture(patch.Range, default).Captured!.SequenceEqual(updated.Capture(patch.Range, default).Captured!));
+                if (patch.After == 0 && patch.AdjustmentDb < -0.5)
+                {
+                    var previous = Mix.FromJson(snapshot);
+                    target.Change(previous, Math.Pow(10, (patch.AdjustmentDb + 0.5) / 20), patch.Cut);
+                    var prior = await MixExport.Inspect(previous, stems, null, default, patch.Range);
+                    check("the next smaller level correction still limits or creates a new problem",
+                        prior.Report.Issues.Any(i => i.Kind == MasterProblem.Limiter) ||
+                        !MixInspection.NoNewWarnings(patch.Original.Report, prior.Report));
+                }
+            }
+            var extended = patch with { Range = new(0, 40.1) };
+            check("a long diagnosis offers bounded loops through the last second of its warning",
+                extended.Audition(0).To == 12 && extended.Audition(extended.Segments - 1).To == 40.1);
+            var newPeak = new MasterIssue(0.2, "New click") { Kind = MasterProblem.Click };
+            check("a new neighbouring issue blocks a proposed cut", !MixInspection.NoNewWarnings(patch.Original.Report,
+                patch.Original.Report with { Issues = [.. patch.Original.Report.Issues, newPeak] }));
+            var testVoice = host.Copy();
+            testVoice.LevelCuts = [new(0, 0.1, 0.2, 0.6, 0.7, 0.5)];
+            check("a voice cut is smooth, bounded and keeps other voices at the same level",
+                testVoice.CutFactor(0, 0) == 1 && testVoice.CutFactor(0, 0.15) is > 0.74 and < 0.76 &&
+                testVoice.CutFactor(0, 0.3) == 0.5 && testVoice.CutFactor(0, 0.65) is > 0.74 and < 0.76 &&
+                testVoice.CutFactor(0, 0.8) == 1 && testVoice.CutFactor(1, 0.3) == 1);
         }
         CheckReuse(check, pair.Plan, stems);
 
@@ -79,6 +119,7 @@ internal static class MonitorChecks516
         }
         var sources = new Dictionary<string, string> { [main.Clip.File] = "test-audio-517" };
         MixPlan Make() => MixPlan.Create(mix, _ => new ClipSound(main.Sound, true, true, 1, null));
+        MixerPointCache.Clear(scansOnly: true);
         var first = Make();
         MasterCheck.Measure(first, null, default, null, new ExportReuse(stems, first, sources));
         mix.Clips[^2].Bass.Gain = 1.3;
@@ -96,6 +137,38 @@ internal static class MonitorChecks516
         check("a local EQ and gain edit skips at least 70% of the full master render with identical results",
             fraction >= 0.70 && actual.Lufs == full.Lufs && actual.TruePeakDb == full.TruePeakDb &&
             actual.ReductionDb == full.ReductionDb && actual.Issues.SequenceEqual(full.Issues));
+        using var restarted = new StemService(C64Roms.None, Player.SampleRate);
+        var disk = new ExportReuse(restarted, updated, sources);
+        timer.Restart();
+        var resumed = MasterCheck.Measure(updated, null, default, null, disk);
+        double afterRestart = disk.ReusedFrames / (updated.Length * Player.SampleRate);
+        Console.WriteLine($"Master restart 100 clips skipped {afterRestart:P1} frames · {timer.Elapsed.TotalMilliseconds:F1} ms");
+        check("a new service restores at least 90% of a late edit with exactly the same metering and warnings",
+            afterRestart >= 0.90 && resumed.Lufs == full.Lufs && resumed.TruePeakDb == full.TruePeakDb &&
+            resumed.ReductionDb == full.ReductionDb && resumed.Issues.SequenceEqual(full.Issues));
+        var changedSource = new Dictionary<string, string> { [main.Clip.File] = "different-bytes" };
+        var switched = new ExportReuse(restarted, updated, changedSource);
+        var position = new MixRenderer(Player.SampleRate);
+        var detector = new MasterCheck();
+        check("a changed SID invalidates the persisted meter state even if the filename is unchanged",
+            switched.ResumeScan((long)(updated.Length * Player.SampleRate), ref position, ref detector) == 0);
+        string[] files = Directory.GetFiles(MixerPointCache.Folder, "*.scanpt");
+        foreach (var file in files)
+        {
+            using var stream = File.Open(file, FileMode.Open, FileAccess.ReadWrite);
+            int digest = stream.ReadByte();
+            stream.Position = 0;
+            stream.WriteByte((byte)(digest ^ 1));
+        }
+        using var damaged = new StemService(C64Roms.None, Player.SampleRate);
+        var fallback = new ExportReuse(damaged, updated, sources);
+        var retry = MasterCheck.Measure(updated, null, default, null, fallback);
+        check("corrupt meter checkpoints fall back to a clean full measurement",
+            files.Length > 0 && fallback.ReusedFrames == 0 && retry.Lufs == full.Lufs &&
+            retry.TruePeakDb == full.TruePeakDb && retry.Issues.SequenceEqual(full.Issues));
+        ExportReuse.Clear(damaged, levels: false);
+        check("clearing checkpoints removes the persisted meter data",
+            Directory.GetFiles(MixerPointCache.Folder, "*.scanpt").Length == 0);
         mix.Clips[0].Gain *= 0.75;
         var changed = Make();
         var fresh = new ExportReuse(stems, changed, sources);
@@ -129,6 +202,22 @@ internal static class MonitorChecks516
         var mono = Signal(false);
         var stereo = Signal(true);
         var report = Check(stereo);
+        const int boundary = 23457;
+        var originalMeter = new MasterCheck();
+        originalMeter.Add(stereo.AsSpan(0, 2 * boundary), 0.6f);
+        using var buffer = new MemoryStream();
+        using var writer = new BinaryWriter(buffer);
+        originalMeter.SaveState(writer);
+        buffer.Position = 0;
+        using var reader = new BinaryReader(buffer);
+        var reloaded = MasterCheck.LoadState(reader, boundary);
+        originalMeter.Add(stereo.AsSpan(2 * boundary), 0.45f);
+        reloaded.Add(stereo.AsSpan(2 * boundary), 0.45f);
+        var direct = originalMeter.Finish();
+        var restored = reloaded.Finish();
+        check("restoring mid-window preserves the active stereo, bass and limiter warnings and partial energy",
+            restored.Issues.Count >= 3 && restored.Issues.SequenceEqual(direct.Issues) && direct.Lufs == restored.Lufs &&
+            direct.ReductionDb == restored.ReductionDb && direct.TruePeakDb == restored.TruePeakDb);
         check("centred bass is safe and inverted bass is located within 50 ms across uneven blocks",
             Check(mono).Issues.Count == 0 && report.Issues.Any(i => i.Message.StartsWith("Phase") && Math.Abs(i.At - 0.25) < 0.05)
             && report.Issues.Any(i => i.Message.StartsWith("Bass cancellation") && Math.Abs(i.At - 0.25) < 0.05));

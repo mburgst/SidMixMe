@@ -183,6 +183,8 @@ internal sealed partial class MainWindow : Window
         WireSlider(MasterSlider, 1, value => _document.Mix.Gain = value);
         RangeButton.Click += (_, _) => ShowRanges();
         Navigator.ScrollTo += seconds => Timeline.OffsetX = seconds;
+        Navigator.RequestScan += MeasureNavigator;
+        Navigator.LoopIssue += LoopMeasuredIssue;
         Navigator.JumpTo += seconds => { Seek(seconds); Timeline.Focus(); };
         Navigator.Chosen += clip =>
         {
@@ -955,12 +957,13 @@ internal sealed partial class MainWindow : Window
                 case SetlistRow row:
                     var ids = start.Selected.Contains(row.Id) ? start.Selected : [row.Id];
                     data.Add(DataTransferItem.Create(SetlistFormat, System.Text.Json.JsonSerializer.Serialize(ids)));
+                    _moving = Positions(ids);
                     break;
                 default: return;
             }
             _dragStart = null;
             try { await StartDrag(start.Press, data); }
-            finally { _draggedTunes = null; Timeline.ShowDrop(null); }
+            finally { _draggedTunes = null; _moving = null; HidePositions(); Timeline.ShowDrop(null); }
         }, RoutingStrategies.Tunnel);
     }
 
@@ -978,8 +981,10 @@ internal sealed partial class MainWindow : Window
                 e.DataTransfer.Contains(DataFormat.File) || (over || OverSetlist(e)) && (e.DataTransfer.Contains(TuneFormat) || e.DataTransfer.Contains(SetlistFormat));
             e.DragEffects = takes ? DragDropEffects.Copy : DragDropEffects.None;
             Timeline.ShowDrop(takes && over ? at : null, sample);
+            if (_moving != null && OverSetlist(e)) ShowPositions(_moving, SetlistPlace(e));
+            else HidePositions();
         });
-        AddHandler(DragDrop.DragLeaveEvent, (_, _) => Timeline.ShowDrop(null));
+        AddHandler(DragDrop.DragLeaveEvent, (_, _) => { HidePositions(); Timeline.ShowDrop(null); });
         AddHandler(DragDrop.DropEvent, async (_, e) =>
         {
             Point at = e.GetPosition(Timeline);
@@ -1002,12 +1007,18 @@ internal sealed partial class MainWindow : Window
             }
             if (e.DataTransfer.TryGetValue(SetlistFormat) is { } payload)
             {
+                HidePositions();
                 string[]? ids;
                 try { ids = System.Text.Json.JsonSerializer.Deserialize<string[]>(payload); }
                 catch (System.Text.Json.JsonException) { return; }
                 if (ids is not { Length: > 0 }) return;
                 if (over) PutBlockOnTimeline(ids, start, lane);
-                else if (OverSetlist(e)) DropBlock(ids, SetlistPlace(e));
+                else if (OverSetlist(e))
+                {
+                    int boundary = SetlistPlace(e);
+                    if (e.KeyModifiers.HasFlag(KeyModifiers.Shift)) PreviewMove(ids, boundary);
+                    else DropBlock(ids, boundary);
+                }
                 return;
             }
             int place = SetlistPlace(e);

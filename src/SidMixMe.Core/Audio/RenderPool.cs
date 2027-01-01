@@ -7,7 +7,32 @@ internal sealed class RenderBudget
 {
     private volatile RenderProfile _profile = RenderProfile.Balanced;
     private volatile bool _playing, _pressure;
-    internal int Active; // protected by RenderPool's lock
+    internal volatile int Active, Analysing; // one writer at a time under RenderPool's lock
+    private volatile Player? _main, _cue;
+    private int _exports;
+    internal long Revision;
+    internal int Exports => Volatile.Read(ref _exports);
+    internal int Pressure => Math.Max(_main?.Pressure ?? 0, _cue?.Pressure ?? 0);
+
+    // Poll the producers directly from the pool. A busy GUI must not delay
+    // the response to a draining ring on either device.
+    internal void Follow(Player main, Player? cue)
+    {
+        main.Budget = this;
+        if (cue != null) cue.Budget = this;
+        _main = main;
+        _cue = cue;
+    }
+
+    private sealed class ExportWork(RenderBudget budget) : IDisposable
+    {
+        public void Dispose() => Interlocked.Decrement(ref budget._exports);
+    }
+    internal IDisposable Exporting()
+    {
+        Interlocked.Increment(ref _exports);
+        return new ExportWork(this);
+    }
 
     public RenderProfile Profile
     {
@@ -16,8 +41,16 @@ internal sealed class RenderBudget
     }
 
     public void Observe(bool playing, bool pressure) => (_playing, _pressure) = (playing, pressure);
-    internal bool Playing => _playing;
-    public int Limit => Workers(Profile, Environment.ProcessorCount, _playing, _pressure);
+    private static bool ActiveOutput(Player? output) => output != null && (output.IsPlaying || output.IsAuditioning);
+    internal bool Playing => _playing || ActiveOutput(_main) || ActiveOutput(_cue);
+    public int Limit
+    {
+        get
+        {
+            int pressure = Pressure;
+            return pressure >= 2 ? 1 : Workers(Profile, Environment.ProcessorCount, Playing, _pressure || pressure != 0);
+        }
+    }
 
     internal static int Workers(RenderProfile profile, int cores, bool playing, bool pressure)
     {
@@ -101,6 +134,7 @@ internal static class RenderPool
             if (budget.Active < budget.Limit && (!playbackOnly || !work.Batch.Analysis && budget.Playing))
             {
                 budget.Active++;
+                if (work.Batch.Analysis) budget.Analysing++;
                 _busy++;
                 return true;
             }
@@ -126,6 +160,7 @@ internal static class RenderPool
             {
                 _busy--;
                 batch.Budget.Active--;
+                if (batch.Analysis) batch.Budget.Analysing--;
                 batch.Error ??= error;
                 if (more && batch.Error is null) Queue.Enqueue(work);
                 else batch.Remaining--;

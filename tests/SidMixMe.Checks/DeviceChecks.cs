@@ -4,7 +4,7 @@ using SidMixMe.Sid;
 
 /// <summary>Drive the real player and preview decoder, consuming exact frame
 /// counts independently of the host's sound card and scheduler.</summary>
-internal static class DeviceChecks
+internal static partial class DeviceChecks
 {
     public static void Run(Action<string, bool> check, MixPlan plan)
     {
@@ -31,7 +31,9 @@ internal static class DeviceChecks
                 Wait(() => player.Clock.Frame == startupLead) && burst.Starts == 1);
         }
 
+        BackgroundDiscovery(check, plan);
         AdaptiveLead(check, plan);
+        PlaybackUnderLoad(check, plan);
         Headphones(check, plan);
         ScheduledComparison(check, plan);
         foreach (string mode in new[] { "mix", "loop", "preview" })
@@ -177,6 +179,47 @@ internal static class DeviceChecks
         }
     }
 
+    private static void BackgroundDiscovery(Action<string, bool> check, MixPlan plan)
+    {
+        using var scanning = new ManualResetEventSlim();
+        using var release = new ManualResetEventSlim();
+        int calls = 0;
+        var device = new SimulatedDevice
+        {
+            Available = true,
+            OnScan = () =>
+            {
+                if (Interlocked.Increment(ref calls) != 1) return;
+                scanning.Set();
+                release.Wait();
+            }
+        };
+        using var player = new Player(device, milliseconds: () => 0) { Plan = plan };
+        const int lead = Player.SampleRate * 100 / 1000;
+        player.PlayLoop(0, 1);
+        try
+        {
+            bool ready = scanning.Wait(TimeSpan.FromSeconds(5)) && Wait(() => device.Starts == 1);
+            var first = player.Clock;
+            // Keep the scanner stalled across several complete refills.
+            for (int i = 1; ready && i <= 4; i++)
+            {
+                player.RefreshDevices();
+                device.Read(lead);
+                ready = Wait(() => player.Clock.Frame == i * lead && device.Queued >= lead);
+            }
+            var last = player.Clock;
+            check("blocked discovery leaves clock and 100 ms refills independent",
+                ready && Volatile.Read(ref calls) == 1 && first.Started > 0 && first.Started == last.Started &&
+                last.FirstFrame == 0 && last.At >= first.At && last.Frame == 4 * lead &&
+                player.BufferMilliseconds == 100 && !player.AutomaticBuffer && device.Queued < lead + 512 &&
+                device.Underruns == 0 && device.Starts == 1 && player.Reopened == 0);
+        }
+        finally { release.Set(); }
+        check("refreshes during a blocked scan coalesce into one follow-up",
+            Wait(() => Volatile.Read(ref calls) == 2 && player.Devices?.Count == 1));
+    }
+
     private static void AdaptiveLead(Action<string, bool> check, MixPlan plan)
     {
         var history = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
@@ -311,6 +354,20 @@ internal static class DeviceChecks
             Wait(() => Volatile.Read(ref failure)?.Contains("Cannot open") == true) && !cue.WaitingForOutput &&
             !cue.IsLooping && usb.Queued == 0 && main.IsPlaying && speakers.Starts == 1);
         check("a default output cannot also be selected as headphones", Player.MonitorProblem("", "usb", usb.Enumerate()) is not null);
+
+        usb.Available = true;
+        usb.OnScan = () => throw new InvalidOperationException("Probe failed");
+        cue.RefreshDevices();
+        bool faulted = Wait(() => cue.Devices is { Count: 0 });
+        usb.OnScan = null;
+        Volatile.Write(ref failure, null);
+        cue.PlayLoop(at, at + 0.5, plan);
+        bool restarted = Wait(() => usb.Starts == 3 && cue.IsLooping);
+        usb.OnScan = () => throw new InvalidOperationException("Probe failed");
+        cue.RefreshDevices();
+        check("a repeated failed scan after a valid cue start stops private audio only",
+            faulted && restarted && Wait(() => Volatile.Read(ref failure) is not null && usb.Selected is null)
+            && usb.Queued == 0 && main.IsPlaying && speakers.Starts == 1);
     }
 
     private static bool Wait(Func<bool> done) => SpinWait.SpinUntil(done, TimeSpan.FromSeconds(5));
@@ -324,6 +381,8 @@ internal static class DeviceChecks
         public int ConsumeOnStart, FirstPoll = -1;
         public int Queued { get { lock (_samples) return _samples.Count / 2; } }
         private int _underruns, _polls;
+        private uint _missing;
+        public OutputLoss Loss { get { lock (_samples) return new(Underruns, _missing); } }
         public int Underruns
         {
             get
@@ -340,9 +399,14 @@ internal static class DeviceChecks
             int before = Volatile.Read(ref _polls);
             return Wait(() => Volatile.Read(ref _polls) >= before + 2);
         }
-        public AudioEndpoint[] Enumerate() => Headset
-            ? [new("speakers", "Speakers", false), new("usb", "USB headset", true)]
-            : [new("speakers", "Speakers", true)];
+        public volatile Action? OnScan;
+        public AudioEndpoint[] Enumerate()
+        {
+            OnScan?.Invoke();
+            return Headset
+                ? [new("speakers", "Speakers", false), new("usb", "USB headset", true)]
+                : [new("speakers", "Speakers", true)];
+        }
 
         public bool Start(string id)
         {
@@ -364,7 +428,11 @@ internal static class DeviceChecks
         {
             lock (_samples)
             {
-                if (frames > Queued) Interlocked.Increment(ref _underruns);
+                if (frames > Queued)
+                {
+                    _missing += (uint)(frames - Queued);
+                    Interlocked.Increment(ref _underruns);
+                }
                 for (int i = 0; i < frames * 2 && _samples.Count > 0; ++i) _samples.Dequeue();
             }
         }

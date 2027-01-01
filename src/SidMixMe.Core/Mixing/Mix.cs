@@ -332,6 +332,7 @@ public sealed partial class Clip
         Out = Math.Max(In + 0.1, Move(Out));
         foreach (Curve curve in Tracks.Select(t => t.Volume).Concat(Curves))
             curve.Points = [.. curve.Points.Select(p => p with { At = Move(p.At) })];
+        if (LevelCuts != null) LevelCuts = [.. LevelCuts.Select(cut => cut.Move(Move)).Where(cut => cut.To > cut.From)];
         foreach (Track track in Tracks.Where(t => t.Loop is not null))
             track.Loop = track.Loop! with { From = Move(track.Loop.From), To = Move(track.Loop.To), Until = Move(track.Loop.Until) };
         Cues = [.. Cues.Select(Move)];
@@ -352,6 +353,7 @@ public sealed partial class Clip
 
         var copy = (Clip)MemberwiseClone();
         copy.Volume = Volume.Copy();
+        if (LevelCuts != null) copy.LevelCuts = [.. LevelCuts];
         copy.Tempo = Tempo.Copy();
         copy.Tracks = [.. Tracks.Select(t => t.Copy())];
         copy.Bass = Bass.Copy();
@@ -432,6 +434,7 @@ public sealed partial class Mix
                 || clip.FadeIn?.Automatic is { IsValid: false }
                 || clip.FadeIn?.Voice?.Valid(clip) == false || clip.FadeOut?.Voice?.Valid(clip) == false
                 || clip.Curves.Concat(clip.Tracks.Select(t => t.Volume)).Any(c => c.Points.Exists(InvalidPoint))
+                || clip.LevelCuts?.Any(cut => !cut.Valid) == true
                 || clip.FadeIn?.Tempo?.Was.Exists(InvalidPoint) == true || clip.FadeOut?.Tempo?.Was.Exists(InvalidPoint) == true
                 || clip.Tracks.Any(t => t.Loop is { } l && (!(l.To - l.From > 0.001) || l.CrossfadeMs is < 0 or > 20)))
                 throw new InvalidDataException(clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm

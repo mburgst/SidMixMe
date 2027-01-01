@@ -70,7 +70,8 @@ internal static partial class DjMix
                 double span = bars * 240 / a;
                 var leaving = Candidates(old, false, span).OrderByDescending(x => x.Score).Take(8).ToArray();
                 if (leaving.Length == 0) continue;
-                var entering = Candidates(next, true, span * ratio).OrderByDescending(x => x.Score).Take(8);
+                var entries = Candidates(next, true, span * ratio).ToArray();
+                var entering = entries.OrderByDescending(x => x.Score).Take(8).Concat(entries.Take(2)).Distinct();
                 foreach (var right in entering)
                 foreach (var left in leaving)
                 {
@@ -80,6 +81,7 @@ internal static partial class DjMix
                         Math.Abs(old.Semitones - next.Semitones) < 0.1 && (left.Notes & right.Notes) != 0 ? 0.45 : 0;
                     double length = measured ? 0.055 : 0.13;
                     double value = left.Score + right.Score + fit + length * bars - 0.15 * Math.Max(0, span - 31) - penalty;
+                    if (measured && options.Bars >= 12 && bars == 4) value -= 1.15;
                     if (offers == null && value <= score) continue;
                     var match = new Match(bars, left.At, right.At, a, b) { Merit = value, Landmark = right.Landmark };
                     offers?.Add(match);
@@ -112,6 +114,61 @@ internal static partial class DjMix
             if (strength > best) (bar, best) = (j, strength);
         }
         return (bar, best);
+    }
+
+    // Compare the opening, middle and ending in native bars. Extra bars
+    // are valuable when a figure develops or resolves, not for extending
+    // one constant pedal. Evaluate this once per cue, before pairing decks.
+    internal static double Development(DjPatterns grid, int voice, int start, int count)
+    {
+        if (count < 4) return 0;
+        int changes = 0, active = 0;
+        bool ending = false;
+        for (int j = 0; j < count; j++)
+        {
+            var cell = grid.Cell(start + j, voice);
+            if (cell.Notes != 0) active++;
+            if (j < 2) continue;
+            var prior = grid.Cell(start + j - 2, voice);
+            if (cell.Notes == prior.Notes && cell.BeatNotes == prior.BeatNotes &&
+                cell.Similarity(prior) >= 0.75) continue;
+            changes++;
+            if (j >= count - 4 && cell.Notes != 0) ending = true;
+        }
+        if (active == 0) return 0;
+        double motion = Math.Min(1, changes / 4.0);
+        double value = motion * Math.Min(1, count / 10.0);
+        if (count >= 8 && ending && active >= count / 2) value += 0.38;
+        if (count >= 12 && !ending) value -= 0.36;
+        if (count >= 8 && grid.Part(start + count - 1) != grid.Part(start + count - 2))
+            value += 0.16;
+        return value;
+    }
+
+    // A pickup can be quieter than the isolated hook. Evaluate how it
+    // leads to that hook and whether the next two bars carry it forward.
+    internal static double BuildUp(DjPatterns grid, int voice, int start, int count)
+    {
+        if (count < 6 || start < 0 || start + count > grid.Pulse.Length) return 0;
+        double Activity(int j)
+        {
+            var c = grid.Cell(j, voice);
+            return c.Notes == 0 ? 0 : Math.Min(1, (c.Hits + BitOperations.PopCount(c.Notes)) / 9.0);
+        }
+        double pickup = (Activity(start) + Activity(start + 1)) / 2;
+        double high = 0;
+        for (int j = start + 2; j < start + count - 1; j++)
+            high = Math.Max(high, (Activity(j) + Activity(j + 1)) / 2);
+        double value = pickup > 0 ? 0.48 * Math.Max(0, high - pickup) : 0;
+        if (start + count + 1 < grid.Pulse.Length)
+        {
+            double after = (Activity(start + count) + Activity(start + count + 1)) / 2;
+            if (high > 0.5 && after > 0.3) value += 0.16;
+            if (after == 0 && high > 0.6) value -= 0.20;
+        }
+        if (start >= 2 && pickup > 0.75 && Activity(start - 1) > 0 &&
+            Activity(start - 2) < 0.5 && grid.Part(start) == grid.Part(start - 1)) value -= 0.26;
+        return value;
     }
 
     private static IEnumerable<Candidate> Candidates(Clip clip, bool incoming, double span)
@@ -160,6 +217,7 @@ internal static partial class DjMix
                 {
                     // Work backwards from the figure. Prefer a pickup that puts
                     // its first attack just ahead of a possible bass exchange.
+                    score += Development(grid, roles.Melody, index, count) + BuildUp(grid, roles.Melody, index, count);
                     var (bar, strength) = Landmark(grid, roles.Melody, index, count);
                     if (bar >= 0 && strength >= 0.60)
                     {

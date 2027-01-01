@@ -3,18 +3,19 @@ namespace SidMixMe.Mixing;
 /// <summary>Capture the same ranked takes used for one automatic handover.
 /// Replay a take through the normal anchor, highlight and sample checks,
 /// without rendering or estimating its score a second time.</summary>
-internal sealed class DjReview(string target)
+internal sealed class DjReview(string target, DjHeldParts? held = null)
 {
     internal sealed record Rated(Clip Left, Clip Right, double Score, double? Cost, string Result,
         int OutBassTrack, int InBassTrack);
     internal string Target => target;
+    internal DjHeldParts? Held => held;
     internal bool AudioFailed { get; set; }
     internal List<Rated> Ranked { get; } = [];
     internal Rated? Selected { get; private set; }
 
-    internal static List<DjAlternative> Choices(Mix source, int left, int right, BlendOptions options)
+    internal static List<DjAlternative> Choices(Mix source, int left, int right, BlendOptions options, DjHeldParts? held = null)
     {
-        var review = new DjReview(source.Clips[right].Id);
+        var review = new DjReview(source.Clips[right].Id, held);
         List<DjAlternative> choices = [];
         for (int i = 0; i == 0 || i < review.Ranked.Count && choices.Count < 3; i++)
         {
@@ -54,7 +55,8 @@ internal sealed partial class DjAlternative
     internal bool Muted(bool incoming, int track) => _muted.Contains((incoming, track));
     internal bool HasMutes => _muted.Count != 0;
     internal bool Edited => Choice.BassAt != _b.FadeIn!.Dj!.BassAt ||
-        Left.Tracks.Where((track, i) => track.Loop != _a.Tracks[i].Loop).Any();
+        Left.Tracks.Where((track, i) => track.Loop != _a.Tracks[i].Loop ||
+            !track.Volume.Points.SequenceEqual(_a.Tracks[i].Volume.Points)).Any();
 
     internal DjAlternative(Mix mix, Clip left, Clip right, DjReview.Rated rating)
     {
@@ -83,7 +85,7 @@ internal sealed partial class DjAlternative
         if (alternatives.Max(c => c.Entry.From) - intro > 0.1)
             notes.Add(Entry.From - intro > 0.1 ? $"Skips {Entry.From - intro:0.0} s more intro" : "Keeps the most intro");
         if (Entry.Dj is { BreakBeats: > 0 } drop)
-            notes.Add($"{drop.BreakBeats}-beat break");
+            notes.Add($"{drop.BreakBeats}-beat {drop.BreakKind ?? "break"}");
         if (Entry.Dj is { Guide: > 0 } pick && alternatives.Any(c => c.Entry.Dj?.Guide != pick.Guide))
             notes.Add($"Incoming voice {pick.Guide}");
         double outro = alternatives.Max(c => c.Exit.To);
@@ -112,7 +114,7 @@ internal sealed partial class DjAlternative
 
     internal void Bass(double fraction, bool bars = false)
     {
-        if (_b.FadeIn!.Dj!.BassAt is not double initial || initial is <= 0 or >= 1) return;
+        if (Held(false, -1) || _b.FadeIn!.Dj!.BassAt is not double initial || initial is <= 0 or >= 1) return;
         double edge = (bars ? 4.0 : 1) / Beats;
         double target = Math.Clamp(Snap(fraction, bars), edge, 1 - edge);
         ShiftBass(target);
@@ -123,21 +125,24 @@ internal sealed partial class DjAlternative
         double initial = _b.FadeIn!.Dj!.BassAt!.Value;
         // Always start from the generated automation. Stretch both sides of
         // the pickup together, including a possible bass return.
-        RetimeBass(_a, Left, _outBass, Exit, DjSide.Exit, initial, target);
-        RetimeBass(_b, Right, _inBass, Entry, DjSide.Entry, initial, target);
+        RetimeBass(_a, Left, _outBass, Exit, DjSide.Exit, initial, target, Held(false, _outBass));
+        RetimeBass(_b, Right, _inBass, Entry, DjSide.Entry, initial, target, Held(true, _inBass));
         Right.FadeIn = Entry with { Dj = Choice with { BassAt = target } };
     }
 
     internal void ResetBass()
     {
-        if (_b.FadeIn!.Dj!.BassAt is double swap) ShiftBass(swap);
+        if (!Held(false, -1) && _b.FadeIn!.Dj!.BassAt is double swap) ShiftBass(swap);
     }
 
-    internal void ResetLoop(int track) => Left.Tracks[track].Loop = _a.Tracks[track].Loop;
+    internal void ResetLoop(int track)
+    {
+        if (!Held(false, track)) Left.Tracks[track].Loop = _a.Tracks[track].Loop;
+    }
 
     internal void Adjust(int track, DjHandle handle, double fraction, bool bars = false)
     {
-        if (Left.Tracks[track].Loop is not { Dj: true } loop) return;
+        if (Held(false, track) || Left.Tracks[track].Loop is not { Dj: true } loop) return;
         double at = Exit.From + Snap(fraction, bars) * (Exit.To - Exit.From);
         double beat = (Exit.To - Exit.From) / Beats;
         double length = loop.To - loop.From;
@@ -160,7 +165,7 @@ internal sealed partial class DjAlternative
     }
 
     private static void RetimeBass(Clip original, Clip target, int track, BlendMark mark, DjSide side,
-        double before, double after)
+        double before, double after, bool keepVoice)
     {
         double span = mark.To - mark.From;
         Curve Shift(Curve source, bool voice)
@@ -180,6 +185,6 @@ internal sealed partial class DjAlternative
         }
 
         target.Bass.Curve = Shift(original.Bass.Curve, false);
-        target.Tracks[track].Volume = Shift(original.Tracks[track].Volume, true);
+        if (!keepVoice) target.Tracks[track].Volume = Shift(original.Tracks[track].Volume, true);
     }
 }

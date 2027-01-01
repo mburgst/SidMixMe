@@ -3,7 +3,7 @@ namespace SidMixMe.Audio;
 /// <summary>Monitor the post-limiter output without changing the PCM. Use
 /// the mean energy of the two channels as the stereo reference. A centred
 /// signal keeps its level in (L+R)/2, a hard pan alone loses only 3 dB.</summary>
-internal sealed class StereoCheck
+internal sealed partial class StereoCheck
 {
     private const int Size = Player.SampleRate / 20;
     private static readonly double Alpha = 1 - Math.Exp(-Math.Tau * 155 / Player.SampleRate);
@@ -15,7 +15,6 @@ internal sealed class StereoCheck
     private double _bed;
     private int _phaseAt, _thinAt, _bassAt;
     private double _phaseMax, _thinMax, _bassMax;
-    internal StereoCheck Copy() => (StereoCheck)MemberwiseClone();
 
     internal void Add(ReadOnlySpan<float> samples, long frame, List<MasterIssue> issues)
     {

@@ -9,17 +9,18 @@ internal static class MixerPointCache
 {
     internal static string Folder => Path.Combine(AppFolders.Cache, "mixer");
     private const int Limit = 256, MaxBytes = 128 * 1024;
-    private const string Extension = ".mixpt";
+    private const string Extension = ".mixpt", ScanExtension = ".scanpt";
+    private const int ScanLimit = 96, MaxScanBytes = 4 * 1024 * 1024, ScanBudget = 32 * 1024 * 1024;
     private static readonly Lock Gate = new();
 
-    private static IEnumerable<(FileInfo File, long Frame, string Key)> Files()
+    private static IEnumerable<(FileInfo File, long Frame, string Key)> Files(string extension)
     {
         var dir = new DirectoryInfo(Folder);
         if (!dir.Exists || dir.Attributes.HasFlag(FileAttributes.ReparsePoint)) yield break;
-        foreach (var file in dir.EnumerateFiles("*" + Extension))
+        foreach (var file in dir.EnumerateFiles("*" + extension))
         {
             string name = file.Name;
-            if (name.Length != 17 + 64 + Extension.Length || name[16] != '-' ||
+            if (name.Length != 17 + 64 + extension.Length || name[16] != '-' ||
                 !long.TryParse(name.AsSpan(0, 16), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out long frame) ||
                 frame <= 0 || frame % ExportWindow.Block != 0 || file.Attributes.HasFlag(FileAttributes.ReparsePoint))
                 continue;
@@ -30,57 +31,69 @@ internal static class MixerPointCache
 
     internal static long Bytes
     {
-        get { lock (Gate) return Files().Sum(entry => entry.File.Length); }
+        get { lock (Gate) return Files(Extension).Concat(Files(ScanExtension)).Sum(entry => entry.File.Length); }
     }
 
-    internal static void Clear()
+    internal static void Clear(bool scansOnly = false)
     {
         lock (Gate)
-            foreach (var entry in Files()) entry.File.Delete();
+        {
+            foreach (var entry in Files(ScanExtension)) entry.File.Delete();
+            if (!scansOnly)
+                foreach (var entry in Files(Extension)) entry.File.Delete();
+        }
     }
 
-    internal static byte[]? Encode(MixRenderer state, string key, IReadOnlyDictionary<string, int> ordinals)
+    internal static byte[]? Encode(MixRenderer state, string key, IReadOnlyDictionary<string, int> ordinals,
+        MasterCheck? meter = null)
     {
         using var buffer = new MemoryStream(32 * 1024);
         buffer.Position = 32;
         buffer.Write(Convert.FromHexString(key));
         using var writer = new BinaryWriter(buffer);
         if (!state.TrySaveState(writer, ordinals)) return null;
+        meter?.SaveState(writer);
+        if (buffer.Length > (meter == null ? MaxBytes : MaxScanBytes)) return null;
         Span<byte> data = buffer.GetBuffer().AsSpan(0, (int)buffer.Length);
         SHA256.HashData(data[32..], data[..32]);
         return data.ToArray();
     }
 
-    internal static MixRenderer? Decode(byte[] data, string key, long frame, string[] ids)
+    internal static MixRenderer? Decode(byte[] data, string key, long frame, string[] ids) =>
+        Decode(data, key, frame, ids, false, out _);
+
+    internal static MixRenderer? Decode(byte[] data, string key, long frame, string[] ids, bool scan, out MasterCheck? meter)
     {
-        if (data.Length is <= 64 or > MaxBytes ||
+        meter = null;
+        if (data.Length <= 64 || data.Length > (scan ? MaxScanBytes : MaxBytes) ||
             !Convert.FromHexString(key).AsSpan().SequenceEqual(data.AsSpan(32, 32)) ||
             !SHA256.HashData(data.AsSpan(32)).AsSpan().SequenceEqual(data.AsSpan(0, 32))) return null;
         using var stream = new MemoryStream(data, 64, data.Length - 64, false);
         using var reader = new BinaryReader(stream);
         var renderer = new MixRenderer(Player.SampleRate);
         renderer.LoadState(reader, frame, ids);
+        if (scan) meter = MasterCheck.LoadState(reader, frame);
         return stream.Position == stream.Length ? renderer : null;
     }
 
     // Only try files with both the requested frame range and the correct audio
     // prefix. If the nearest one is damaged, an earlier checkpoint may still fit.
-    internal static (long Frame, MixRenderer? State) Latest(long after, long start, Func<long, string> keyAt, string[] ids)
+    internal static (long Frame, MixRenderer? State, MasterCheck? Meter) Latest(long after, long start, Func<long, string> keyAt, string[] ids, bool scan = false)
     {
         try
         {
             lock (Gate)
-                foreach (var (file, frame, key) in Files().Where(p => p.Frame > after && p.Frame <= start)
+                foreach (var (file, frame, key) in Files(scan ? ScanExtension : Extension).Where(p => p.Frame > after && p.Frame <= start)
                     .OrderByDescending(p => p.Frame))
                 {
-                    if (key != keyAt(frame) || file.Length is <= 64 or > MaxBytes) continue;
+                    if (key != keyAt(frame) || file.Length <= 64 || file.Length > (scan ? MaxScanBytes : MaxBytes)) continue;
                     try
                     {
                         using var stream = file.Open(FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
                         byte[] data = new byte[file.Length];
                         stream.ReadExactly(data);
-                        if (stream.Length == data.Length && Decode(data, key, frame, ids) is { } state)
-                            return (frame, state);
+                        if (stream.Length == data.Length && Decode(data, key, frame, ids, scan, out var meter) is { } state)
+                            return (frame, state, meter);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException
                         or ArgumentException or FormatException or OverflowException) { }
@@ -90,10 +103,11 @@ internal static class MixerPointCache
         return default;
     }
 
-    internal static void Store(string key, long frame, byte[] data)
+    internal static void Store(string key, long frame, byte[] data, bool scan = false)
     {
-        if (data.Length > MaxBytes) return;
-        string path = Path.Combine(Folder, $"{frame:X16}-{key}{Extension}");
+        if (data.Length > (scan ? MaxScanBytes : MaxBytes)) return;
+        string extension = scan ? ScanExtension : Extension;
+        string path = Path.Combine(Folder, $"{frame:X16}-{key}{extension}");
         string temporary = path + $".{Guid.NewGuid():N}.tmp";
         bool created = false;
         lock (Gate)
@@ -108,8 +122,13 @@ internal static class MixerPointCache
                 }
                 File.Move(temporary, path, overwrite: true);
                 created = false;
-                foreach (var entry in Files().OrderByDescending(p => p.File.LastWriteTimeUtc).Skip(Limit))
-                    entry.File.Delete();
+                long bytes = 0;
+                int count = 0;
+                foreach (var entry in Files(extension).OrderByDescending(p => p.File.LastWriteTimeUtc))
+                {
+                    bytes += entry.File.Length;
+                    if (++count > (scan ? ScanLimit : Limit) || scan && bytes > ScanBudget) entry.File.Delete();
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
             finally

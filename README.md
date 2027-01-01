@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.17**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.18**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -314,6 +314,14 @@ rows one place, **Ctrl+D** duplicates them after the last selected row and
 subtune occurs several times. **Ctrl+Enter** appends the selection to the mix.
 Each action takes one undo step.
 
+When dragging, check the suggested slot, entry and exit scores and estimated
+time difference. **Shift** while dropping opens **Preview move…**. You can
+also open it from the setlist context menu. Select a position or choose
+**Best position**. The colours indicate likely fit. The full preview builds
+the proposed arrangement in the background. Use **Hear entry** and **Hear exit**
+to check both sides of the group. **Move** changes the setlist. A regular drop
+still moves the selection immediately.
+
 The dot beside each tune rates the transition **into** it. Green means a good fit,
 amber means some adjustment, red means a difficult transition and grey means analysis
 is still running. Hover over the row to see why. The setlist heading shows the total
@@ -429,6 +437,14 @@ noise and sustained voices. Loudness combines K-weighted source measurements
 with fader levels. Both are estimates before effects and limiting. Use
 **Check mix…** for final loudness. Missing measurements leave gaps.
 
+Choose **Audio Check** from the strip menu to locate measured problems.
+Red marks peaks and limiting, orange marks level or bass changes and
+clicks, violet marks silence and blue marks stereo and mono compatibility
+warnings. Hover for details, click to seek or double-click to loop.
+The lighter background marks the measured interval for a range check.
+**Measure whole mix…** rechecks the entire project. You can also find it
+with Ctrl+K. Editing the mix invalidates the displayed warnings.
+
 On a 1024 × 768 desktop the window leaves room for the taskbar or dock. Drag the divider
 below the tempo controls to give the timeline or the lists more room.
 
@@ -509,7 +525,11 @@ exact value. **Draw ramp** replaces the points between the selection ends
 with a linear, eased or S-shaped ramp. Red areas show where manual points
 exceed automatic limits. **Original** restores original speed at selected
 points. Delete or right-click removes points. Compare A and B before
-applying. Other clips stay in position. Cancel discards the draft.
+applying. **Hold** keeps the tune's start, end or a handover at its current
+project time. Review both neighbours and changes in gaps or overlaps.
+With the start fixed, **Move later tunes** shifts subsequent tunes and
+linked samples by the change in duration. Check for locked parts before
+applying. Cancel discards the draft.
 
 **Reset base** restores the tune's own speed and realigns the transitions.
 A 120 BPM tune can still slow down briefly when it follows a 94 BPM intro.
@@ -575,11 +595,22 @@ the graph. Beat patterns and faders give an estimated fit out of 100 for
 rhythm, bass, harmony, level and voices. A separate stereo penalty measures
 the two decks when audio is available. Lower penalties are better.
 
+In the DJ editor, select a bass exchange or a voice and choose **Keep part**
+to protect its timing, loop and automation while regenerating the rest of
+the handover. **Release parts** clears these choices. In **Events…** use
+**Bar ratings** to find a crowded beat and compare activity around it.
+**Soften clash** adjusts a competing voice for that bar where possible.
+Listen to the result and use **Undo bar** to back out the adjustment.
+
 **Check in mix…** renders the current handover and up to three drafts.
 Switch takes at the same musical position and check warnings by ear.
 All include extra layers, ducking, effects, gain and limiting. Temporary
 preview mutes have no effect on measurements or saved edits. The renderer
 shares source verification and the identical part before the first change.
+For a fast first listen, **Hear entry** plays a **Quick cue** with up to
+one second of lead-in. Earlier effects can still sound different in this
+short preview. The full checks restore the complete signal history.
+Each take becomes available as soon as its measurement finishes.
 
 The planner compares pairs of oscillators across all chips, including
 combinations of percussion, bass and pitched backing. Loops can start and
@@ -589,25 +620,30 @@ a six-beat figure, for example. Other voices can keep playing.
 
 On a measured grid the planner looks for a distinctive two-bar figure in
 the incoming tune. It works back from that figure to find a pickup and
-can leave the old tune earlier to make room. It prefers to keep the first
-bar of the new figure clear of replies. A pitched voice can enter at the
-cue over the old rhythm, even when the usual lead rests there.
+can leave the old tune earlier to make room. It compares the opening,
+middle and ending of a phrase. Longer overlaps get more credit when the
+last bars bring a variation or a change of section.
+
+A pitched voice can enter at the cue over the old rhythm. The other
+parts can wait for a rest, the end of the opening phrase or the bass
+change. There is no three-voice limit. The planner weighs clashes using
+register, harmony, relative levels and coincident attacks.
 
 Up to two outgoing voices can take turns answering the incoming line.
 Longer answers can shrink from eight beats to four and then two. A final
-single beat or a short **Stutter Exit** fill can close the phrase. The
-amount of ducking depends on pitch compatibility, register, simultaneous
-attacks and relative levels. Loops get credit for active repeats after
-their first pass. The planner discards loops with less than a quarter
-beat of estimated audible repetition.
+single beat or a short **Stutter Exit** fill can close the phrase. Another
+option is to silence a drum loop for at least one bar, then bring it back
+in phase for one cycle or a shorter fill. The planner discards loops with
+less than a quarter beat of estimated audible repetition.
 
-With **Swap bass**, a strong incoming downbeat can take over as late as
-three quarters of the way through the overlap. In a measured arrangement
-the low EQ change takes 95 to 170 ms and finishes on the chosen beat.
-If the old bass oscillator also plays drums, its upper frequencies can
-continue over the new bass. A full bass return requires room in the new
-bass line or a sparse matching pedal note, plus a compatible lead. Both
-bass faders and low EQ curves switch together for the return.
+With **Swap bass**, the planner can compare different handover beats
+while keeping the source cues, style, loops and tempo plan. The low EQ
+change takes 95 to 170 ms and finishes on the chosen beat. If the old bass
+oscillator also plays drums, its upper frequencies can continue over the
+new bass. A return can fill a rest or replace a matching pedal. The planner
+can also try a one-bar replacement over an active bass when the old loop
+fits the other pitched voices and the incoming rhythm can restart. Both
+bass faders and both low EQ curves switch together for the return.
 
 Each style can change tempo before the overlap, after it, on both sides
 of a shared tempo, or gradually through it. For compatible three-against-four
@@ -617,16 +653,20 @@ tempo limits on both tunes still apply.
 **Make the mix** can audition up to eight arrangements when the project
 allows at least twelve bars, or five for shorter settings. It compares
 entry points, exits, overlap lengths, tempo curves and voice choices.
-It can also pull back the upper parts for one or two beats before the
-bass change. The audio check rewards a break only if the low pulse
-continues and the next beat brings the level back up.
+It can strip the mix down to drums and bass, isolate an arpeggio or
+rebuild the accompaniment in stages after a four-beat break. A one-beat
+stop needs a fresh downbeat and a gap or change in the incoming phrase.
+The audio check distinguishes these planned breaks from an accidental
+loss of bass and checks the energy of the following beat.
 
 Each stereo preview covers the whole overlap and up to two bars of the
-incoming tune afterwards. The planner checks low-end gaps, closely
-spaced kick attacks, level jumps, repetition and clicks. These checks
-are estimates. Playback uses the editable curves and loops saved in the
-project. Without suitable source audio the planner uses the measured
-rhythms and pitches alone.
+incoming tune afterwards. Short samples of each oscillator in four
+frequency bands help estimate how clearly the lead comes through and
+whether the new tune takes over. The stereo check listens for low-end
+gaps, closely spaced kick attacks, level jumps, repeated bars and clicks.
+These checks are estimates. Playback uses the editable curves and loops
+saved in the project. Without suitable source audio the planner uses the
+measured rhythms and pitches alone.
 
 The bar setting is a maximum. An uncertain grid or incompatible tempo limits
 call for a free fade. A missing voice assignment, a hand-drawn voice envelope
@@ -1003,16 +1043,22 @@ Treat the warnings as listening suggestions, especially for wide stereo
 effects or intentional breaks.
 
 For a measured warning, open the diagnosis and choose a tune, layer or
-SID voice. **Test selection** compares the original, a version without
-that source and a proposed level change. A lower warning level is a clue
-to the cause. Listen to the result before using **Apply level**. This changes
-the entire selected clip or voice and can be undone in one step. A locked
-source or a trial with no measured improvement cannot be applied.
+SID voice. **This passage only** uses a separate gain envelope with short
+ramps so existing automation stays intact. Clear it to adjust the entire
+clip or voice. **Test selection** compares the original, a version without
+the source and successively larger cuts from 0.5 to 24 dB. The search
+checks the full warning and up to three seconds on each side. It stops
+at the first safe cut that resolves the warning. Review partial improvements
+by ear. For longer passages step through the listening windows. **Apply level**
+makes one undoable edit. Locked sources and unsafe proposals stay protected.
 
 When rechecking after an edit, the master scan can resume from a verified
 point before the change. It restores the mixer, limiter and meters together,
 including any warning that began before the checkpoint. Up to 16 MiB of
 session memory is reserved for these checkpoints.
+Verified mixer and meter checkpoints also use up to 32 MiB on disk.
+After a restart the scan can resume before an edit if the sources, settings
+and signal history still match. Clear these under **Manage cache…**.
 
 **Normalise to** accepts whole numbers from −35 to −8 LUFS. The export applies
 a constant gain, limited to keep the true peak at or below −1 dBTP. This can
@@ -1158,7 +1204,14 @@ On a Mac, Cmd does the same as Ctrl. `SidMixMe --export mix.sidmix out.flac` (or
   Optional **Auto** buffer control works separately for the main and
   headphone outputs. After repeated underruns it increases the buffer
   by one step, then tries a smaller size after sustained stable playback.
-  It remembers the size per device. Manual buffer sizes remain available.
+  It remembers the size per device.
+  Under **Playback events…**, use **Refresh** to see recent underruns per
+  output. Select a row for the device, position, missing audio duration,
+  queue depth before refill and concurrent work. **Go to** returns to a
+  position in the unchanged timeline. Counts describe device playback,
+  independent of the exported file. As either buffer drains, SidMixMe
+  reduces render concurrency and yields during exports. Manual buffer
+  settings stay in effect.
 - **Headphones.** In the same panel, choose a second output under
   **Headphones** and set its volume. Start the mix, then **Listen** to a
   browser song, compare transitions or audition a bridge. The mix keeps
@@ -1277,7 +1330,7 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.15, 0.5.16 and the chosen revision on the same Linux runner.
+to time 0.5.16, 0.5.17 and the chosen revision on the same Linux runner.
 The six runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports

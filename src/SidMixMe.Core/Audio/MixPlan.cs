@@ -34,11 +34,18 @@ internal sealed class ClipPlan
         if (track.FollowsVoices is { } voices)
         {
             foreach (int v in voices)
-                gain = Math.Min(gain, Tracks[v].Audible ? Tracks[v].Settings.Gain * Tracks[v].Settings.Volume.At(arranged)
-                    * VoiceFade.Gain(Clip, v, arranged) : 0);
+            {
+                double soFar = Tracks[v].Audible ? Tracks[v].Settings.Gain * Tracks[v].Settings.Volume.At(arranged)
+                    * VoiceFade.Gain(Clip, v, arranged) : 0;
+                if (Clip.LevelCuts != null) soFar *= Clip.CutFactor(v, arranged);
+                gain = Math.Min(gain, soFar);
+            }
         }
         else
+        {
             gain = track.Settings.Gain * track.Settings.Volume.At(arranged) * VoiceFade.Gain(Clip, track.Index, arranged);
+            if (Clip.LevelCuts != null) gain *= Clip.CutFactor(track.Index, arranged);
+        }
         return gain * Clip.Gain * Level * Clip.Volume.At(arranged);
     }
 }

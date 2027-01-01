@@ -151,6 +151,8 @@ internal sealed partial class MainWindow
                 scan = result;
                 plan = result.Plan;
                 var report = result.Report;
+                if (!_document.IsEditing && snapshot == _document.Snapshot)
+                    Navigator.SetReport(report, options.Range, _document.Revision);
                 list.AddRange(report.Issues.Select(i =>
                 {
                     string context = result.Context(i.At);
@@ -214,7 +216,7 @@ internal sealed partial class MainWindow
             else
             {
                 _document.Edit(() => change.Apply(_document.Mix), "Adjust level after mix check");
-                Say($"Changed {change.Target.Label} by {change.AdjustmentDb} dB. Undo with Ctrl+Z. Check again before export.");
+                Say($"Changed {change.Target.Label}{(change.Local ? " in this passage" : "")} by {change.AdjustmentDb} dB. Undo with Ctrl+Z. Check again before export.");
             }
             return false;
         }

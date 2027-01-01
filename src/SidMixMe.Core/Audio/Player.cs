@@ -35,17 +35,19 @@ public sealed class Player : IDisposable
     private volatile OutputBuffer _output = new("", DefaultBufferMilliseconds);
     private string DeviceId => _output.Device;
     private volatile IReadOnlyList<AudioEndpoint>? _devices;
-    private int _scanning;
+    private readonly AutoResetEvent _scanWake = new(false);
     private volatile bool _waiting;
     private volatile int _underruns, _reopened;
-    private long _pressureUntil;
+    internal PlaybackEvents Events { get; } = new();
+    internal RenderBudget? Budget { get; set; }
+    internal int Pressure => _playing || _auditioning ? Events.Pressure(_milliseconds()) : 0;
     private readonly AutoResetEvent _wake = new(false);
     private readonly PlaybackBuffer _buffer = new(ChunkFrames);
     private Request? _request;
     private volatile MixPlan _plan = MixPlan.Empty;
     private volatile bool _closing, _playing, _auditioning, _looping;
-    private readonly Lock _clockLock = new();
-    private PlaybackClock _clock;
+    private readonly PlaybackClock[] _clocks = new PlaybackClock[2];
+    private int _clockVersion;
     private float _peak;
 
     /// <summary>Raised on the audio thread when playing has ended or failed.</summary>
@@ -87,7 +89,7 @@ public sealed class Player : IDisposable
     public int Underruns => _underruns;
 
     /// <summary>Hold the warning across UI polls and allow time for the queue to recover.</summary>
-    public bool BufferLow => (_playing || _auditioning) && _milliseconds() < Interlocked.Read(ref _pressureUntil);
+    public bool BufferLow => Pressure != 0;
 
     /// <summary>Successful reconnects, including changes of output during playback.</summary>
     public int Reopened => _reopened;
@@ -112,20 +114,38 @@ public sealed class Player : IDisposable
 
     public void RefreshDevices()
     {
-        if (_closing || Interlocked.Exchange(ref _scanning, 1) != 0) return;
-        _ = Task.Run(() =>
+        if (!_closing) _scanWake.Set();
+    }
+
+    // Only signal from the producer. Keep thread-pool scheduling and native
+    // discovery out of the refill path. Requests during a scan coalesce.
+    private void ScanDevices()
+    {
+        AudioEndpoint[]? previous = null;
+        while (true)
         {
-            try
+            _scanWake.WaitOne();
+            if (_closing) return;
+            AudioEndpoint[] list;
+            try { list = _device.Enumerate(); }
+            catch (Exception)
             {
-                var list = _device.Enumerate();
-                if (_devices is null || !_devices.SequenceEqual(list))
-                {
-                    _devices = Array.AsReadOnly(list);
-                    _wake.Set();
-                }
+                // A failed probe must not terminate the worker. A private
+                // cue cannot safely continue without a verified route.
+                if (_program is null) continue;
+                list = [];
             }
-            finally { Volatile.Write(ref _scanning, 0); }
-        });
+            if (_closing) return;
+            // A cue may have passed a synchronous start check since the
+            // last empty scan. Publish each failure as a fresh observation.
+            if (previous is null || (_program is not null && list.Length == 0) ||
+                !previous.AsSpan().SequenceEqual(list))
+            {
+                previous = list;
+                _devices = new System.Collections.ObjectModel.ReadOnlyCollection<AudioEndpoint>(list);
+                _wake.Set();
+            }
+        }
     }
 
     /// <summary>What is heard now, in seconds of the timeline.</summary>
@@ -134,7 +154,29 @@ public sealed class Player : IDisposable
     // Publish a single observation of the consumer. UI scheduling must not
     // change the interval represented by a pair of frame counts.
     internal readonly record struct PlaybackClock(long Started, long FirstFrame, long At, long Frame);
-    internal PlaybackClock Clock { get { lock (_clockLock) return _clock; } }
+    // One writer fills the inactive slot before publishing its version.
+    // A suspended reader can never hold up a refill. If the writer reused
+    // a slot while it was being copied, retry the whole observation.
+    private void PublishClock(PlaybackClock clock)
+    {
+        int version = unchecked(_clockVersion + 1);
+        _clocks[version & 1] = clock;
+        Interlocked.Exchange(ref _clockVersion, version);
+    }
+
+    internal PlaybackClock Clock
+    {
+        get
+        {
+            while (true)
+            {
+                int version = Volatile.Read(ref _clockVersion);
+                var clock = _clocks[version & 1];
+                Interlocked.MemoryBarrier();
+                if (version == Volatile.Read(ref _clockVersion)) return clock;
+            }
+        }
+    }
 
     /// <summary>The largest magnitude since the last call.</summary>
     public float TakePeak() => Interlocked.Exchange(ref _peak, 0);
@@ -200,6 +242,9 @@ public sealed class Player : IDisposable
     private void Run()
     {
         using var audio = _device;
+        var scanner = new Thread(ScanDevices) { IsBackground = true, Name = "SidMixMe devices" };
+        scanner.Start();
+        PlaybackClock clock = default;
         SidPreview? tune = null;
         long next = 0;
         PlaybackLoop? loop = null;
@@ -270,7 +315,8 @@ public sealed class Player : IDisposable
                         if (preview is not null && loop is { } range && resume >= range.Start && resume < range.End)
                             next = resume;
                         long started = Stopwatch.GetTimestamp();
-                        lock (_clockLock) _clock = new(started, next, started, next);
+                        clock = new(started, next, started, next);
+                        PublishClock(clock);
                         _playing = true;
                     }
                     start = true;
@@ -324,7 +370,7 @@ public sealed class Player : IDisposable
                 int queued = audio.Queued;
                 long heard = next - queued;
                 bool low = !start && queued < SampleRate * buffer.Target / (buffer.Automatic ? 2000 : 4000);
-                if (low) Interlocked.Exchange(ref _pressureUntil, now + 3000);
+                if (!start) Events.Observe(queued, buffer.Target, now);
                 if (heard != lastHeard)
                     (lastHeard, movedAt) = (heard, now);
                 string requested = buffer.Device;
@@ -366,10 +412,25 @@ public sealed class Player : IDisposable
                     // the configured lead before the first polling wait.
                     Fill();
                 }
-                int underruns = audio.Underruns;
-                if (underruns > _underruns) Interlocked.Exchange(ref _pressureUntil, now + 3000);
-                buffer.Observe(Math.Max(0, underruns - _underruns), low, now);
-                _underruns = underruns;
+                OutputLoss loss = audio.Loss;
+                int missed = Math.Max(0, loss.Count - _underruns);
+                if (missed != 0)
+                {
+                    string name = id.Length == 0 ? lastOutput ?? "" : id;
+                    if (devices != null)
+                        for (int i = 0; i < devices.Count; i++)
+                            if (devices[i].Id == name || name.Length == 0 && devices[i].IsDefault)
+                            {
+                                name = devices[i].Name;
+                                break;
+                            }
+                    var source = tune != null ? PlaybackSource.Browser :
+                        preview != null ? PlaybackSource.Preview : PlaybackSource.Timeline;
+                    Events.Record(_milliseconds(), loss, missed, PositionAt(heard), source,
+                        name.Length > 0 ? name : "System default", queued, buffer.Target, Budget);
+                }
+                buffer.Observe(missed, low || BufferLow, now);
+                _underruns = loss.Count;
                 if (_playing)
                 {
                     if (UpdatePosition() >= (active?.Plan ?? _plan).Length * SampleRate && outgoingClocks.Count == 0)
@@ -402,13 +463,19 @@ public sealed class Player : IDisposable
             }
         }
         CloseTune();
+        // Release the output and MMCSS even if a driver is slow to return
+        // from discovery. Finish the last probe before disposing the device.
+        if (attached) audio.Disconnect();
+        _scanWake.Set();
+        scanner.Join();
 
         long UpdatePosition()
         {
             long consumed = next - audio.Queued;
             long timestamp = Stopwatch.GetTimestamp();
             long frame = PositionAt(consumed);
-            lock (_clockLock) _clock = _clock with { At = timestamp, Frame = frame };
+            clock = clock with { At = timestamp, Frame = frame };
+            PublishClock(clock);
             return frame;
         }
 
