@@ -142,15 +142,25 @@ public static partial class Blend
         List<Clip> order = InOrder(mix);
         // A locked pair is an anchor, including both starts and both sets of curves.
         // The pairwise path also retains the outer fade at each boundary.
-        if (order.Any(c => c.Locked || c.LockTransition))
+        if (order.Any(c => c.Locked || c.LockTransition || options.DjMix && c.FadeIn?.Dj?.Locks != null))
         {
+            // Held DJ parts belong to a specific pair of source phrases.
+            // A whole-list rebuild has no editor draft to restore them from.
+            var anchors = Protected(mix);
+            if (options.DjMix)
+                for (int i = 1; i < order.Count; i++)
+                    if (order[i].FadeIn?.Dj?.Locks != null)
+                    {
+                        anchors.Add(order[i - 1]);
+                        anchors.Add(order[i]);
+                    }
             if (options.DjMix && order.Count >= 3)
                 options = DjMix.WithSequence(order, options);
             int changed = 0;
             for (int i = 1; i < order.Count; i++)
             {
                 cancel.ThrowIfCancellationRequested();
-                if (DrawPair(mix, order[i - 1], order[i], options) is not null)
+                if (DrawPair(mix, order[i - 1], order[i], options, fixedPairs: anchors) is not null)
                     changed++;
             }
             return changed;
@@ -261,9 +271,10 @@ public static partial class Blend
         return result;
     }
 
-    private static string? DrawPair(Mix mix, Clip old, Clip next, BlendOptions options, TempoSweep? sweep = null)
+    private static string? DrawPair(Mix mix, Clip old, Clip next, BlendOptions options, TempoSweep? sweep = null,
+        HashSet<Clip>? fixedPairs = null)
     {
-        var anchors = sweep?.Anchors ?? Protected(mix);
+        var anchors = sweep?.Anchors ?? fixedPairs ?? Protected(mix);
         if (anchors.Contains(old) || anchors.Contains(next)) return null;
         double wasStart = next.Start, wasEnd = MixPlan.EndOf(next), wasSpeed = next.Speed;
         double stop = anchors.Where(c => c.Start > next.Start).Select(c => c.Start).DefaultIfEmpty(double.PositiveInfinity).Min();
@@ -286,7 +297,7 @@ public static partial class Blend
         if (sweep == null) next.Lane = FreeLane(mix, next);
         // At another speed the tune no longer keeps step with the one behind it.
         if (Math.Abs(next.Speed - wasSpeed) > Near && Following(mix, next) is { } following)
-            DrawPair(mix, next, following, options with { Bars = BarsOf(next, options), Tempo = MixTempo.Kept });
+            DrawPair(mix, next, following, options with { Bars = BarsOf(next, options), Tempo = MixTempo.Kept }, fixedPairs: fixedPairs);
         return done;
     }
 

@@ -90,11 +90,15 @@ internal static partial class GuiChecks
             Wait(0.1);
             var conflicts = winner.Bars().Where(r => r.Conflict).ToArray();
             int start = list.SelectedIndex;
+            list.Focus();
             events.KeyPressQwerty(PhysicalKey.F3, RawInputModifiers.None);
             events.KeyReleaseQwerty(PhysicalKey.F3, RawInputModifiers.None);
             Check("F3 steps through conflicts in source order at 960 x 600",
                 conflicts.Length > 1 && list.ItemCount == conflicts.Length && Inside(filter, events) &&
                 list.SelectedIndex == (start + 1) % conflicts.Length);
+            events.KeyPressQwerty(PhysicalKey.F3, RawInputModifiers.Shift);
+            events.KeyReleaseQwerty(PhysicalKey.F3, RawInputModifiers.Shift);
+            Check("Shift+F3 returns to the preceding conflict", list.SelectedIndex == start);
             int soft = Array.FindIndex(conflicts, winner.CanSoften);
             Check("a masking clash can be auditioned", soft >= 0);
             if (soft >= 0)
@@ -110,7 +114,10 @@ internal static partial class GuiChecks
                     ready && !list.IsEnabled && winner.Mix.ToJson() != old && document.Snapshot == origin);
                 if (ready)
                 {
+                    Activate(events, "A · Before");
+                    Activate(events, "B · Softer");
                     Picture("519-bar-ab", events);
+                    Activate(events, "Stop");
                     Activate(events, "Discard");
                     Check("discard rolls back just the private bar edit", list.IsEnabled && winner.Mix.ToJson() == old);
                     Activate(events, "Soften clash");

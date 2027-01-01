@@ -53,6 +53,12 @@ internal static class DjReviewChecks518
         var held = DjHeldParts.From(saved.Clips[0], saved.Clips[1]);
         check("kept bass, outgoing loop and incoming guide are protected across save and reopen",
             first.Mix.ToJson() == before && held?.Locks.Bass == true && held.Locks.Voice(true, 2));
+        var third = clips[2].Copy();
+        third.Start = 80;
+        saved.Clips.Add(third);
+        string kept = saved.ToJson();
+        check("whole-list DJ planning leaves a handover with held parts in place",
+            Blend.All(saved, profile.Blend) == 0 && saved.ToJson() == kept);
         var variants = DjReview.Choices(mix, 0, 1, profile.Blend, held);
         check("regenerating only free parts preserves the cue, both bass ramps, loop source and lead entry",
             variants.Count > 0 && variants.All(take =>

@@ -61,7 +61,7 @@ internal static partial class DjMix
             Clip a = order[i - 1], b = order[i];
             List<Match>? offers = exits != null && options.Style == null && !options.KeepCurves &&
                 options.Review == null && Automatic(a) && Automatic(b) &&
-                (i + 1 >= order.Count || !order[i + 1].LockTransition) ? [] : null;
+                (i + 1 >= order.Count || !order[i + 1].LockTransition && order[i + 1].FadeIn?.Dj?.Locks == null) ? [] : null;
             if (a.Locked || b.Locked || b.LockTransition || b.Transition != null ||
                 !Measured(a) || !Measured(b) || FindPhrases(a, b, options, offers) is not { } pair)
             {

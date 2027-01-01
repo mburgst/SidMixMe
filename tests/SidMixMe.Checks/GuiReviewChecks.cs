@@ -166,8 +166,8 @@ internal static partial class GuiChecks
                 .All(b => Inside(b, guided)));
         if (measured)
         {
-            int count = rows.ItemCount;
-            if (!_setlist && count > 1)
+            int warningCount = rows.ItemCount;
+            if (!_setlist && warningCount > 1)
             {
                 Activate(guided, "Play through");
                 Check("audio play through advances without confirming a warning",
@@ -177,13 +177,13 @@ internal static partial class GuiChecks
             }
             Activate(guided, "Intentional");
             Check("intentional warnings are hidden in the pending list",
-                rows.ItemCount == count - 1 && document.Mix.ReviewedAudio?.Count == 1);
+                rows.ItemCount == warningCount - 1 && document.Mix.ReviewedAudio?.Count == 1);
             hide.IsChecked = false;
             rows.SelectedIndex = 0;
             Wait(0.1);
             Picture("519-audio-review", guided);
             Check("showing all warnings can reopen an intentional silence or jump",
-                rows.ItemCount == count && Part<Button>(guided, "AudioReopen").IsEnabled);
+                rows.ItemCount == warningCount && Part<Button>(guided, "AudioReopen").IsEnabled);
             Activate(guided, "Reopen");
             Check("reopening removes the saved decision", document.Mix.ReviewedAudio == null);
             Activate(guided, "Mark checked");
