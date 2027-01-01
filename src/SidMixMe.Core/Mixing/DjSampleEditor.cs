@@ -21,7 +21,7 @@ internal static partial class DjMix
         Clip? donor, int voice, double bars, int plays)
     {
         if (sample.Sample is not { } link || sample.Locked || sample.LockTransition ||
-            bars is not (0.5 or 1 or 2) || plays is < 2 or > 8 || voice is < 0 or > 9 ||
+            bars is not (0.5 or 0.75 or 1 or 1.5 or 2) || plays is < 2 or > 8 || voice is < 0 or > 9 ||
             mix.Decks.FirstOrDefault(c => c.Id == link.HostId) is not { } host ||
             Blend.Protected(mix).Contains(host)) return [];
         var time = new TimeMap(host.Speed, host.Tempo);
@@ -69,7 +69,7 @@ internal static partial class DjMix
                         if (sample.File == deck.File && sample.Song == deck.Song && original.Voice == number &&
                             Math.Abs(at - sample.In) < 1e-6 && Math.Abs(original.Length - pick.Period) < 1e-6 &&
                             original.Plays == plays) continue;
-                        double fit = SampleFit(pick, Signature(deck, at, number));
+                        double fit = SampleFit(pick with { From = at }, Signature(deck, at, number));
                         if (!double.IsFinite(fit)) continue;
                         var rank = (pick.Score + fit - i * 0.1, -order++);
                         if (candidates.Count == cap)

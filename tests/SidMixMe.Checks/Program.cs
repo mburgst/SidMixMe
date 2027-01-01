@@ -7,6 +7,7 @@ using SidMixMe.Sid;
 // Usage: SidMixMe.Checks [HVSC folder] [ROM folder] [part of a tune's name]
 //    or: SidMixMe.Checks --review folder [core mix setlist gui]
 //    or: SidMixMe.Checks --mix             the time line, with tunes made here
+//    or: SidMixMe.Checks --dj              DJ planning without audio rendering
 //    or: SidMixMe.Checks --gui folder [a.sid b.sid]   the window, with pictures in the folder
 //    or: SidMixMe.Checks --time tune.sid   how fast it renders
 //    or: SidMixMe.Checks --benchmark       synthetic analysis and PCM comparison
@@ -145,6 +146,18 @@ if (args is ["--sample", var sampleFolder])
 }
 if (args is ["--package", var samplePath, var wavPath])
     return MixChecks.Package(samplePath, wavPath);
+if (args is ["--dj"])
+{
+    int failed = 0;
+    void Verify(string name, bool pass)
+    {
+        Console.WriteLine($"{(pass ? "ok" : "FAIL")}    {name}");
+        if (!pass) failed++;
+    }
+    DjMixChecks.Run(Verify);
+    DjEditorChecks512.Run(Verify);
+    return failed == 0 ? 0 : 1;
+}
 if (args is ["--mix", ..])
     return await MixChecks.Run(args.Length > 1 ? args[1] : null);
 if (args is ["--speed", ..])

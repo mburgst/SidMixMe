@@ -23,7 +23,17 @@ internal static partial class DjMix
         var lead = At(host.Voices.Melody);
         double rhythm = donor.Similarity(pulse);
         if (pick.Role == VoiceRole.Drums) return rhythm;
-        if (pick.HostVoice == host.Voices.Melody && !IsLayer(pick)) lead = default;
+        bool replacesLead = pick.HostVoice == host.Voices.Melody && !IsLayer(pick);
+        if (replacesLead) lead = default;
+        double? melodyFit = replacesLead ? null : SampleHarmony(pick, host.Voices.Melody);
+        double? bassFit = pick.Role == VoiceRole.Bass ? null : SampleHarmony(pick, host.Voices.Bass);
+        if (melodyFit is < -0.2 || bassFit is < -0.2) return double.NegativeInfinity;
+        double crowd = lead.Height > 0 && Math.Abs(lead.Height - donor.Height) <= 4 ? donor.Similarity(lead) : 0;
+        if ((melodyFit ?? bassFit) is double local)
+        {
+            if (melodyFit.HasValue && bassFit.HasValue) local = (local + bassFit.Value) / 2;
+            return rhythm * 0.4 + 1.5 * local - crowd;
+        }
         int notes = lead.Notes;
         if (pick.Role != VoiceRole.Bass) notes |= At(host.Voices.Bass).Notes;
         if (notes == 0 || donor.Notes == 0) return rhythm * 0.4;
@@ -31,7 +41,6 @@ internal static partial class DjMix
         int adjacent = ((notes << 1) | (notes >> 11) | (notes >> 1) | (notes << 11)) & 4095;
         int clashes = BitOperations.PopCount((uint)(donor.Notes & adjacent & ~notes));
         if (shared == 0 && clashes > 0 && BitOperations.PopCount((uint)notes) <= 4) return double.NegativeInfinity;
-        double crowd = lead.Height > 0 && Math.Abs(lead.Height - donor.Height) <= 4 ? donor.Similarity(lead) : 0;
         return rhythm * 0.4 + (shared - clashes) * 0.25 - crowd;
     }
 
@@ -67,7 +76,13 @@ internal static partial class DjMix
             if (held.Contains(host.Id) || host.Lane >= 2 || host.LockTransition || subtle && lastHost == i - 1) continue;
             double before = i + 1 < decks.Length ? decks[i + 1].Start : ends[i];
             cache.Clear();
-            for (int pass = 0; pass < (creative ? 2 : 1); pass++)
+            double room = before - Math.Max(after, host.Start);
+            int budget = creative ? 2 : 1;
+            if (Measured(host) && !subtle && room >= 75) budget = creative ? (room >= 135 ? 4 : 3) : 2;
+            var existing = clips.Where(c => c.Sample?.HostId == host.Id).ToArray();
+            var local = existing.Select(c => (c.Md5 ?? c.File, c.Song, SampleInfo(c).Voice, Math.Round(c.In, 3))).ToHashSet();
+            var chosen = new HashSet<VoiceRole>();
+            for (int pass = existing.Length; pass < budget; pass++)
             {
                 var prefer = roles[(i + pass) % roles.Length];
                 Insert? best = null;
@@ -77,7 +92,9 @@ internal static partial class DjMix
                     var other = pick.Source.Clip;
                     var source = (other.Md5 ?? other.File, other.Song);
                     var id = (source.Item1, source.Song, pick.Voice, Math.Round(pick.From, 3));
+                    if (local.Contains(id)) return;
                     double penalty = last == source ? 0.5 : 0;
+                    if (chosen.Contains(pick.Role)) penalty += 1.25;
                     if (used.TryGetValue(id, out int recent))
                     {
                         if (recent == count) return;
@@ -87,7 +104,7 @@ internal static partial class DjMix
                     if (double.IsFinite(score) && (best is null || score > best.Score)) best = pick with { Score = score };
                 }
 
-                foreach (var slot in Spaces(host, phrases[i], after, before, i == 0, late: pass > 0))
+                foreach (var slot in Spaces(host, phrases[i], after, before, i == 0, late: pass % 2 == 1))
                 {
                     cancel.ThrowIfCancellationRequested();
                     if (reserved.Any(r => r.Start < slot.Start + slot.Duration + gap && r.End + gap > slot.Start)) continue;
@@ -110,7 +127,8 @@ internal static partial class DjMix
                                 pick = pick with { Score = pick.Score - pick.Space.Score + slot.Score,
                                     Space = slot with { Duration = pick.Space.Duration, Until = slot.From + (slot.Until - slot.From) * scale } };
                             }
-                            Consider(pick);
+                            if (pick != null) Consider(SelectCycle(pick));
+                            if (creative && j < i) Consider(Recall(slot, source, options.MaxTempoPercent));
                         }
                     }
                     foreach (var item in library)
@@ -118,9 +136,11 @@ internal static partial class DjMix
                 }
                 if (best is null) continue;
                 var sample = MakeSample(best, ids.TryGetValue(host.Id, out var saved) && saved.TryDequeue(out var id) ? id : null);
+                chosen.Add(best.Role);
                 clips.Add(sample);
                 reserved.Add((sample.Start, MixPlan.EndOf(sample)));
                 last = (sample.Md5 ?? sample.File, sample.Song);
+                local.Add((last.Value.File, sample.Song, best.Voice, Math.Round(best.From, 3)));
                 used[(last.Value.File, sample.Song, best.Voice, Math.Round(best.From, 3))] = ++count;
                 lastHost = i;
             }

@@ -6,7 +6,7 @@ namespace SidMixMe.Mixing;
 internal static partial class DjMix
 {
     internal sealed record Match(int Bars, double Leave, double Enter, double OutBpm, double InBpm);
-    private readonly record struct Candidate(double At, double Score, ushort Notes);
+    private readonly record struct Candidate(double At, double Score, ushort Notes, int Voice, double Period);
 
     // Stay on the original downbeats. The short section scan may have picked a
     // different subdivision, so verify the gates throughout each proposed overlap.
@@ -57,7 +57,10 @@ internal static partial class DjMix
             foreach (var right in entering)
             foreach (var left in leaving)
             {
-                double fit = Math.Abs(old.Semitones - next.Semitones) < 0.1 && (left.Notes & right.Notes) != 0 ? 0.45 : 0;
+                double? figure = FigureFit(old, left.Voice, left.At, left.Period, span / 2,
+                    next, right.Voice, right.At, span * ratio / 2);
+                double fit = figure is double local ? 1.65 * local :
+                    Math.Abs(old.Semitones - next.Semitones) < 0.1 && (left.Notes & right.Notes) != 0 ? 0.45 : 0;
                 double value = left.Score + right.Score + fit + 0.13 * bars - 0.15 * Math.Max(0, span - 31);
                 if (value <= score) continue;
                 best = new(bars, left.At, right.At, a, b);
@@ -94,6 +97,7 @@ internal static partial class DjMix
             if (weak * 5 > count || total < count * 56 || grid.Pulse[index] < 45) continue;
             var roles = Roles(clip, at + period / 2);
             if (roles is null) continue;
+            roles = SeparateBass(clip, roles, at);
             var bass = grid.Cell(index, roles.Bass);
             var drums = grid.Cell(index, roles.Drums);
             var lead = grid.Cell(index, roles.Melody);
@@ -103,6 +107,9 @@ internal static partial class DjMix
             if (part?.Kind is SectionKind.Intro or SectionKind.Outro or SectionKind.Break) score -= 0.75;
             if (incoming)
             {
+                if (grid.Part(index) == DjPart.Motif) score += 0.35;
+                if (grid.Part(index + count / 2) == DjPart.Break) score -= 1.5;
+                if (grid.Part(index + count) == DjPart.Refrain) score += 0.6;
                 if (lead.Hits == 0 && lead.Notes == 0) continue;
                 // Give the new lead room, but ensure there is a rhythm at handover.
                 var takeover = grid.Cell(index + count / 2, roles.Bass);
@@ -123,12 +130,16 @@ internal static partial class DjMix
             else
             {
                 if (drums.Hits < 2 && bass.Hits < 2) continue;
+                if (grid.Part(index) == DjPart.Break) continue;
+                if (grid.Part(index) == DjPart.Refrain && grid.Part(index - 1) == DjPart.Refrain) score -= 1;
                 score += Math.Min(1, drums.Hits / 6.0) + Math.Min(1, bass.Hits / 4.0);
                 score += drums.Similarity(grid.Cell(index + 1, roles.Drums));
                 score += 0.5 * bass.Similarity(grid.Cell(index + 1, roles.Bass));
                 if (BitOperations.PopCount(bass.Notes) == 1) score += 0.4;
             }
-            yield return new(at, score, incoming ? lead.Notes : bass.Notes);
+            double cycle = incoming ? 0 : Period(clip, roles.Bass, at, at + span, period);
+            yield return new(at, score, incoming ? lead.Notes : bass.Notes,
+                incoming ? roles.Melody : roles.Bass, cycle);
         }
     }
 

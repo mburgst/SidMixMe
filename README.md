@@ -425,13 +425,26 @@ You can edit their loops and volume points directly on the timeline.
 DJ Mix checks gate attacks, noise bursts and sustained pitches for each
 oscillator on the beat grid. It compares several entry and exit points,
 preferring repeating rhythms, a clear incoming lead and a bass part ready
-for the handover. This can move the start past a sparse intro. Set a Mix In
+for the handover. For pitched voices it compares the notes sounding on
+each beat of the repeated loop with the other tune, including transposition.
+An identical key can still give a poor match when the figures move in
+opposite directions. This can move the start past a sparse intro. Set a Mix In
 or Mix Out cue to keep a particular entry or exit.
 
+On the beat grid, **Break** marks a drop in activity over several bars.
+**Recurring motif** marks a returning pitched phrase. **Possible refrain**
+marks the strongest four-bar return after contrasting material. These
+are estimates. DJ Mix favours breaks for extra samples and tries to
+leave the refrain clear.
+
 The old groove can carry a second loop when another oscillator repeats its
-rhythm across bars. An upper voice can answer the incoming lead. With
+rhythm across bars. Each loop can span three, four, six or eight beats,
+depending on how its attacks and notes repeat. An upper voice can answer the incoming lead. With
 separate drums, the bass can change hands first. When bass and drums share
 one oscillator, short filtered hits bring the old rhythm back after the swap.
+With **Swap bass**, a compatible bass figure can also return for one or two
+bars during a long transition. Both bass faders and both low EQ curves
+switch together so the incoming bass makes room.
 Compatible keys allow a longer exchange. When three beats
 of one tune fit four of the other, the loop can follow that shared pulse.
 
@@ -444,9 +457,11 @@ removes the generated voice moves.
 **Samples on lane 3** appear automatically in DJ Mix. The first tune gets
 at least four bars to itself. The planner leaves room around transitions
 and looks for a steady break or a less busy phrase. It borrows one voice
-from another tune in the setlist, loops it for two, four or eight bars and
-marks its source with a loop cue. Bass and arpeggio parts need compatible
-keys. A tune can stay on its own if no suitable sample fits. The extra
+from another tune in the setlist, fits two to eight complete repetitions
+inside the available space and marks the source with a loop cue. The
+planner checks tonal samples against the local melody and bass when
+beat measurements are available. A tune can stay on its own if no
+suitable sample fits. The extra
 clips do not add chapters or transitions.
 
 Drums and arpeggios come in as extra layers. A borrowed bass usually
@@ -466,8 +481,12 @@ Listen to lane 3 and use Undo to reverse the insertion.
 
 Enable **Include library in DJ Mix** to let automatic plans borrow saved samples.
 Choose **Subtle**, **Balanced** or **Creative** and a minimum gap in seconds.
-The planner checks rhythm, pitch and overlapping melodic parts, and favours
-variety. It can leave a passage alone when no candidate fits.
+**Subtle** leaves a tune free after each insertion. **Balanced** allows up
+to two independent samples on a long measured tune. **Creative** allows
+up to four and can quote an earlier transition's exact bass loop when the
+local notes fit. The sample editor and **Save voice…** offer loops of
+½, ¾, 1, 1½ and 2 bars. Editing one sample reserves its space when
+SidMixMe plans the others again.
 
 **Update mix** and **Blend all** refresh automatic samples and keep edited
 or locked ones. Applying **Glide** or **Median** removes untouched samples.
@@ -1008,6 +1027,7 @@ The following checks use synthetic tunes unless a collection or tunes are suppli
 ```bash
 dotnet run --project tests/SidMixMe.Checks -c Release -- --review artifacts/review/local  # one build for the full review
 dotnet run --project tests/SidMixMe.Checks -c Release -- --mix               # mixer, effects, export
+dotnet run --project tests/SidMixMe.Checks -c Release -- --dj                # DJ planning and sample editing
 dotnet run --project tests/SidMixMe.Checks -c Release -- --benchmark         # fixed synthetic analysis and WAV export
 dotnet run --project tests/SidMixMe.Checks -c Release -- --index-benchmark   # 10k, 50k and 100k synthetic songs
 dotnet run --project tests/SidMixMe.Checks -c Release -- --wave-benchmark    # 10, 50, 100 and 250 four-second clips

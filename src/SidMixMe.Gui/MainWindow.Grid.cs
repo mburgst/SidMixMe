@@ -69,7 +69,19 @@ internal sealed partial class MainWindow
             var grid = Beats.Grid(draft, point);
             string drift = part.Drift(grid.Bpm, grid.Origin) is double d ? $"  ·  Drift {d * 1000:+0;-0;0} ms" : "";
             string repeat = part.RepeatOf is double t ? $"  ·  Repeat of {TimelineView.Clock(t, false)}" : "";
-            detail.Text = $"{part.Kind} {part.StructureConfidence:P0}{drift}{repeat}  ·  Energy {part.Energy:P0}";
+            string figure = "";
+            if (draft.Analysis is { Patterns: { } patterns, Bpm: > 0 } a)
+            {
+                int index = (int)Math.Floor((point - a.FirstBeat) * a.Bpm.Value / 240 + 1e-6);
+                figure = patterns.Part(index) switch
+                {
+                    DjPart.Break => "  ·  Break",
+                    DjPart.Motif => "  ·  Recurring motif",
+                    DjPart.Refrain => "  ·  Possible refrain",
+                    _ => ""
+                };
+            }
+            detail.Text = $"{part.Kind} {part.StructureConfidence:P0}{figure}{drift}{repeat}  ·  Energy {part.Energy:P0}";
             ToolTip.SetTip(detail, detail.Text);
         }
         sections.SelectionChanged += (_, _) =>

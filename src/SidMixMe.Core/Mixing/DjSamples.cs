@@ -90,6 +90,19 @@ internal static partial class DjMix
                 clip.Tempo.Points.Any(pt => pt.At > from && pt.At < to)) continue;
             double score = (p.Part.Kind == SectionKind.Break ? 3 : 0) + (bars >= 4 ? 1 : 0)
                 - p.Part.LeadActivity - (p.Part.Energy ?? 0.5);
+            if (Measured(clip))
+            {
+                var grid = clip.Analysis!.Patterns!;
+                int first = (int)Math.Floor(BeatAt(clip, from) / 4 + 1e-6);
+                int last = (int)Math.Ceiling(BeatAt(clip, to) / 4 - 1e-6);
+                int rests = 0, refrain = 0;
+                for (int i = first; i < last; i++)
+                {
+                    if (grid.Part(i) == DjPart.Break) rests++;
+                    if (grid.Part(i) == DjPart.Refrain) refrain++;
+                }
+                score += (3.0 * rests - 4.0 * refrain) / Math.Max(1, last - first);
+            }
             yield return new(p, from, to, start, end - start, bars, score);
         }
     }
@@ -159,6 +172,8 @@ internal static partial class DjMix
                             _ => cell.Height < 45 || cell.Notes == 0
                         })) continue;
                         double value = cell.Similarity(grid.Cell(j + 1, voice)) + Math.Min(1, cell.Hits / 8.0);
+                        if (grid.Part(j) == DjPart.Motif) value += 0.35;
+                        if (grid.Part(j) == DjPart.Break) value -= 0.5;
                         if (value > quality) (quality, pickFrom) = (value, at);
                     }
                     if (!double.IsFinite(quality)) return;
@@ -273,7 +288,6 @@ internal static partial class DjMix
             if (Edited(sample))
             {
                 clips.Add(previous is null ? sample : sample.Copy());
-                held.Add(host);
             }
             else if (options.DjMix && hosts[host].FirstOrDefault() is { } deck &&
                 (deck.Analysis is null || deck.Locked || deck.LockTransition))

@@ -37,8 +37,9 @@ internal static partial class DjMix
     }
 
     internal static bool Draw(Clip old, Clip next, double start, double end, double anchor, double nextEnd,
-        int bars, bool swapBass)
+        int bars, bool swapBass, out BassReturn? trade)
     {
+        trade = null;
         // Use the source grid on each side, including double time. A shared
         // fraction lands on the same downbeat through the two matched glides.
         double bar = (end - start) / bars;
@@ -59,11 +60,24 @@ internal static partial class DjMix
         // A short pedal works across a key change. Let a compatible drum
         // pattern run for two bars before repeating it.
         int loopBars = harmonic && !shared && bars >= 8 ? 2 : 1;
-        track.Loop = new VoiceLoop(start, start + bar * loopBars, end) { CrossfadeMs = 4, Dj = true };
+        double rhythmPeriod = Period(old, rhythm, start, end, bar * loopBars);
+        track.Loop = new VoiceLoop(start, start + rhythmPeriod, end) { CrossfadeMs = 4, Dj = true };
         int counter = bars >= 8 ? CounterVoice(old, outgoing, rhythm, start, bar) : 0;
         if (counter > 0)
-            old.Tracks[TrackIndex(counter)].Loop = new VoiceLoop(start, start + bar, end) { CrossfadeMs = 4, Dj = true };
+        {
+            double period = Period(old, counter, start, end, bar);
+            old.Tracks[TrackIndex(counter)].Loop = new VoiceLoop(start, start + period, end) { CrossfadeMs = 4, Dj = true };
+        }
+        if (swapBass && (shared || counter == outgoing.Bass))
+            trade = FindReturn(old, outgoing.Bass, start, bar, next, incoming, anchor, entryBar, bars);
         bool answer = counter > 0 && counter != outgoing.Bass;
+        if (answer && old.Tracks[TrackIndex(counter)].Loop is { } line &&
+            FigureFit(old, counter, start, line.To - start, (end - start) / 2,
+                next, incoming.Bass, anchor, (nextEnd - anchor) / 2) is < -0.2)
+        {
+            old.Tracks[TrackIndex(counter)].Loop = null;
+            answer = harmonic = false;
+        }
 
         var exit = new Phrase(start, end, DjSide.Exit);
         var entry = new Phrase(anchor, nextEnd, DjSide.Entry);
@@ -75,7 +89,8 @@ internal static partial class DjMix
             {
                 if (swapBass) exit.Switch(fader, 0.5, 1, 0);
                 else exit.Line(fader, (0, 1), (0.25, 1), (0.65, 0));
-                if (shared && bars >= 4 && swapBass)
+                if (trade is { } back) exit.Pulse(fader, back.From, back.To, 1);
+                else if (shared && bars >= 4 && swapBass)
                 {
                     // The EQ has already removed the low end. Bring back only
                     // two short, progressively quieter attacks of the old groove.
@@ -114,6 +129,11 @@ internal static partial class DjMix
             {
                 if (swapBass) entry.Switch(fader, 0.5, 0, 1);
                 else entry.Line(fader, (0.35, 0), (0.75, 1));
+                if (trade is { } back)
+                {
+                    entry.Switch(fader, back.From, 1, 0);
+                    entry.Switch(fader, back.To, 0, 1);
+                }
             }
             else if (v == incoming.Melody)
             {

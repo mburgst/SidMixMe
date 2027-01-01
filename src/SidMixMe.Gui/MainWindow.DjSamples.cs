@@ -40,8 +40,8 @@ internal sealed partial class MainWindow
         var source = Selector("SampleSource", ["Any source", .. decks.Select(c => $"{Short(c.Title)} · #{c.Song}")]);
         int voices = decks.Select(c => c.OscillatorCount).DefaultIfEmpty(3).Max();
         var voice = Selector("SampleVoice", ["Any", .. Enumerable.Range(1, voices).Select(v => $"V{v}")]);
-        double[] lengths = [0.5, 1, 2];
-        var length = Selector("SampleBars", ["½ bar", "1 bar", "2 bars"], 1);
+        double[] lengths = [0.5, 0.75, 1, 1.5, 2];
+        var length = Selector("SampleBars", ["½ bar", "¾ bar", "1 bar", "1½ bars", "2 bars"], 2);
         var repeats = Selector("SamplePlays", [.. Enumerable.Range(2, 7).Select(n => $"× {n}")],
             Math.Clamp(original.Plays, 2, 8) - 2);
         var filters = new Grid { ColumnDefinitions = new("*,90,100,86"), ColumnSpacing = 8 };

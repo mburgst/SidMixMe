@@ -50,8 +50,10 @@ internal sealed class AnalysisCache
         {
             try
             {
-                if (id.Full && ReadDetails(id) is { } hit) ready.SetResult(hit);
-                else if (id.Full && upgrade != null && ReadDetails(id, legacy: true) is { } prior)
+                var hit = id.Full ? ReadDetails(id) : null;
+                if (hit is not null && (hit.Patterns is not { MeasuredBeats: false } || upgrade is null))
+                    ready.SetResult(hit);
+                else if (id.Full && upgrade != null && (hit ?? ReadDetails(id, legacy: true)) is { } prior)
                 {
                     // The old record already contains the measured beat, sections and
                     // loudness. Only the original SID writes are needed for the bars.

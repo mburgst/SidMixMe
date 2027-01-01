@@ -49,7 +49,7 @@ internal sealed partial class MainWindow
             76, Math.Clamp(n, 0, Math.Max(0, clip.OscillatorCount - 1)));
         var role = SamplePicker("BookmarkCategory", Enum.GetNames<VoiceRole>(), 128);
         var length = SamplePicker("BookmarkLength", clip.Sample == null
-            ? ["½ bar", "1 bar", "2 bars"] : [$"{original.Length:0.##} s"], 100, clip.Sample == null ? 1 : 0);
+            ? ["½ bar", "¾ bar", "1 bar", "1½ bars", "2 bars"] : [$"{original.Length:0.##} s"], 100, clip.Sample == null ? 2 : 0);
         length.IsEnabled = voice.IsEnabled = clip.Sample == null;
         var favourite = new CheckBox { Content = "Favourite" };
         var status = new TextBlock { TextWrapping = TextWrapping.Wrap, Text =
@@ -70,7 +70,7 @@ internal sealed partial class MainWindow
         {
             try
             {
-                double[] bars = [0.5, 1, 2];
+                double[] bars = [0.5, 0.75, 1, 1.5, 2];
                 var entry = DjMix.Capture(clip, voice.SelectedIndex + 1, (VoiceRole)role.SelectedIndex, position,
                     bars[length.SelectedIndex], name.Text ?? "") with { Favourite = favourite.IsChecked == true };
                 _settings.Samples.Add(entry);

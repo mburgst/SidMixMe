@@ -540,7 +540,8 @@ public static partial class Blend
         VoiceFade? leaving = VoiceFade.Resolve(old, next.Transition, false, middle);
         VoiceFade? entering = VoiceFade.Resolve(next, next.Transition, true, nextMiddle);
         // Per-voice envelopes run before the master curve and leave manual automation intact.
-        if (djBars >= 2 && DjMix.Draw(old, next, start, end, anchor, nextEnd, djBars, swapBass))
+        DjMix.BassReturn? trade = null;
+        if (djBars >= 2 && DjMix.Draw(old, next, start, end, anchor, nextEnd, djBars, swapBass, out trade))
         {
             // Only taper the outer edges. Voice faders carry the shared groove.
             Down(old.Volume, start, end - oldBeat, end);
@@ -559,6 +560,7 @@ public static partial class Blend
             nextBeat = Math.Min(nextBeat, nextEnd - anchor);
             Down(old.Bass.Curve, start, middle - oldBeat / 2, middle + oldBeat / 2);
             Up(next.Bass.Curve, nextMiddle - nextBeat / 2, nextMiddle + nextBeat / 2, nextEnd);
+            trade?.Exchange(old.Bass.Curve, next.Bass.Curve, start, end, anchor, nextEnd);
         }
         double wasOut = old.Out;
         old.FadeOut = new BlendMark(start, end, wasOut, Echo: shape == TransitionShape.EchoOut, Voice: leaving, KeepBass: !swapBass);

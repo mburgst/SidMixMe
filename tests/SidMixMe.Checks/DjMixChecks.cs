@@ -6,6 +6,7 @@ internal static class DjMixChecks
 {
     internal static void Run(Action<string, bool> check)
     {
+        DjFigureChecks.Run(check);
         static Clip Tune(string title, VoiceRoles roles, double bpm = 120, int chips = 1) => new()
         {
             Title = title, File = title + ".sid", Song = 1, Length = 128, Out = 128, Bpm = bpm, Key = "Am",
