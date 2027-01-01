@@ -71,7 +71,7 @@ internal sealed partial class MainWindow
         void Select()
         {
             var ids = Chosen();
-            count.Text = $"{ids.Count} missing entries selected";
+            count.Text = ids.Count == 1 ? "1 missing entry selected" : $"{ids.Count} missing entries selected";
             append.IsEnabled = ids.Count > 0;
             detail.Text = (list.SelectedItem as CompareEntry)?.Detail;
             ToolTip.SetTip(detail, detail.Text);
@@ -90,8 +90,9 @@ internal sealed partial class MainWindow
         string Describe(Clip c)
         {
             var length = c.MaxSeconds switch { null => "default length", 0 => "whole tune", int n => $"{n} s" };
-            string cap = c.ProtectTempo ? "protected tempo" :
-                (c.Directional ?? new TempoBounds(null, null)).Describe(c.TempoLimit ?? options.MaxTempoPercent);
+            int limit = c.TempoLimit ?? options.MaxTempoPercent;
+            string cap = c.ProtectTempo ? "protected tempo" : c.Directional?.Describe(limit)
+                ?? (limit == 0 ? "unlimited tempo" : $"±{limit}%");
             return $"{length}, {cap}, {(c.Pinned ? "pinned" : "unpinned")}, {(c.SkipLeveling ? "own level" : "auto level")}";
         }
         CompareEntry Show(SetlistMatch match)

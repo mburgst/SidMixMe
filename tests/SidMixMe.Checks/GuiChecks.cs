@@ -827,8 +827,15 @@ internal static partial class GuiChecks
             && Named<ComboBox>("TempoChoice").SelectedIndex == 0 && Named<ComboBox>("MixTempoBox", true).SelectedIndex == 0
             && Named<ComboBox>("LengthBox", true).SelectedIndex == 5 && Named<ComboBox>("MixBarsBox", true).SelectedIndex == 1
             && Named<CheckBox>("MixSwapBassBox", true).IsChecked == false);
+        // Opening the imported project can start a fresh measurement of
+        // both sources. Match the other full-analysis checks above. Stop
+        // on the actual failure instead of indexing an empty timeline.
+        timer.Restart();
         Press("StartMixButton");
-        Check("the start screen makes a mix with all three tunes", WaitFor(() => document.Mix.Clips.Count == 3, 120));
+        bool built = WaitFor(() => document.Mix.Clips.Count == 3 || !Named<Button>("CancelButton").IsVisible, 400)
+            && document.Mix.Clips.Count == 3;
+        Check($"the start screen makes a mix with all three tunes ({timer.Elapsed.TotalSeconds:F1} s) · {Named<TextBlock>("StatusText").Text}", built);
+        if (!built) return;
         var clips = document.Mix.Clips;
         Check("the first tune at 94 BPM leaves both 120 BPM tunes at their own speed",
             clips is [{ Bpm: > 93 and < 95 }, { Bpm: > 119 and < 121 }, { Bpm: > 119 and < 121 }]
