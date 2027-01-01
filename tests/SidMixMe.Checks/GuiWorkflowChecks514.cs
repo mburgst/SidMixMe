@@ -89,8 +89,8 @@ internal static partial class GuiChecks
         for (int i = 0; i < 1000; i++)
             mix.Clips.Add(new Clip { File = file, Song = 1, Length = 6, Start = 6 * i, Out = 6, Bpm = 120,
                 Tracks = [new(), new(), new(), new()] });
-        // Use a real, fully rendered synthetic SID so that each measured edit
-        // rebuilds the playback plan for all one thousand audible clips.
+        // Use a real, fully rendered synthetic SID so that the playback plan
+        // contains all one thousand audible clips throughout the measurement.
         var audio = doc.Stems.FinalSounds([mix.Clips[0]], null, default);
         Check("rendered audio for the control benchmark", WaitFor(() => audio.IsCompleted, 60)
             && audio.GetAwaiter().GetResult()[0] is { IsFinal: true, Sound: not null });
@@ -100,6 +100,8 @@ internal static partial class GuiChecks
         string initial = doc.Snapshot;
         Clip clip = doc.Mix.Clips[15];
         var variant = doc.Mix.Variants![0];
+        var originalPlan = doc.Player.Plan;
+        Check("all 1000 clips are in the audible plan", originalPlan.Clips.Length == 1000);
         var edits = new List<double>();
         var moves = new List<double>();
         for (int i = 0; i < 45; i++)
@@ -122,6 +124,12 @@ internal static partial class GuiChecks
             !doc.IsModified && doc.Mix.Variants![0] == variant && doc.Mix.Clips[15] == clip &&
             doc.Snapshot == initial && doc.Mix.ToJson() == initial && doc.History.Bytes < 16000);
         doc.Redo();
+        var changedPlan = doc.Player.Plan;
+        Check("a control redo shares unchanged audio and leaves the previous plan immutable",
+            changedPlan.Clips[15].Clip.Gain == 0.3 && originalPlan.Clips[15].Clip.Gain != 0.3 &&
+            ReferenceEquals(originalPlan.Index, changedPlan.Index) &&
+            ReferenceEquals(originalPlan.Clips[14], changedPlan.Clips[14]) &&
+            !ReferenceEquals(originalPlan.Clips[15], changedPlan.Clips[15]));
         Check("control redo restores both curves and gain", doc.IsModified && clip.FilterCurve.At(3) == -0.5 &&
             clip.Tracks[0].Volume.At(2) == 0.2 && clip.Gain == 0.3);
         doc.BeginControl(clip, "Cancel fader");
@@ -137,5 +145,10 @@ internal static partial class GuiChecks
         Check("mixed history crosses project snapshots in either direction", doc.Snapshot == initial && !doc.IsModified);
         doc.JumpHistory(3);
         Check("jump restores a master edit after structural changes", doc.Mix.ToJson() == last && doc.IsModified);
+        var selected = doc.Mix.Clips[0];
+        doc.EditControl(selected, () => selected.Solo = true, "Solo");
+        Check("solo rebuilds the active set", doc.Player.Plan.Clips is [var only] && only.Clip.Id == selected.Id);
+        doc.Undo();
+        Check("undo solo restores all audible clips", doc.Player.Plan.Clips.Length == 999);
     }
 }

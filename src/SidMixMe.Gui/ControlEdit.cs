@@ -98,12 +98,13 @@ internal sealed partial class MixDocument
             }
             else _localDirty = true;
         }
-        RefreshPlan();
+        RefreshPlan(previous);
     }
 
     private void Travel(int offset)
     {
         bool structural = false;
+        var single = Math.Abs(offset) == 1 ? History.PeekLocal(offset) : null;
         while (offset != 0)
         {
             int direction = Math.Sign(offset);
@@ -129,7 +130,7 @@ internal sealed partial class MixDocument
         }
         History.FinishMove();
         _revision++;
-        if (!structural) { RefreshPlan(); return; }
+        if (!structural) { RefreshPlan(single); return; }
         foreach (Clip clip in Mix.ProjectTunes) MixFile.Locate(clip, _settings.HvscFolder);
         RestoreAnalysis(undo: true);
         Touch();

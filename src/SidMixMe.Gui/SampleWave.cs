@@ -18,6 +18,7 @@ internal sealed class SampleWave : Control
     private int _voice;
     private short[]? _peaks;
     private bool _requested;
+    internal bool HasWave => _peaks is { Length: > 0 };
 
     internal SampleWave(StemService stems)
     {
@@ -58,7 +59,11 @@ internal sealed class SampleWave : Control
                 _requested = true;
             }
             var state = _stems.Peek(_clip);
-            if (state.IsFinal || state.Error != null) _timer.Stop();
+            if (state.IsFinal || state.Error != null)
+            {
+                _timer.Stop();
+                InvalidateVisual();
+            }
             if (state.Sound is not { } sound || _voice >= sound.TrackCount) return;
             sound.UpdatePeaks();
             _peaks = sound.Peaks[_voice];
@@ -73,8 +78,15 @@ internal sealed class SampleWave : Control
     {
         base.Render(dc);
         double width = Bounds.Width, mid = Bounds.Height / 2;
+        if (_clip == null) return;
         dc.FillRectangle(Brushes.Black, new Rect(Bounds.Size));
-        if (_clip is null || _peaks is not { Length: > 0 } peaks) return;
+        if (_peaks is not { Length: > 0 } peaks)
+        {
+            var text = new FormattedText(_timer.IsEnabled ? "Loading waveform…" : "Waveform unavailable",
+                System.Globalization.CultureInfo.InvariantCulture, FlowDirection.LeftToRight, Typeface.Default, 12, Brushes.LightGray);
+            dc.DrawText(text, new Point(8, mid - text.Height / 2));
+            return;
+        }
         int from = Math.Clamp((int)(_clip.In * StemSet.PeaksPerSecond), 0, peaks.Length - 1);
         int end = Math.Clamp((int)Math.Ceiling(_clip.Out * StemSet.PeaksPerSecond), from + 1, peaks.Length);
         int max = 1;

@@ -157,13 +157,14 @@ internal sealed partial class MixDocument : IDisposable
     {
         if (_local != null) { _snapshot = null; ViewVersion++; }
         else { Mix.FollowMarkers(); InvalidateState(); }
-        RefreshPlan();
+        RefreshPlan(_local);
     }
 
-    private void RefreshPlan()
+    private void RefreshPlan(ControlEdit? edit = null)
     {
         if (_before is null) PruneSelection();
-        Player.Plan = MixPlan.Create(Mix, Stems, preview: true);
+        Player.Plan = edit == null ? MixPlan.Create(Mix, Stems, preview: true)
+            : Player.Plan.AdjustControl(Mix, Stems, edit.Id);
         _settle.Stop();
         _settle.Start();
         Changed?.Invoke();

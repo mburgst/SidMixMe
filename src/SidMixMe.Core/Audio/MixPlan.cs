@@ -56,11 +56,44 @@ public sealed class MixPlan
     /// <summary>Seconds until the last clip ends.</summary>
     public double Length { get; }
 
-    private MixPlan(ClipPlan[] clips, double gain, double length)
+    private MixPlan(ClipPlan[] clips, double gain, double length, PlaybackIndex? index = null)
     {
         (Clips, Gain, Length) = (clips, gain, length);
         // A straight pass is cheaper for a single transition.
-        if (clips.Length >= 8) Index = new PlaybackIndex(clips);
+        if (clips.Length >= 8) Index = index ?? new PlaybackIndex(clips);
+    }
+
+    // While a fader is moving the source files and timeline positions are
+    // unchanged. Keep the immutable plan held by the audio callback intact.
+    // The regular settle pass rechecks files and takes over any new renders.
+    internal MixPlan AdjustControl(Mix mix, StemService stems, string? id)
+    {
+        if (id == null) return new MixPlan(Clips, mix.Gain, Length, Index);
+        if (Clips.Length != mix.Clips.Count) return Create(mix, stems, preview: true);
+
+        int changed = -1;
+        for (int i = 0; i < Clips.Length; i++)
+        {
+            Clip c = mix.Clips[i];
+            // Ducking can change a second clip. Solo and mute can change
+            // membership of the playback index and the worker priorities.
+            var old = Clips[i].Clip;
+            if (old.Id != c.Id || c.Sample != null || c.Mute || c.Solo || old.Solo ||
+                old.Semitones != c.Semitones || old.KeepPitch != c.KeepPitch)
+                return Create(mix, stems, preview: true);
+            if (c.Id == id) changed = i;
+        }
+        if (changed < 0) return Create(mix, stems, preview: true);
+
+        var clip = mix.Clips[changed];
+        var sound = stems.InspectTimeline(clip, out _);
+        if (sound.Sound == null) return Create(mix, stems, preview: true);
+        var next = FromSounds(new Mix { Clips = [clip] }, [sound]).Clips[0];
+        var copy = (ClipPlan[])Clips.Clone();
+        var previous = copy[changed];
+        copy[changed] = next;
+        bool sameTaps = previous.EchoFrom == next.EchoFrom && previous.EchoDelay == next.EchoDelay;
+        return new MixPlan(copy, mix.Gain, Length, sameTaps ? Index : null);
     }
 
     /// <summary>

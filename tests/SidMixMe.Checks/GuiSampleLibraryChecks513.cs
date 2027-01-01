@@ -42,6 +42,8 @@ internal static partial class GuiChecks
         Activate(library, "Update");
         Check("the sample rating survives a refresh outside project history",
             list.ItemCount == 1 && rating.SelectedIndex == 5 && before == document.Snapshot);
+        Check("draw the selected voice after the rating refresh", WaitFor(() => wave.HasWave, 35));
+        Wait(0.1);
         Picture("513-sample-library", library);
         if (!_setlist)
         {
