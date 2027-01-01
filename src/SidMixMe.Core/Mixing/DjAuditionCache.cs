@@ -85,6 +85,9 @@ internal sealed class DjAuditionCache(string? folder = null, string engine = "")
             c.File = c.Title = c.Author = "";
             c.SourceId = null;
             c.Start = Math.Round(original.Start * rate - origin, 6);
+            // JSON keeps the sign of a negative zero. A whole-frame
+            // translation can otherwise miss just below a frame boundary.
+            if (c.Start == 0) c.Start = 0d;
             c.BuiltStamp = null;
             c.BuiltStart = null;
             c.Colour = null;

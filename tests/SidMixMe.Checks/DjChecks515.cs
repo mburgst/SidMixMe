@@ -126,6 +126,31 @@ internal static class DjChecks515
         Console.WriteLine($"DJ style cache 5 tunes {expected} ratings {hits} hits cold {cold:F1} ms warm {warm:F1} ms saved {(1 - warm / cold) * 100:F1}%");
         check("cached DJ ratings preserve the chosen styles and tempo", expected > 0 && hits == expected &&
             first.Select(c => c.FadeIn?.Dj).SequenceEqual(again.Select(c => c.FadeIn?.Dj)));
+        using var reopened = new StemService(C64Roms.None, Player.SampleRate);
+        var fresh = await DjPreview.Prepare(reopened, list, null, default);
+        var rebuilt = AutoMix.Build(list, options with { Preview = fresh }).Clips;
+        check("a reopened engine chooses the same DJ finalists from persisted scores",
+            fresh.Hits >= expected * 0.9 && first.Select(c => c.FadeIn?.Dj).SequenceEqual(rebuilt.Select(c => c.FadeIn?.Dj)));
+        // These five entries deliberately share the same source and settings.
+        // Compare both channels of every actual overlap, including loop joins.
+        var sound = preview.Audio(list[0])!;
+        var reloaded = fresh.Audio(list[0])!;
+        var originalPlan = MixPlan.Create(new Mix { Clips = first }, _ => new(sound, false, true, 1, null));
+        var storedPlan = MixPlan.Create(new Mix { Clips = rebuilt }, _ => new(reloaded, false, true, 1, null));
+        var x = new MixRenderer(Player.SampleRate);
+        var y = new MixRenderer(Player.SampleRate);
+        var a = new float[8192];
+        var b = new float[8192];
+        bool equal = originalPlan.Length == storedPlan.Length, audible = false;
+        long frames = (long)Math.Ceiling(originalPlan.Length * Player.SampleRate);
+        for (long pos = 0; pos < frames && equal; pos += a.Length / 2)
+        {
+            x.Render(originalPlan, pos, a);
+            y.Render(storedPlan, pos, b);
+            equal = a.AsSpan().SequenceEqual(b);
+            audible |= a.Any(sample => sample != 0);
+        }
+        check("cold and reopened DJ arrangements are PCM-identical", equal && audible);
         var source = new Mix { Clips = [list[0].Copy(), list[1].Copy()], Options = options };
         source.Clips[1].Start = 32;
         source.Clips[1].Lane = 1;
