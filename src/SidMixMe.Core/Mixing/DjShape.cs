@@ -1,7 +1,7 @@
 namespace SidMixMe.Mixing;
 
-// Keep only two preceding handovers. These values belong to the search,
-// never to the saved automation or the audio cache.
+// Keep only two handovers, including across a project save and reopen.
+// The compact description steers future choices independently of playback.
 internal readonly record struct DjShape(string? Break, int Beats, double Swap, int First,
     bool Hint, bool Return, double Carry, double Contrast)
 {

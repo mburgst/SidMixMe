@@ -123,7 +123,8 @@ public static partial class Blend
         {
             if (Math.Abs(target - plan.Swap) * best.Section.Bars < 0.99) continue;
             var trial = new DjTrial(plan.Style, plan.Tempo, style.Score)
-                { Texture = plan.Texture, Landmark = best.Section.Landmark, BassTarget = target };
+                { Texture = plan.Texture, Landmark = best.Section.Landmark, BassTarget = target,
+                    BassSource = plan.BassSource };
             if (Arrange(old, next, project, best.Section, trial, reference) is { } take &&
                 take.Trial.Swap != plan.Swap) yield return take;
         }

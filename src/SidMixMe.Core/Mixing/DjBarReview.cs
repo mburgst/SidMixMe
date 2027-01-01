@@ -102,8 +102,12 @@ internal sealed partial class DjAlternative
 {
     internal DjBar[] Bars() => DjMix.RateBars(Left, Right, Beats / 4, Choice.Guide, Choice.BassAt ?? 0.5, Choice.BreakBeats);
 
-    internal bool CanSoften(DjBar bar) => bar.Outgoing > 0 &&
-        !Held(false, bar.Outgoing - 1 + (bar.Outgoing - 1) / 3);
+    internal bool CanSoften(DjBar bar)
+    {
+        if (bar.Outgoing <= 0) return false;
+        int track = bar.Outgoing - 1 + (bar.Outgoing - 1) / 3;
+        return track != _outBass && !Held(false, track);
+    }
 
     // Keep existing fader nodes, including short replies within this bar.
     // Evaluate the draft copies first. Reject a gain change if it hurts a

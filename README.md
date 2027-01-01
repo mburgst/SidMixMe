@@ -622,19 +622,26 @@ On a measured grid the planner looks for a distinctive two-bar figure in
 the incoming tune. It works back from that figure to find a pickup and
 can leave the old tune earlier to make room. It compares the opening,
 middle and ending of a phrase. Longer overlaps get more credit when the
-last bars bring a variation or a change of section.
+last bars bring a variation or a change of section. Earlier entries can
+stay in the running when a quieter pickup leads into a strong hook.
 
 A pitched voice can enter at the cue over the old rhythm. The other
 parts can wait for a rest, the end of the opening phrase or the bass
 change. There is no three-voice limit. The planner weighs clashes using
-register, harmony, relative levels and coincident attacks.
+register, harmony, relative levels and coincident attacks. On longer
+overlaps another pitched part can briefly enter for two or four beats,
+drop out and return with the full accompaniment.
 
 Up to two outgoing voices can take turns answering the incoming line.
 Longer answers can shrink from eight beats to four and then two. A final
 single beat or a short **Stutter Exit** fill can close the phrase. Another
 option is to silence a drum loop for at least one bar, then bring it back
 in phase for one cycle or a shorter fill. The planner discards loops with
-less than a quarter beat of estimated audible repetition.
+less than a quarter beat of estimated audible repetition. It compares
+pitch contours and attack patterns in a call and its reply, including
+contrary motion. Quieter replies can taper away between accents. The
+planner also tests pairs of voices on shared cycles of 3, 4, 6, 8 or
+12 source beats when both voices show evidence of the same period.
 
 With **Swap bass**, the planner can compare different handover beats
 while keeping the source cues, style, loops and tempo plan. The low EQ
@@ -644,6 +651,8 @@ new bass. A return can fill a rest or replace a matching pedal. The planner
 can also try a one-bar replacement over an active bass when the old loop
 fits the other pitched voices and the incoming rhythm can restart. Both
 bass faders and both low EQ curves switch together for the return.
+The search tries different source bars and handover beats for this
+exchange. Old percussion can fill gaps between new hits after the swap.
 
 Each style can change tempo before the overlap, after it, on both sides
 of a shared tempo, or gradually through it. For compatible three-against-four
@@ -657,12 +666,15 @@ It can strip the mix down to drums and bass, isolate an arpeggio or
 rebuild the accompaniment in stages after a four-beat break. A one-beat
 stop needs a fresh downbeat and a gap or change in the incoming phrase.
 The audio check distinguishes these planned breaks from an accidental
-loss of bass and checks the energy of the following beat.
+loss of bass and checks the energy of the following beat. While building
+a set, the planner compares the previous two transitions for similar
+breaks, bass timing, entry voices, overlap after the swap and contrast.
 
-Each stereo preview covers the whole overlap and up to two bars of the
-incoming tune afterwards. Short samples of each oscillator in four
-frequency bands help estimate how clearly the lead comes through and
-whether the new tune takes over. The stereo check listens for low-end
+Each stereo preview includes up to two bars on either side of the
+overlap. The planner checks for a recognisable opening, a passage
+shared by both tunes, an arrival and a clean handover. Short samples
+of each oscillator in four frequency bands help set the level of quiet
+replies under the new lead. The stereo check listens for low-end
 gaps, closely spaced kick attacks, level jumps, repeated bars and clicks.
 These checks are estimates. Playback uses the editable curves and loops
 saved in the project. Without suitable source audio the planner uses the

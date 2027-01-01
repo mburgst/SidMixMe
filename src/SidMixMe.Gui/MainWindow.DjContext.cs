@@ -118,6 +118,8 @@ internal sealed partial class MainWindow
         var hear = new Button { Content = "Hear selection", Name = "ContextHear", IsEnabled = false };
         var stop = new Button { Content = "Stop", IsEnabled = false };
         var mono = new CheckBox { Content = "Mono", Name = "ContextMono" };
+        var cancel = new Button { Content = "Cancel check", Name = "ContextCancel" };
+        ToolTip.SetTip(cancel, "Stop measuring. Finished takes and the current preview remain available.");
         using var source = new CancellationTokenSource();
         var token = source.Token;
         using var loop = new InspectionLoop(_document, stop, mono, text => layers.Text = text);
@@ -129,7 +131,7 @@ internal sealed partial class MainWindow
             Margin = new Thickness(16), Spacing = 8, Children =
             {
                 header, switches, summary, progress, list, layers,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { hear, stop, mono } },
+                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 10, Children = { hear, stop, mono, cancel } },
                 new TextBlock { Text = "Includes layers, ducking, effects, gain and limiting. Preview mutes are excluded. Switch takes to hear the same beat.",
                     FontSize = 12, TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Soft) },
                 DialogButtons(dialog, "Close")
@@ -176,7 +178,7 @@ internal sealed partial class MainWindow
                 foreach (var (i, button) in buttons.Index())
                 {
                     button.IsEnabled = i != index && results[i] != null;
-                    string detail = results[i] is { } result ? $"{result.Report.Issues.Count} warnings" : "Checking…";
+                    string detail = results[i] is { } result ? $"{result.Report.Issues.Count} warnings" : token.IsCancellationRequested ? "Cancelled" : "Checking…";
                     ToolTip.SetTip(button, $"{versions[i].Target.FadeIn?.Dj?.Style ?? "Timeline"} · {detail}");
                 }
                 string level = report.Lufs is double lufs ? $"{lufs:F1} LUFS" : "Silence";
@@ -223,6 +225,17 @@ internal sealed partial class MainWindow
             var chosenClip = versions[first].Target;
             double entryTime = chosenClip.FadeIn is { } startMark ? MixDocument.PlaceOf(chosenClip, startMark.From) : chosenClip.Start;
             Player.PreviewSlice? quick = null;
+            cancel.Click += (_, _) =>
+            {
+                cancel.IsEnabled = false;
+                cancel.Content = "Check cancelled";
+                source.Cancel();
+                if (results[first] == null) summary.Text = quick == null
+                    ? "Check cancelled before the first result."
+                    : "Quick cue only. Full mix measurements cancelled.";
+                foreach (var (index, button) in buttons.Index())
+                    if (results[index] == null) ToolTip.SetTip(button, "Cancelled");
+            };
             hear.Click += (_, _) =>
             {
                 if (results[chosen] != null) Hear();
@@ -241,7 +254,7 @@ internal sealed partial class MainWindow
                     quick = cue;
                     hear.Content = "Hear entry";
                     hear.IsEnabled = true;
-                    summary.Text = $"{versions[first].Label} · Quick cue with 1 s of lead-in. Full mix measurements are pending.";
+                    summary.Text = $"{versions[first].Label} · Approximate quick cue with a short lead-in. Full mix measurements are pending.";
                 }
                 catch (OperationCanceledException) when (early.IsCancellationRequested) { }
                 catch (Exception ex) when (DjPreview.Recoverable(ex))
@@ -266,6 +279,7 @@ internal sealed partial class MainWindow
                     if (playing) Hear();
                     return;
                 }
+                if (results[first] == null) return; // Fill will enable already finished comparisons.
                 buttons[index].IsEnabled = true;
                 ToolTip.SetTip(buttons[index], $"{versions[index].Target.FadeIn?.Dj?.Style ?? "Timeline"} · {inspection.Report.Issues.Count} warnings");
             }
@@ -291,6 +305,7 @@ internal sealed partial class MainWindow
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception e) { if (!token.IsCancellationRequested) summary.Text = $"Cannot check this passage. {e.GetBaseException().Message}"; }
+        finally { cancel.IsEnabled = false; }
         await shown;
     }
 }

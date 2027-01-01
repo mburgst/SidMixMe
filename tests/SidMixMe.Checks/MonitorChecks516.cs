@@ -48,25 +48,33 @@ internal static class MonitorChecks516
             revised.Clips[^1].Locked = true;
             check("locked inserts refuse level corrections", !test.CanApply(revised));
 
-            var patch = await result.Test(context, limiter, target, stems, default, local: true);
+            // Keep the overloaded fixture for the whole-clip trial above. A
+            // moderate overload also exercises the smallest complete fix.
+            var moderate = Mix.FromJson(snapshot);
+            moderate.Clips[^1].Gain *= Math.Pow(10, (7 - test.Before) / 20);
+            var moderateScan = await MixExport.Inspect(moderate, stems, null, default);
+            var eventToFix = moderateScan.Report.Issues.First(i => i.Kind == MasterProblem.Limiter);
+            string beforePatch = moderate.ToJson();
+            var patch = await moderateScan.Test(moderate, eventToFix, target, stems, default, local: true);
             Console.WriteLine($"Local gain search {patch.Attempts} trials · {patch.AdjustmentDb} dB · reduction {patch.Before:F1} → {patch.After:F1}");
             check("local diagnosis chooses a safe half-dB step and leaves the input unchanged",
-                patch.Local && patch.CanApply(context) && patch.AdjustmentDb < 0 && patch.AdjustmentDb * 2 % 1 == 0 &&
-                (patch.After > 0 || patch.Attempts == -2 * patch.AdjustmentDb) && context.ToJson() == snapshot);
-            if (patch.CanApply(context))
+                patch.Local && patch.CanApply(moderate) && patch.AdjustmentDb < 0 && patch.AdjustmentDb * 2 % 1 == 0 &&
+                patch.After == 0 && patch.Attempts == -2 * patch.AdjustmentDb && moderate.ToJson() == beforePatch);
+            if (patch.CanApply(moderate))
             {
-                var copy = Mix.FromJson(snapshot);
+                var copy = Mix.FromJson(beforePatch);
                 patch.Apply(copy);
                 copy = Mix.FromJson(copy.ToJson());
                 var insert = copy.Clips[^1];
                 var updated = await MixExport.Inspect(copy, stems, null, default, patch.Range);
                 check("local ramp survives save/reload and preserves automation, ducking and the exact audition",
-                    insert.LevelCuts is { Length: 1 } && insert.Gain == layer.Gain && insert.Volume.Points.SequenceEqual(layer.Volume.Points) &&
-                    updated.Plan.Clips[0].Tracks[0].Settings.Volume.At(0.5) < 1e-6 &&
+                    insert.LevelCuts is { Length: 1 } && insert.Gain == moderate.Clips[^1].Gain && insert.Volume.Points.SequenceEqual(layer.Volume.Points) &&
+                    updated.Plan.Clips[0].Tracks[0].Settings.Volume.Points.SequenceEqual(
+                        moderateScan.Plan.Clips[0].Tracks[0].Settings.Volume.Points) &&
                     patch.Proposal.Capture(patch.Range, default).Captured!.SequenceEqual(updated.Capture(patch.Range, default).Captured!));
                 if (patch.After == 0 && patch.AdjustmentDb < -0.5)
                 {
-                    var previous = Mix.FromJson(snapshot);
+                    var previous = Mix.FromJson(beforePatch);
                     target.Change(previous, Math.Pow(10, (patch.AdjustmentDb + 0.5) / 20), patch.Cut);
                     var prior = await MixExport.Inspect(previous, stems, null, default, patch.Range);
                     check("the next smaller level correction still limits or creates a new problem",
@@ -130,7 +138,9 @@ internal static class MonitorChecks516
         var full = MasterCheck.Measure(updated, null, default);
         var all = timer.Elapsed.TotalMilliseconds;
         timer.Restart();
-        var actual = MasterCheck.Measure(updated, null, default, null, reuse);
+        // The disk must still contain the original arrangement at restart.
+        // Otherwise the last checkpoint could already include both edits.
+        var actual = MasterCheck.Measure(updated, null, default, null, reuse, store: false);
         var elapsed = timer.Elapsed.TotalMilliseconds;
         double fraction = reuse.ReusedFrames / (updated.Length * Player.SampleRate);
         Console.WriteLine($"Selective master review 100 clips skipped {fraction:P1} frames · full {all:F1} ms · edited {elapsed:F1} ms");

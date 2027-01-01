@@ -177,7 +177,7 @@ internal sealed partial class MainWindow
         solo.Click += (_, _) => Hear(true);
         stop.Click += (_, _) => { session.Stop(); status.Text = ""; };
         score.Click += async (_, _) => await ListenAndRate();
-        ToolTip.SetTip(ruler, "Click the nearest event to hear it. The gold marker follows the selected event.");
+        ToolTip.SetTip(ruler, "Click an event marker or a bar to hear it. Gold marks the selection.");
         ToolTip.SetTip(grades, "Estimated from beat attacks, low-end coverage, compatible pitches, fader levels and simultaneous voices. A higher number is better.");
         dialog.Content = new StackPanel
         {
@@ -216,13 +216,15 @@ internal sealed partial class MainWindow
                 var colour = bar.Score < 70 ? Brushes.IndianRed : bar.Score < 90 ? Brushes.Orange : Brushes.MediumSeaGreen;
                 dc.FillRectangle(colour, new Rect((bar.Number - 1) * w + 1, Bounds.Height - h, Math.Max(1, w - 2), h));
             }
-            foreach (var (index, item) in Items.Index())
+            if (Ratings.Length == 0)
             {
-                if (Ratings.Length != 0) break;
-                double x = 2 + item.Fraction * (Bounds.Width - 5);
-                if (item.Incoming > 0) dc.FillRectangle(Brushes.MediumSeaGreen, new Rect(x - 2, 4, 5, 12));
-                if (item.Outgoing > 0) dc.FillRectangle(Brushes.DeepSkyBlue, new Rect(x - 2, 20, 5, 12));
-                if (item.Incoming + item.Outgoing == 0) dc.FillRectangle(Brushes.Orange, new Rect(x - 2, 10, 5, 16));
+                foreach (var item in Items)
+                {
+                    double x = 2 + item.Fraction * (Bounds.Width - 5);
+                    if (item.Incoming > 0) dc.FillRectangle(Brushes.MediumSeaGreen, new Rect(x - 2, 4, 5, 12));
+                    if (item.Outgoing > 0) dc.FillRectangle(Brushes.DeepSkyBlue, new Rect(x - 2, 20, 5, 12));
+                    if (item.Incoming + item.Outgoing == 0) dc.FillRectangle(Brushes.Orange, new Rect(x - 2, 10, 5, 16));
+                }
             }
             if ((uint)Selected < Items.Length)
                 dc.FillRectangle(Brushes.Gold, new Rect(1 + Items[Selected].Fraction * (Bounds.Width - 5), 0, 3, Bounds.Height));
@@ -231,8 +233,12 @@ internal sealed partial class MainWindow
         protected override void OnPointerPressed(PointerPressedEventArgs e)
         {
             if (Items.Length == 0 || !e.GetCurrentPoint(this).Properties.IsLeftButtonPressed) return;
-            double part = (e.GetPosition(this).X - 2) / Math.Max(1, Bounds.Width - 5);
-            Choose?.Invoke(Enumerable.Range(0, Items.Length).MinBy(i => Math.Abs(Items[i].Fraction - part)));
+            double x = e.GetPosition(this).X;
+            double part = (x - 2) / Math.Max(1, Bounds.Width - 5);
+            int index = Ratings.Length > 0
+                ? Math.Clamp((int)(x * Ratings.Length / Math.Max(1, Bounds.Width - 1)), 0, Ratings.Length - 1)
+                : Enumerable.Range(0, Items.Length).MinBy(i => Math.Abs(Items[i].Fraction - part));
+            Choose?.Invoke(index);
             e.Handled = true;
         }
     }

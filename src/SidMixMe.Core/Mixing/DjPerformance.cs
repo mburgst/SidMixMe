@@ -23,8 +23,10 @@ internal sealed record DjDecision(string Style, string Tempo, double? BassAt, in
     public string? BreakKind { get; init; }
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DjPartLocks? Locks { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore] internal DjShape? Shape { get; init; }
-    [System.Text.Json.Serialization.JsonIgnore] internal DjShape? Earlier { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DjShape? Shape { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DjShape? Earlier { get; init; }
 }
 
 internal sealed class DjTrial(string style, DjTempo tempo, double score)
@@ -247,12 +249,28 @@ internal static partial class DjMix
                     // Audition the pair on one native cycle even if its two
                     // individually strongest periods are incommensurate.
                     double unit = 60 / a.Clip.Analysis!.Bpm!.Value;
+                    double quality = double.NegativeInfinity;
                     foreach (int beats in new[] { 3, 4, 6, 8, 12 })
                     {
                         double period = unit * beats;
-                        if (period >= common && common > 0) continue;
-                        if (JointPeriod(a, x with { Period = period }, y with { Period = period }, bar) > 0)
-                            common = period;
+                        if (JointPeriod(a, x with { Period = period }, y with { Period = period }, bar) == 0)
+                            continue;
+                        // A shorter, transposed fragment may pass the phase
+                        // test too. Prefer the actual return of both patterns.
+                        int matches = 0;
+                        for (int j = 0; j < beats; j++)
+                        {
+                            double t = (x.Offset * bar + j * unit) / a.Span;
+                            double next = t + period / a.Span;
+                            if (a.Notes(x.Voice, t) == a.Notes(x.Voice, next)) matches++;
+                            if (a.Notes(y.Voice, t) == a.Notes(y.Voice, next)) matches++;
+                            if (a.Attacks(x.Voice, t) == a.Attacks(x.Voice, next)) matches++;
+                            if (a.Attacks(y.Voice, t) == a.Attacks(y.Voice, next)) matches++;
+                        }
+                        double fit = matches / (4.0 * beats) - 0.006 * beats;
+                        if (Math.Abs(x.Period - period) < 0.01 * unit) fit += 0.06;
+                        if (Math.Abs(y.Period - period) < 0.01 * unit) fit += 0.06;
+                        if (fit > quality) (quality, common) = (fit, period);
                     }
                 }
                 if (linked && common == 0) continue;
@@ -535,8 +553,12 @@ internal static partial class DjMix
         int drum = a.Roles.Drums == a.Roles.Melody ? a.Roles.Bass : a.Roles.Drums;
         int answer = LoopVoices(old).FirstOrDefault(v => v != a.Roles.Bass && v != drum, a.Roles.Melody);
         var (leadAt, drumsAt) = Handover(a, b, bars, trial, drum);
-        double tail = swapBass && drum == a.Roles.Bass && trade == null && trial.Style != Break &&
+        double tail = swapBass && drum == a.Roles.Bass &&
             !old.Bass.Curve.Points.Any(p => p.At >= start) ? DrumTail(a, b, bars, drum, swap) : swap;
+        // A subsequent bass return must leave the preceding snare bridge
+        // intact, but its opening ramp cannot overlap the end of that bridge.
+        if (trade is { } later)
+            tail = Math.Min(tail, later.From - beat >= swap + 4 * beat ? swap + 4 * beat : swap);
         double support = Accompaniment(b, bars, trial, leadAt);
         var replies = Replies(a, answer, b, bars, trial, leadAt);
         bool free = swapBass && trade == null && !old.Bass.Curve.Points.Any(p => p.At >= start);

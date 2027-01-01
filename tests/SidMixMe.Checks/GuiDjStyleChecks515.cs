@@ -38,6 +38,8 @@ internal static partial class GuiChecks
             WaitFor(() => apply.IsEnabled, 10) && Part<TextBlock>("DjRank").Text == "1 / 3"
             && Inside(Part<Button>("DjCheck"), dialog) && Inside(Part<CheckBox>("DjMono"), dialog));
         var winner = graph.Alternative;
+        var focus = Part<ComboBox>("DjPart");
+        focus.SelectedIndex = focus.ItemCount - 1;
         dialog.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
         dialog.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
         Wait(0.1);
@@ -45,6 +47,9 @@ internal static partial class GuiChecks
             graph.Alternative != winner && Part<TextBlock>("DjRank").Text == "2 / 3" && document.Snapshot == origin);
         Activate(dialog, "‹ Previous");
         Check("previous returns to the winning handover", graph.Alternative == winner);
+        Check("switching takes retains focus on the same incoming voice",
+            focus.SelectedItem is string part && part.StartsWith("In · V3", StringComparison.Ordinal));
+        focus.SelectedIndex = 0;
         Picture("516-alternatives", dialog);
         if (winner != null)
         {
@@ -64,6 +69,11 @@ internal static partial class GuiChecks
                 events.GetVisualDescendants().OfType<Button>().Where(b => b.Content is string)
                     .All(b => Inside(b, events)) && document.Snapshot == origin);
             Picture("518-dj-bars", events);
+            var ruler = events.GetVisualDescendants().OfType<Control>().Single(c => c.Name == "DjEventRuler");
+            var point = ruler.TranslatePoint(new Point(ruler.Bounds.Width * 0.9 / list.ItemCount, 16), events)!.Value;
+            events.MouseDown(point, MouseButton.Left);
+            events.MouseUp(point, MouseButton.Left);
+            Check("the second half of the first bar selects that bar", list.SelectedIndex == 0);
             Activate(events, "Close");
             Wait(0.08);
             Activate(dialog, "Check in mix…");
@@ -71,8 +81,9 @@ internal static partial class GuiChecks
             var compare = dialog.OwnedWindows.Single(w => w.Title?.StartsWith("Check in mix", StringComparison.Ordinal) == true);
             var buttons = compare.GetVisualDescendants().OfType<Button>().Where(b => b.Name?.StartsWith("ContextTake") == true).ToArray();
             Check("the full-mix comparison fits the original and all three drafts at 960 x 600",
-                buttons.Length == 4 && buttons.All(b => Inside(b, compare)) && Inside(
-                    compare.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ContextHear"), compare));
+                buttons.Length == 4 && buttons.All(b => Inside(b, compare)) &&
+                compare.GetVisualDescendants().OfType<Button>().Where(b => b.Name is "ContextHear" or "ContextCancel")
+                    .Count(b => Inside(b, compare)) == 2);
             Picture("517-dj-context", compare);
             Activate(compare, "Close");
             Wait(0.08);

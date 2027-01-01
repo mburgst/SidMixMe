@@ -34,7 +34,7 @@ internal sealed record IssueTrial(IssueTarget Target, double AdjustmentDb, MixRa
     bool Safe, int Attempts)
 {
     internal bool Local => Cut.HasValue;
-    internal bool Improved => Safe && Before > 0 && After < Before - 0.01;
+    internal bool Improved => Safe && Before > 0 && (After == 0 || After < Before - 0.01);
     // The analysis always covers the complete warning and neighbours.
     // Audition long passages in bounded overlapping loops.
     internal int Segments => Math.Max(1, (int)Math.Ceiling((Range.To - Range.From - 2) / 10));
@@ -94,7 +94,8 @@ internal sealed partial record MixInspection
         {
             if (item.Kind == MasterProblem.Peak)
             {
-                if (proposed.TruePeakDb > previous.TruePeakDb + 0.01) return false;
+                if (previous.TruePeakDb <= MasterReport.CeilingDb ||
+                    proposed.TruePeakDb > previous.TruePeakDb + 0.01) return false;
                 continue;
             }
             if (!previous.Issues.Any(old => old.Kind == item.Kind &&
@@ -108,7 +109,11 @@ internal sealed partial record MixInspection
     private LevelCut LocalCut(MasterIssue issue, IssueTarget target)
     {
         var plan = Plan.Clips.Single(p => p.Clip.Id == target.ClipId);
-        double Position(double at) => plan.Time.ToArranged(plan.HeardIn + at - plan.Clip.Start);
+        // A long warning can start well before this particular source.
+        // Avoid extrapolating a steep tempo curve into negative song time.
+        double Position(double at) => at < plan.Clip.Start
+            ? plan.Clip.In + (at - plan.Clip.Start) * plan.Time.TempoAt(plan.Clip.In)
+            : plan.Time.ToArranged(plan.HeardIn + at - plan.Clip.Start);
         // Keep the entire detected interval inside the plateau. Include
         // a little extra time for lookahead and intersample peaks.
         double start = issue.At - 0.02;
