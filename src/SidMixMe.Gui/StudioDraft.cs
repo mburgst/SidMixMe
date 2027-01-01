@@ -8,6 +8,7 @@ internal sealed class StudioDraft
 {
     private sealed record Step(Mix Mix, PlanSummary Summary, bool TimelineOnly, string Name);
     private readonly List<Step> _undo = [];
+    private readonly List<Step> _redo = [];
     private readonly MixProposal _origin;
     private Step _current;
 
@@ -15,6 +16,7 @@ internal sealed class StudioDraft
     internal PlanSummary Summary => _current.Summary;
     internal bool TimelineOnly => _current.TimelineOnly;
     internal bool CanUndo => _undo.Count != 0;
+    internal bool CanRedo => _redo.Count != 0;
     internal string Last => _current.Name;
 
     internal StudioDraft(MixProposal proposal)
@@ -28,6 +30,7 @@ internal sealed class StudioDraft
         Gain = mix.Gain,
         Options = mix.Options ?? _origin.After.Options,
         Clips = [.. mix.Clips],
+        SetlistName = _origin.Before.SetlistName,
         Setlist = _origin.Before.Setlist
     };
 
@@ -37,6 +40,7 @@ internal sealed class StudioDraft
     {
         var next = Frame(draft);
         var summary = PlanSummary.Of(next, next.Options!);
+        _redo.Clear();
         if (_undo.Count >= 12) _undo.RemoveAt(0);
         _undo.Add(_current);
         _current = new(next, summary, timelineOnly || TimelineOnly, name);
@@ -78,8 +82,54 @@ internal sealed class StudioDraft
     internal void Undo()
     {
         if (!CanUndo) return;
+        _redo.Add(_current);
         _current = _undo[^1];
         _undo.RemoveAt(_undo.Count - 1);
+    }
+
+    internal void Redo()
+    {
+        if (!CanRedo) return;
+        _undo.Add(_current);
+        _current = _redo[^1];
+        _redo.RemoveAt(_redo.Count - 1);
+    }
+
+    // Loading is an edit in this studio session. Only this project's setlist
+    // and gain can go back to MixDocument, never a foreign project's settings.
+    internal void Resume(Mix saved, string name)
+    {
+        var entries = Mix.Setlist;
+        if (entries.Count != saved.Setlist.Count || entries.Zip(saved.Setlist)
+                .Any(pair => pair.First.Id != pair.Second.Id || pair.First.Song != pair.Second.Song ||
+                    !SameSource(pair.First, pair.Second)))
+            throw new InvalidOperationException("Setlist changed. Use Open studio draft in Ctrl+K to open a separate project.");
+        foreach (var clip in Blend.Protected(_origin.Before))
+            if (saved.Clips.FirstOrDefault(c => c.Id == clip.Id) is not { } other ||
+                System.Text.Json.JsonSerializer.Serialize(other, Mix.Json) !=
+                System.Text.Json.JsonSerializer.Serialize(clip, Mix.Json))
+                throw new InvalidOperationException("This version would change a protected tune. Open it separately from Ctrl+K.");
+        MixProposal.CheckHighlights(entries, saved.Clips);
+        var draft = saved.WorkingCopy();
+        var sources = Mix.Tunes.ToLookup(t => (t.File, t.Song, t.Length, t.Sound));
+        foreach (Clip clip in draft.Clips)
+            clip.Analysis = sources[(clip.File, clip.Song, clip.Length, clip.Sound)]
+                .FirstOrDefault(t => t.Analysis != null && SameSource(clip, t))?.Analysis;
+        draft.Gain = Mix.Gain;
+        draft.Options = Mix.Options! with { TargetSeconds = saved.Options?.TargetSeconds ?? 0 };
+        Update(draft, name, true);
+
+        static bool SameSource(Clip a, Clip b) => a.Md5 != null && b.Md5 != null
+            ? a.Md5.Equals(b.Md5, StringComparison.OrdinalIgnoreCase) : a.File == b.File;
+    }
+
+    internal void TakeTransition(VariantEdge edge)
+    {
+        var draft = Mix.WorkingCopy();
+        if (edge.Apply(draft) == null)
+            throw new InvalidOperationException("This pair cannot be edited or is no longer adjacent.");
+        MixProposal.CheckHighlights(draft.Setlist, draft.Clips);
+        Update(draft, "Transition from draft");
     }
 
     internal void Accept()

@@ -118,6 +118,12 @@
         <RadioButton x:Name="EffectMode" Classes="tool" GroupName="mode" Content="Effect" ToolTip.Tip="Curves for bass, mid, treble and filter (5 to 8); choose which one beside the tune's sliders" />
         <CheckBox x:Name="SnapBox" Classes="tool" Content="Snap" ToolTip.Tip="Snap to beats, edges and the playhead (hold Shift to drag freely)" />
       </StackPanel>
+      <StackPanel x:Name="GuideTools" Grid.Column="1" IsVisible="False" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left">
+        <Button x:Name="GuideMode" Classes="tool" Content="Guided…" ToolTip.Tip="Workspace, presets and shortcuts (F6)" />
+        <TextBlock x:Name="GuideHint" VerticalAlignment="Center" Classes="soft" MaxWidth="225" TextTrimming="CharacterEllipsis" />
+        <Button x:Name="GuideListen" Classes="tool" Content="3  Review…" />
+        <Button x:Name="GuideNext" Classes="tool accent" Content="1  Add SIDs…" />
+      </StackPanel>
       <StackPanel x:Name="EditTools" Grid.Column="2" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right">
         <Button x:Name="UndoButton" Classes="tool" Content="Undo" ToolTip.Tip="Ctrl+Z" />
         <Button x:Name="RedoButton" Classes="tool" Content="Redo" ToolTip.Tip="Ctrl+Y" />
@@ -147,6 +153,7 @@
             <Button x:Name="StartMixButton" Classes="accent" Content="Make the mix" IsVisible="False" />
             <Button x:Name="QuickMixButton" Content="Quick Mix" IsVisible="False" ToolTip.Tip="Start with the available beat estimates. Optimize later to use detailed analysis and the duration target (Ctrl+Alt+M)." />
             <Button x:Name="PickButton" Classes="accent" Content="Add SID files…" />
+            <Button x:Name="GuideStart" Content="Guided setup…" ToolTip.Tip="Choose a workspace and a mix preset (F6)" />
             <Button x:Name="StartFoldersButton" Content="Choose folders…" />
             <Button x:Name="ExamplesButton" Content="Example mixes…" ToolTip.Tip="Try a ready-made mix with your HVSC" />
           </StackPanel>
@@ -239,7 +246,9 @@
         <Grid RowDefinitions="Auto,Auto,*" RowSpacing="6">
           <DockPanel>
             <Button x:Name="MakeMixButton" DockPanel.Dock="Right" Classes="tool accent" Content="Make the mix" ToolTip.Tip="Build the setlist, update your edits or rebuild from scratch (Ctrl+M). Undo with Ctrl+Z." />
-            <TextBlock Classes="step" Text="2  Setlist" />
+            <Button x:Name="SetlistsButton" Classes="tool" Padding="1,2" MinHeight="20" MaxWidth="102" Background="Transparent" BorderThickness="0">
+              <TextBlock x:Name="ActiveSetlist" Classes="step" Text="2  Setlist ▾" TextTrimming="CharacterEllipsis" />
+            </Button>
             <TextBlock x:Name="SetlistFacts" Classes="soft" VerticalAlignment="Center" Margin="8,0,4,0" TextTrimming="CharacterEllipsis" />
           </DockPanel>
           <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="4">

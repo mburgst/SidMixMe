@@ -46,6 +46,7 @@ internal static partial class GuiChecks
         }, default);
         Check("renamed copies match by content, separate subtunes and identical filenames stay distinct",
             hits.SetEquals(["95", "96"]) && reads == 999);
+        Setlists515(document, setlist);
     }
 
     private static void Navigator514(MixDocument document, Clip sample)
@@ -154,5 +155,68 @@ internal static partial class GuiChecks
         Check("solo rebuilds the active set", doc.Player.Plan.Clips is [var only] && only.Clip.Id == selected.Id);
         doc.Undo();
         Check("undo solo restores all audible clips", doc.Player.Plan.Clips.Length == 999);
+        DjControls515(doc, file);
+    }
+
+    private static void DjControls515(MixDocument doc, string file)
+    {
+        // Fifty paths for the same synthetic tune share one rendered source.
+        string[] paths = [.. Enumerable.Range(0, 50).Select(i => Path.Combine(_folder, $"dj-{i}.sid"))];
+        foreach (string path in paths) File.Copy(file, path, true);
+        List<Clip> clips = [.. doc.Mix.Clips.Take(800)];
+        for (int i = 0; i < clips.Count; i++) clips[i].File = paths[i % paths.Length];
+        for (int i = 0; i < 200; i++)
+        {
+            Clip host = clips[i / 2];
+            var insert = host.Copy();
+            double at = i % 2 == 0 ? 1 : 3;
+            insert.Id = Guid.NewGuid().ToString("N");
+            insert.Lane = 2;
+            insert.Start = host.Start + at;
+            insert.Out = 1;
+            insert.Sample = new DjSample(host.Id, 1, at, at + 1);
+            insert.Volume.Add(0.1, 0.1);
+            insert.Volume.Add(0.9, 0.9);
+            clips.Add(insert);
+        }
+        doc.Mix.Clips = clips;
+        doc.Touch();
+        long through = Stopwatch.GetTimestamp();
+        var settled = MixPlan.FromSounds(doc.Mix, doc.Stems.Prepare(clips, preview: false, keep: true));
+        double settle = Stopwatch.GetElapsedTime(through).TotalMilliseconds;
+        Check("one source lookup per path across retention and final playback plan",
+            doc.Stems.LastSourceChecks == paths.Length && settled.Clips.Length == 1000);
+        if (settled.Clips.Length != 1000) return;
+        var sample = clips[800];
+        string initial = doc.Snapshot;
+        List<double> edits = [], undo = [];
+        for (int i = 0; i < 45; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            doc.EditControl(sample, () => sample.Gain = 0.55, "Sample level");
+            edits.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            start = Stopwatch.GetTimestamp();
+            doc.Undo();
+            undo.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+        double P95(List<double> data) => data.Skip(5).Order().ElementAt(37);
+        Console.WriteLine($"DJ history 1000 clips 200 samples 2 variants edit p95 {P95(edits):F2} ms undo p95 {P95(undo):F2} ms settle {settle:F1} ms sources {doc.Stems.LastSourceChecks}");
+        Check("sample edit undo preserves the saved curves", initial == doc.Mix.ToJson());
+        doc.Redo();
+        var adjusted = doc.Player.Plan;
+        var full = MixPlan.Create(doc.Mix, doc.Stems, preview: true);
+        bool identical = true;
+        float[] a = new float[1024], b = new float[1024];
+        var left = new MixRenderer(Player.SampleRate);
+        var right = new MixRenderer(Player.SampleRate);
+        for (long at = (long)(clips[0].Start * Player.SampleRate); at < (clips[0].Start + 5) * Player.SampleRate; at += 512)
+        {
+            left.Render(adjusted, at, a);
+            right.Render(full, at, b);
+            identical &= a.AsSpan().SequenceEqual(b);
+        }
+        Check("incremental ducking and its sibling are PCM-identical to a full plan", identical &&
+            adjusted.Clips[0].Tracks[0].Settings.Volume.Points.Any(p => Math.Abs(p.At - 1.1) < 1e-6));
+
     }
 }

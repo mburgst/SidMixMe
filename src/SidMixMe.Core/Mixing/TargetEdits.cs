@@ -1,4 +1,5 @@
 using SidMixMe.Audio;
+using SidMixMe.Sid;
 
 namespace SidMixMe.Mixing;
 
@@ -26,15 +27,14 @@ internal sealed class TargetEdits
         Duration = AutoMix.Duration(mix.Clips);
         if (mix.Options is not { TargetSeconds: > 0 } options || _decks.Length == 0) return;
         double error = Duration - options.TargetSeconds;
-        if (Math.Abs(error) < 0.05) return;
-        double cut = error > 0 ? error : 4;
-        double extend = error < 0 ? -error : 4;
+        double cut = error > 0.05 ? error : 4;
+        double extend = error < -0.05 ? -error : 4;
 
         var pinned = Blend.Protected(mix);
         var hosts = mix.Clips.Where(c => c.Sample != null).Select(c => c.Sample!.HostId).ToHashSet();
         var limits = source.Where(c => c.MaxSeconds != null || c.Locked).Select(c => c.Id).ToHashSet();
         int anchor = Array.FindLastIndex(_decks, c => pinned.Contains(c) || hosts.Contains(c.Id) ||
-            c.Transition != null || !MixUpdate.StillAutomatic(c));
+            c.Solo || c.Tracks.Any(t => t.Solo) || c.Transition != null || !MixUpdate.StillAutomatic(c));
         bool Free(Clip c) => c.SourceId != null && !limits.Contains(c.SourceId);
         void Offer(int index, string name, Clip left, double at, Clip? right = null)
         {
@@ -45,7 +45,19 @@ internal sealed class TargetEdits
             // can jointly achieve a goal that neither would reach alone.
             if (Math.Abs(change) < 0.01 || end.Out <= end.In ||
                 (last + 1 < _decks.Length && end.Start > _decks[last + 1].Start + change)) return;
-            int penalty = right == null ? 0 : Math.Max(0,
+            if (right == null && (left.In > _decks[index].In && Refrain(left, _decks[index].In, left.In) ||
+                left.Out < _decks[index].Out && Refrain(left, left.Out, _decks[index].Out))) return;
+            if (right != null && (Refrain(left, left.FadeOut!.From, _decks[index].FadeOut!.From) ||
+                Refrain(right, _decks[last].FadeIn?.To ?? right.In, right.FadeIn?.To ?? right.In))) return;
+            // Keep musical cost separate from seconds, so users can choose
+            // an intact phrase over a slightly more accurate duration.
+            int penalty = right == null ? name switch
+            {
+                "Repeat phrase" => left.HotCues?.Any(q => q.Kind == HotCueKind.Loop &&
+                    Math.Abs(q.At - left.Loop!.From) < 0.1) == true ? 0 : 2,
+                "Remove one repeat" => 1,
+                _ => 5
+            } : 3 + Math.Max(0,
                 Blend.Edge(_decks[index], _decks[last], options).Score - Blend.Edge(left, right, options).Score);
             Choices.Add(new(index, name, left, right, change, at) { Penalty = penalty });
         }
@@ -67,7 +79,7 @@ internal sealed class TargetEdits
             if (c.Loop is { } old)
             {
                 if (old.From >= from && old.To + (old.Times - 1) * (old.To - old.From) <= to &&
-                    !c.CoversHighlight(old.From, old.To))
+                    !c.CoversHighlight(old.From, old.To) && !Refrain(c, old.From, old.To))
                 {
                     var shorter = c.Copy();
                     shorter.SetLoop(old.Times == 2 ? null : old with { Times = old.Times - 1 });
@@ -114,6 +126,16 @@ internal sealed class TargetEdits
             .CompareTo((Math.Abs(error + b.Delta), b.Penalty, b.Index)));
     }
 
+    private static bool Refrain(Clip clip, double from, double to)
+    {
+        if (to <= from || clip.Analysis is not { Patterns: { } grid, Bpm: > 0 } scan) return false;
+        int first = Math.Max(0, (int)Math.Floor((from - scan.FirstBeat) * scan.Bpm.Value / 240));
+        int end = Math.Min(grid.Pulse.Length, (int)Math.Ceiling((to - scan.FirstBeat) * scan.Bpm.Value / 240));
+        for (int i = first; i < end; i++)
+            if (grid.Part(i) == DjPart.Refrain) return true;
+        return false;
+    }
+
     private static TuneLoop? Repeat(Clip c, double from, double to, double gap)
     {
         // Prefer a marked loop or a phrase with similar activity on either side of the seam.
@@ -125,7 +147,7 @@ internal sealed class TargetEdits
             for (int j = length; j < bars.Length; j++)
             {
                 double start = bars[j - length].At, end = bars[j].At;
-                if (c.CoversHighlight(start, end) || c.Volume.At(end) < 0.9 ||
+                if (c.CoversHighlight(start, end) || Refrain(c, start, end) || c.Volume.At(end) < 0.9 ||
                     c.Tempo.Points.Any(p => p.At >= start && p.At <= end)) continue;
                 double penalty = 0;
                 if (c.Analysis is { Patterns: { } grid, Bpm: > 0 } scan)
@@ -146,6 +168,37 @@ internal sealed class TargetEdits
                 best = new(start, end, 2) { CrossfadeMs = 10 };
             }
         return best;
+    }
+
+    internal TimingOption[] Suggestions(TimingPriority priority, double? peak, double? calm, CancellationToken cancel)
+    {
+        if (_mix.Options is not { TargetSeconds: > 0 } options || Choices.Count == 0) return [];
+        List<TimingPoint> goals = [];
+        if (peak != null || calm != null)
+        {
+            var available = _decks.Index().Where(p => p.Index > 0)
+                .Select(p => (p.Index, Energy: EnergyGoal.Activity(p.Item, p.Item.Out), Clip: p.Item))
+                .Where(p => p.Energy.HasValue).ToArray();
+            if (available.Length == 0)
+                throw new InvalidOperationException("No measured energy yet. Finish analysis or clear the optional times.");
+            if (peak is { } high)
+            {
+                // Pick the strongest entry that still leaves a subsequent
+                // measured tune for the requested cool-down.
+                var candidates = available.Where(p => calm == null || p.Index < available[^1].Index).ToArray();
+                if (candidates.Length == 0)
+                    throw new InvalidOperationException("Peak and cool-down need two measured entrances.");
+                var anchor = candidates.OrderByDescending(p => p.Energy).ThenBy(p => Math.Abs(p.Clip.Start - high)).First();
+                goals.Add(new("Peak", anchor.Index, anchor.Clip.Title, anchor.Clip.Start, high));
+            }
+            if (calm is { } low)
+            {
+                var anchor = available.Where(p => goals.Count == 0 || p.Index > goals[0].Index)
+                    .OrderBy(p => p.Energy).ThenBy(p => Math.Abs(p.Clip.Start - low)).First();
+                goals.Add(new("Cool-down", anchor.Index, anchor.Clip.Title, anchor.Clip.Start, low));
+            }
+        }
+        return TargetSelection.Search(Choices, Duration - options.TargetSeconds, priority, [.. goals], cancel);
     }
 
     internal TargetEdit[] Suggest(CancellationToken cancel = default)

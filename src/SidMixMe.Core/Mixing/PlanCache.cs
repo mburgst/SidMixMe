@@ -35,11 +35,11 @@ public static partial class Blend
         // prepared curves. It never uses the lane or generated instance ID.
         private readonly record struct State(double In, double Out, double Length, double Speed,
             double? Bpm, double FirstBeat, bool GridByHand, string? Key, double Semitones,
-            bool KeepPitch, bool ProtectTempo, int? Limit, TuneLoop? Loop, int Tracks,
+            bool KeepPitch, bool ProtectTempo, int? Limit, TempoBounds? Bounds, TuneLoop? Loop, int Tracks,
             double? FadeEnd, double? GlideEnd, TuneAnalysis? Analysis, VoiceMap? RoleMap)
         {
             internal static State Of(Clip c) => new(c.In, c.Out, c.Length, c.Speed, c.Bpm, c.FirstBeat,
-                c.GridByHand, c.Key, c.Semitones, c.KeepPitch, c.ProtectTempo, c.TempoLimit, c.Loop,
+                c.GridByHand, c.Key, c.Semitones, c.KeepPitch, c.ProtectTempo, c.TempoLimit, c.Directional, c.Loop,
                 c.Tracks.Count, c.FadeIn?.To, c.FadeIn?.Tempo?.To, c.Analysis, c.RoleMap);
         }
 

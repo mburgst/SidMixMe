@@ -74,6 +74,7 @@ internal sealed partial class MainWindow : Window
         WireBrowser();
         WireSetlist();
         WireInspector();
+        WireWorkspace();
         WireDrops();
         SizeChanged += (_, e) => ArrangeWorkspace(e.NewSize);
         AddHandler(KeyDownEvent, OnKey, RoutingStrategies.Tunnel);
@@ -323,6 +324,7 @@ internal sealed partial class MainWindow : Window
             Key.S when control && !alt => () => _ = Save(shift),
             Key.O when control && shift && !alt => ShowRecent,
             Key.O when control && !alt => () => _ = Open(),
+            Key.T when control && shift && !alt => ShowTempoOverview,
             Key.T when control && !alt => ShowTransitions,
             Key.H when control && !alt => ShowHistory,
             Key.I when control && !alt => () => _ = PickSids(),
@@ -334,6 +336,8 @@ internal sealed partial class MainWindow : Window
             Key.B when control && shift && !alt => BrowseBatch,
             Key.A when control && !shift && !alt && TuneList.IsKeyboardFocusWithin => TuneList.Selection.SelectAll,
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
+            >= Key.F5 and <= Key.F10 when control && shift && !alt => () => FavouriteShortcut(e.Key - Key.F5),
+            Key.F6 when !control && !shift && !alt => ShowWorkspace,
             Key.F1 => () => _ = new HelpWindow(ClientSize).ShowDialog(this),
             Key.Enter when control && browsing => () => AddMarked(straight: shift),
             Key.M when control && shift && !alt => ShowRanges,
@@ -543,6 +547,7 @@ internal sealed partial class MainWindow : Window
             Item("Match the beat", () => _document.MatchLeader(clip), "H", !clip.ProtectTempo && clip.Bpm is not null && _document.Leader(clip) is not null, blend);
             Item("Match the key", () => _document.MatchKey(clip), "K", before?.Key is not null && clip.Key is not null, blend);
             Item("Tempo assistant…", () => TempoAssistant(clip));
+            Item("Tempo overview…", ShowTempoOverview, "Ctrl+Shift+T");
             Item("Original tempo", () => _document.ResetTempo(clip), "R", !MixDocument.HasOwnTempo(clip));
             menu.Items.Add(new Separator());
             Item("Chip sound…", () => ShowSound(clip), "E");
@@ -1110,6 +1115,8 @@ internal sealed partial class MainWindow : Window
         }), KeepInStep);
         OriginalTempoButton.Click += (_, _) => OnClip(_document.ResetTempo);
         TempoAssistantButton.Click += (_, _) => OnClip(TempoAssistant);
+        LiveTempo.PointerPressed += (_, _) => ShowTempoOverview();
+        ToolTip.SetTip(LiveTempo, "Tempo at playhead · Click for tempo overview (Ctrl+Shift+T)");
         WireSlider(PitchSlider, 0, value => OnClip(c => c.Semitones = Math.Round(value)));
         WireSlider(BassSlider, 1, value => OnClip(c => c.Bass.Gain = Centred(value, 1)));
         WireSlider(MidSlider, 1, value => OnClip(c => c.Mid.Gain = Centred(value, 1)));
@@ -1238,6 +1245,7 @@ internal sealed partial class MainWindow : Window
                 ShowClip(clip);
             ShowOverview();
             ShowSetlist();
+            ShowGuide();
         }
         finally
         {

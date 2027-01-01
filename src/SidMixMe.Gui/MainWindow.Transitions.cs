@@ -24,6 +24,8 @@ internal sealed partial class MainWindow
             var edit = new Button { Content = locked ? "Locked" : "Edit", IsEnabled = !locked };
             var loop = new Button { Content = "Loop" };
             var assist = new Button { Content = "Compare…", IsEnabled = !locked };
+            var dj = new Button { Content = "DJ style…", IsEnabled = !locked };
+            dj.Click += (_, _) => { dialog.Close(); EditDjStyle(pair); };
             ToolTip.SetTip(assist, "Transition assistant · Compare alternative fades or find a bridge.");
             assist.Click += async (_, _) =>
             {
@@ -65,6 +67,12 @@ internal sealed partial class MainWindow
             if (clip.Transition is { Shape: not TransitionShape.HardCut } local)
                 type += $"  ·  {TransitionWindow.ShapeName(local.Shape)}";
             var loops = DjMix.LoopVoices(pair.From).ToArray();
+            if (clip.FadeIn?.Dj is { } decision)
+                type += $"  ·  {decision.Style}  ·  {decision.Tempo}" +
+                    (decision.MissingAudio ? "  ·  Audio unavailable · Retry audio" :
+                     decision.Previews > 0 ? $"  ·  {decision.Previews} stereo previews" : "  ·  Pattern ranking");
+            if (_document.Options.DjMix && (pair.From.Analysis == null || clip.Analysis == null))
+                type += "  ·  Analysis missing · DJ style → Retry audio";
             if (loops.Length > 0)
                 type += "  ·  DJ Mix · loop " + string.Join(" + ", loops.Select(v => $"V{v}"));
             else if (clip.FadeIn?.Automatic is { } automatic)
@@ -100,7 +108,7 @@ internal sealed partial class MainWindow
                         new StackPanel
                         {
                             Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Spacing = 6,
-                            [Grid.ColumnProperty] = 1, Children = { assist, edit, loop }
+                            [Grid.ColumnProperty] = 1, Children = { dj, assist, edit, loop }
                         }
                     }
                 }

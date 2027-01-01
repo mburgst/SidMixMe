@@ -778,6 +778,7 @@ internal static partial class GuiChecks
         document.ResetTempo(null);
         Check("and all back", document.Mix.Clips.All(MixDocument.HasOwnTempo) && Off() < 1e-4);
         Named<ComboBox>("MixTempoBox", hidden: true).SelectedIndex = 0;
+        Workspace515(document);
         string saved = Path.Combine(_folder, "setlist.sidmix");
         Check("the setlist is saved with the mix", document.Save(saved) && document.Open(saved) && document.Mix.Setlist.Count == 2 && document.Mix.Setlist.All(c => File.Exists(c.File)));
         ProjectFlow(timeline, document);
@@ -837,6 +838,13 @@ internal static partial class GuiChecks
             document.Options is { DjMix: true, MedianTempo: false }
             && Named<ComboBox>("MixTempoBox", true).SelectedIndex == 2
             && Named<CheckBox>("SmartBox", true) is { IsChecked: true, IsEnabled: false });
+        Named<ComboBox>("MixTempoBox", true).SelectedIndex = 3;
+        Check("Classic propagates from mix options to the compact toolbar",
+            document.Options is { DjMix: true, Mode: DjMode.Classic } && Named<ComboBox>("TempoChoice").SelectedIndex == 3);
+        Named<ComboBox>("TempoChoice").SelectedIndex = 4;
+        Check("Creative propagates from the compact toolbar to mix options",
+            document.Options is { DjMix: true, Mode: DjMode.Creative } && Named<ComboBox>("MixTempoBox", true).SelectedIndex == 4);
+        Named<ComboBox>("TempoChoice").SelectedIndex = 2;
         Named<ComboBox>("TempoChoice").SelectedIndex = 1;
         Check("leaving DJ Mix restores the smart transition preference",
             !document.Options.DjMix && Named<CheckBox>("SmartBox", true) is { IsChecked: false, IsEnabled: true });

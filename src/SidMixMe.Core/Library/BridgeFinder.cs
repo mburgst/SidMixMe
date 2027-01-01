@@ -39,8 +39,8 @@ internal static class BridgeFinder
             double ratio = Beats.Fold(bpm / tempo);
             double gap = Math.Abs(Math.Log2(ratio));
             double limit = options.MaxTempoPercent > 0 ? options.MaxTempoPercent / 100.0 : double.PositiveInfinity;
-            double otherLimit = other.EffectiveTempoLimit(options.MaxTempoPercent);
-            bool free = ratio * (1 - otherLimit) > 1 + limit + 1e-9 || (1 - limit) / ratio > 1 + otherLimit + 1e-9;
+            var otherLimit = other.TempoLimits(options.MaxTempoPercent);
+            bool free = ratio * (1 - otherLimit.Down) > 1 + limit + 1e-9 || (1 - limit) / ratio > 1 + otherLimit.Up + 1e-9;
             int? distance = MusicKey.Distance(MusicKey.OfClip(other), candidate.Key);
             double harmony = distance is int d ? 2 * d : other.Key is null || candidate.Key is null ? 8 : 26;
             return (free ? 160 : 0) + harmony + 85 * gap;
@@ -103,6 +103,7 @@ internal static class BridgeFinder
         candidate.MaxSeconds = old.MaxSeconds;
         candidate.SkipLeveling = old.SkipLeveling;
         candidate.TempoLimit = old.TempoLimit;
+        candidate.Directional = old.Directional;
         candidate.ProtectTempo = old.ProtectTempo;
         Clip[] list = [.. source];
         list[index] = candidate;

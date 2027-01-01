@@ -23,6 +23,7 @@ internal static class MixChecks
             UpdateChecks.Run(Check);
             PlanChecks.Run(Check);
             DjMixChecks.Run(Check);
+            await DjChecks515.Audio(Check, folder);
             PlanningChecks512.Run(Check);
             ReviewChecks.Run(Check);
             EditingChecks57.Run(Check);

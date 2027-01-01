@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.14**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.15**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -80,7 +80,7 @@ xattr -dr com.apple.quarantine /Applications/SidMixMe.app
 
 1. Choose **Add SID files…** (Ctrl+I) and pick one or more files, or drop them into the empty window. To browse a collection, choose **Folders…** and add your HVSC or personal folders. **Listen** previews a search result. Double-click to add it to the setlist.
 2. Drag the setlist into order or use **Best order**. Use **…** beside a tune (F2) to pin its position or give it an individual length. Right-click a tune to pick another song. **Fits** puts matches for the selected timeline tune or the last tune in your setlist first.
-3. Choose **Glide**, **Median** or **DJ Mix** below the timeline. Under **Options…**, set the maximum length per tune, the tempo limit, the number of bars in each transition and whether to swap basses or match loudness.
+3. Choose **Glide**, **Median** or a **DJ** profile below the timeline. Under **Options…**, set the maximum length per tune, the tempo limit, the number of bars in each transition and whether to swap basses or match loudness.
 4. Press **Make the mix** (Ctrl+M). Once a timeline exists, the button becomes **Update mix…**. You can keep your edits or start over. Compare the proposal and apply or cancel.
 5. Press Space to play. In the timeline overview, **Hear** starts just before a tune comes in. **Transitions** (Ctrl+T) lists every pair and explains any warnings. Choose **Loop** to hear a transition repeatedly, or **Edit** to try changes. Space stops the timeline preview.
 6. Save a `.sidmix` to continue later or choose **Export…** for audio or a portable project.
@@ -110,11 +110,24 @@ options. Compare the proposal before applying it. Locks and manual edits
 are preserved. The right-click menu on the mix button also offers these
 actions.
 
-The **Mix preview · Studio** window keeps one draft while you choose
-transitions, listen to or replace a DJ sample and set a target time.
-The total follows your edits. **Undo draft** takes back the last decision.
-**Apply** transfers the result to the project in one undo step. Close with
-**Cancel** to keep your original mix.
+Press **F6** to switch between **Guided** and **Expert**. Guided shows
+the next step above the timeline. Leave **Keep current mix settings** selected
+to change just the view, or pick a preset for the next mix. Save the panel
+height, inspector tab, navigator and favourite commands as a named layout.
+Star commands in **Ctrl+K**. The first six get **Ctrl+Shift+F5** through
+**Ctrl+Shift+F10** in order.
+
+In **Mix preview · Studio**, choose transitions, listen to or replace a DJ
+sample and set a target time. Undo or redo individual decisions. **Apply**
+transfers the result to the project in one undo step. **Cancel** leaves the
+original mix alone.
+
+Open **Drafts…** in Studio to save a named version, listen to a matching
+handover or take it with **Use transition**. Resume a draft in Studio, or
+choose **Open studio draft…** in **Ctrl+K** to open a separate project copy.
+Drafts are local to this user profile and refer to source files on disk.
+They contain the active setlist. Save the project to keep all lists.
+After an interruption, check the recovery offer on the next launch.
 
 Compare **Same tune** for a particular occurrence, **Same time** to check
 what plays at a position, or **Same pair** to check a handover. Review
@@ -237,12 +250,22 @@ to the setlist. Apply **Update mix…** when you're ready to change the timeline
 
 ### Plan the setlist
 
+Click **2 Setlist** or search **Ctrl+K** for **Manage setlists…**.
+Create or import a list, or activate one you already saved in this project.
+The timeline stays in place. Select tunes in the active setlist to copy or
+move them to another list. For full entry settings, exchange SidMixMe JSON.
+M3U8 and CSV also carry paths and subtune numbers. Other players may ignore
+the additional fields. These lists reference files. Use a project package
+to include the SID files.
+
 Focus the setlist and press **Ctrl+F**, or use **Find in setlist…** on its
 context menu. Combine a title, composer or filename with a subtune such as
 `#2`, a BPM range, key and status filters. **Duplicates** compares SID contents
 and subtune numbers, even for renamed copies. If a file is unavailable, the
 search can still match its exact path. Double-click a result to reveal that
-occurrence. Searching never changes the order or removes anything.
+occurrence. **Select matches** selects the group for editing. Under
+**Duplicates**, **Remove repeats…** asks before removing verified copies.
+The first occurrence, pins, locks and Must Play ranges are kept.
 
 The heading shows **Grid** while the player looks for the beat and key,
 then **Details** while it measures loudness, sections and oscillator roles.
@@ -317,6 +340,13 @@ for a combination in the background. A cut and an extension can work together.
 tune replaces the first. Compare A and B before **Use in draft**.
 The assistant leaves manual edits, locks and hosts of DJ samples in place.
 If no safe change gets closer, the original preview remains available.
+
+Compare up to three suggestions. **Closest time** gives timing priority.
+**Balanced** and **Musical fit** allow 0.5 and 2 seconds of leeway to
+preserve phrases. Optionally enter a **Peak** and **Cool-down** in minutes
+and seconds, then press **Suggest**. The planner uses the strongest measured
+entrance and a later low-energy entrance as landmarks. These are preferences
+and a protected passage can prevent an exact result.
 
 ### Update an existing mix
 
@@ -443,7 +473,16 @@ Try a different source, voice, number of bars or repetition count.
 Compare the timing and key indications, listen to A and B, then replace
 only that sample. **Regenerate** looks for a fresh alternative.
 
-Choose **DJ Mix** to combine individual SID voices. Start with **16 bars** and
+Click the tempo readout or press **Ctrl+Shift+T** to compare original,
+entry, main and exit BPM. Select a tune and section to see the reason for
+the change. **Set BPM** edits a point. **Original in section** restores the
+interval. Set separate automatic limits for slowing down and speeding up.
+Zero blocks that direction. An empty field inherits the existing limit.
+For example, set slower to 4% to keep a 120 BPM tune at or above 115.2 BPM
+when mixing it with a 94 BPM tune. Manual points retain their values.
+
+Choose **DJ Classic**, **DJ Club** or **DJ Creative** to mix SID voices.
+Club is the default profile for existing DJ mixes. Start with **16 bars** and
 **Swap bass** under **Options…**, then choose **Make the mix** or **Blend all**.
 Use **Transitions** (Ctrl+T) to find the looped voices and audition each pair.
 You can edit their loops and volume points directly on the timeline.
@@ -463,16 +502,43 @@ marks the strongest four-bar return after contrasting material. These
 are estimates. DJ Mix favours breaks for extra samples and tries to
 leave the refrain clear.
 
-The old groove can carry a second loop when another oscillator repeats its
-rhythm across bars. Each loop can span three, four, six or eight beats,
-depending on how its attacks and notes repeat. An upper voice can answer the incoming lead. With
-separate drums, the bass can change hands first. When bass and drums share
-one oscillator, short filtered hits bring the old rhythm back after the swap.
-With **Swap bass**, a compatible bass figure can also return for one or two
-bars during a long transition. Both bass faders and both low EQ curves
-switch together so the incoming bass makes room.
-Compatible keys allow a longer exchange. When three beats
-of one tune fit four of the other, the loop can follow that shared pulse.
+On a measured phrase, DJ Mix ranks eight approaches and tries to vary the
+style from one transition to the next. **Groove Transfer** keeps the outgoing
+rhythm longer. **Bass Exchange** hands the low end over earlier. **Call &
+Response** looks for breaks in the incoming melody. **Drum Bridge** keeps the
+drums playing under the next tune. **Breakdown** thins out the transition,
+**Mashup** and **Harmonic Blend** allow more simultaneous pitched parts and
+**Stutter Exit** favours short, gated fills. The Transitions list shows the
+chosen style and the looped voices.
+
+Select a tune and open **DJ style editor…** in **Ctrl+K**. The editor
+prefers the incoming handover. Compare the bass change and voice loops on
+the graph, listen to **A · Current** and **B · Draft**, or try another
+style with **Regenerate**. **Apply** changes this pair. Tick **Lock this
+pair** to protect it. Use **Set project mode** for future automatic mixes.
+The planner weighs neighbouring styles, the energy goal and sample spacing
+across the sequence. A failed audio check leaves other sources available.
+Use **Retry audio** to try the affected pair again.
+
+The planner compares pairs of oscillators across all chips, including
+combinations of percussion, bass and pitched backing. Each loop has its own
+pickup, cycle of three, four, six or eight beats, and release. Other voices
+can keep playing. The outgoing melody can finish before a loop takes over.
+With **Swap bass**, the planner looks for a strong downbeat with an active
+incoming bass. A compatible figure can return for half a bar, one bar or
+two bars. Both bass faders and low EQ curves switch together.
+
+For differing tempos the planner can make the change before the overlap,
+after it, on both sides of a shared tempo, or gradually through it. It
+respects the available space and tempo limits, including half-time,
+double-time and compatible three-against-four pulses.
+
+**Make the mix** can audition up to four arrangements per measured pair.
+It renders short stereo previews at loop joins, the bass exchange and the
+exit, then checks low-end gaps, closely spaced kick attacks, level jumps,
+repetition and clicks. These checks are estimates. Playback uses the
+editable curves and loops saved in the project. Without suitable source
+audio the planner uses the measured rhythms and pitches alone.
 
 The bar setting is a maximum. An uncertain grid or incompatible tempo limits
 call for a free fade. A missing voice assignment, a hand-drawn voice envelope
@@ -929,6 +995,9 @@ be done with it. The ones to begin with:
 |---|---|
 | Space, Home, End | play or stop, to the start, to the end |
 | Ctrl+K | search commands and shortcuts |
+| F6 | choose workspace, layout and mix preset |
+| Ctrl+Shift+F5 to F10 | run a favourite command |
+| Ctrl+Shift+T | inspect and edit tempo by section |
 | Ctrl+F | find entries in the focused setlist or search the tune browser |
 | Ctrl+Shift+B | browse, select and mix songs |
 | Ctrl+Shift+R | record automation |
@@ -1086,7 +1155,7 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.12, 0.5.13 and the chosen revision on the same Linux runner.
+to time 0.5.13, 0.5.14 and the chosen revision on the same Linux runner.
 The six runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports

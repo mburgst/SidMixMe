@@ -73,10 +73,80 @@ internal static class DjFigureChecks
         check("a common key cannot trigger a bass return against a clashing lead",
             DjMix.Draw(Tune("static"), hostile, 0, 32, 0, 32, 16, true, out var trade) && trade == null);
 
+        var varied = Tune("answers");
+        for (int i = 0; i < 64; i++)
+            varied.Analysis!.Patterns!.Cells[i * 3 + 2] = new(0x0011, 0, 1, 66) { BeatNotes = 1 | (1UL << 12) };
+        var played = Tune("groove", 6);
+        var take = new DjTrial("Call & Response", DjTempo.Shared, 0);
+        bool applied = DjMix.Perform(played, varied, 64, 96, 0, 32, 16, true, take, out _);
+        var bassLoop = played.Tracks[0].Loop;
+        var drumLoop = played.Tracks[1].Loop;
+        check("separate bass and drum cycles may start after the first bar and finish independently",
+            applied && bassLoop != null && drumLoop != null && bassLoop.From != drumLoop.From &&
+            bassLoop.Until != drumLoop.Until && bassLoop.To - bassLoop.From == 3);
+        var answers = played.Tracks[2].Volume.Points.Where(p => p.At > 68 && p.Value > 0.3).ToArray();
+        check("melody replies use real rests and duck the incoming oscillator",
+            answers.Length >= 4 && answers.Any(p => varied.Tracks[2].Volume.At(p.At - 64 + 0.02) < 0.2 &&
+                varied.Analysis!.Patterns!.NotesAt((int)((p.At - 64 + 0.02) * 2), 3) == 0));
+        check("an old bass return never reopens a conflicting lead",
+            DjMix.Perform(Tune("old"), hostile, 64, 96, 0, 32, 16, true, new("Bass Exchange", DjTempo.Before, 0), out var reject)
+            && reject == null);
+
+        var multi = Tune("two chips");
+        var parts = new DjCell[64 * 6];
+        for (int i = 0; i < 64; i++)
+        {
+            parts[6 * i + 1] = new(0x1111, 0x4444, 0, 0);
+            parts[6 * i + 2] = Line(1, 1, 1, 1);
+            parts[6 * i + 3] = Line(0, 4, 7, 4);
+        }
+        multi.Analysis = multi.Analysis! with
+        {
+            Patterns = new(6, parts, [.. Enumerable.Repeat((byte)100, 64)]) { MeasuredBeats = true }
+        };
+        multi.Tracks.AddRange([new(), new(), new(), new()]);
+        check("pair a drum with a compatible figure on another SID and leave both residual channels alone",
+            DjMix.Perform(multi, Tune("host"), 64, 96, 0, 32, 16, false, new("Mashup", DjTempo.Shared, 0), out var noSwap)
+            && noSwap == null && multi.Tracks[1].Loop != null && multi.Tracks[4].Loop != null &&
+            multi.Tracks[3].Loop == null && multi.Tracks[7].Loop == null);
+        var early = new DjTrial("Bass Exchange", DjTempo.Before, 0);
+        var late = new DjTrial("Groove Transfer", DjTempo.After, 0);
+        check("use a different downbeat for an early bass exchange and a long groove",
+            DjMix.Perform(Tune("a"), Tune("b"), 64, 96, 0, 32, 16, true, early, out _) &&
+            DjMix.Perform(Tune("a"), Tune("b"), 64, 96, 0, 32, 16, true, late, out _) &&
+            early.Swap < 0.5 && late.Swap > 0.5);
+
+        var steady = new float[LoudnessMeter.Rate * 4];
+        for (int j = 0; j < steady.Length / 2; j++)
+            steady[2 * j] = steady[2 * j + 1] = (float)(0.2 * Math.Sin(2 * Math.PI * 100 * j / LoudnessMeter.Rate));
+        double quality = DjPreview.Analyse(steady, 0.5);
+        var hole = (float[])steady.Clone();
+        Array.Clear(hole, hole.Length / 3, hole.Length / 3);
+        check("rendered bass gaps cost more than an uninterrupted bass", DjPreview.Analyse(hole, 0.5) > quality);
+        steady[steady.Length / 2] = steady[steady.Length / 2 + 1] = 1;
+        check("a sharp click at a rendered loop boundary is penalised", DjPreview.Analyse(steady, 0.5) > quality);
+
         var options = new AutoMixOptions(Bars: 16, DjMix: true) { Intensity = SampleIntensity.Creative };
         var mix = new Mix { Clips = AutoMix.Build([Tune("bass"), Tune("next")], options).Clips, Options = options };
         var a = mix.Clips[0];
         var b = mix.Clips[1];
+        check("store the selected arrangement without requiring a PCM cache",
+            b.FadeIn?.Dj is { Previews: 0, BassAt: > 0.3 and < 0.7 } decision &&
+            Mix.FromJson(mix.ToJson()).Clips[1].FadeIn?.Dj == decision);
+        var third = AutoMix.Build([Tune("one"), Tune("two"), Tune("three")], options).Clips;
+        check("avoid an immediate repeat between otherwise identical transitions",
+            third[1].FadeIn?.Dj?.Style != third[2].FadeIn?.Dj?.Style);
+        var faster = Tune("faster");
+        faster.Bpm = 128;
+        faster.Analysis = faster.Analysis! with { Bpm = 128 };
+        var accelerated = AutoMix.Build([Tune("slower"), faster], options with { MaxTempoPercent = 10 }).Clips;
+        var slow = accelerated[0];
+        var fast = accelerated[1];
+        check("hold a steady overlap through the tempo change within both limits",
+            slow.FadeOut is { } leave && fast.FadeIn is { Dj.Tempo: "Before" or "Shared" or "After" } enter &&
+            Math.Abs(slow.Tempo.At(leave.From) - slow.Tempo.At(leave.To)) < 1e-6 &&
+            Math.Abs(120 * slow.Tempo.At(leave.From) - 128 * fast.Tempo.At(enter.From)) < 1e-6 &&
+            slow.Tempo.Points.Concat(fast.Tempo.Points).All(p => p.Value is >= 0.9 and <= 1.1));
         var pulse = a.Bass.Curve.Points.FirstOrDefault(p => p.Dj == DjSide.Exit && p.Value == 1);
         double at = pulse?.At + 0.5 ?? 0;
         double here = b.In + at - a.FadeOut!.From;

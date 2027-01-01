@@ -150,13 +150,43 @@ public sealed class StemService : IDisposable
     private sealed record Prepared(Keys Keys);
     private readonly ConditionalWeakTable<Clip, Prepared> _prepared = new();
 
-    private Keys KeysOf(Clip clip)
+    private Keys KeysOf(Clip clip) => KeysOf(clip, Fingerprint(clip.File));
+
+    private Keys KeysOf(Clip clip, string hash)
     {
-        string original = OriginalKey(clip, 0);
+        string original = OriginalKey(hash, clip.Song, clip.Length, 0, clip.Sound);
         bool arranged = clip.KeepPitch && clip.ChangesTempo;
-        string requested = arranged ? ArrangedKey(clip) : clip.Semitones == 0 ? original : OriginalKey(clip, clip.Semitones);
-        return new Keys(original, requested, arranged);
+        string pitched = clip.Semitones == 0 ? original : OriginalKey(hash, clip.Song, clip.Length, clip.Semitones, clip.Sound);
+        return new Keys(original, arranged ? ArrangedKey(clip, pitched) : pitched, arranged);
     }
+
+    // Only deduplicate within a pass. A second pass checks all timestamps again.
+    private Keys[] TimelineKeys(IReadOnlyList<Clip> clips, bool keep)
+    {
+        Dictionary<string, string> files = new(OperatingSystem.IsWindows()
+            ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
+        HashSet<string> wanted = [], recordings = [];
+        var keys = new Keys[clips.Count];
+        for (int i = 0; i < clips.Count; i++)
+        {
+            Clip c = clips[i];
+            if (!files.TryGetValue(c.File, out string? hash))
+                files.Add(c.File, hash = Fingerprint(c.File));
+            keys[i] = KeysOf(c, hash);
+            if (!keep) continue;
+            wanted.Add(keys[i].Original);
+            wanted.Add(keys[i].Requested);
+            recordings.Add(RecordingKey(hash, c.Song, c.Length));
+        }
+        if (keep)
+        {
+            LastSourceChecks = files.Count;
+            KeepKeys(wanted, recordings);
+        }
+        return keys;
+    }
+
+    internal int LastSourceChecks { get; private set; }
 
     private enum Request { Inspect, Preview, Final }
 
@@ -211,10 +241,10 @@ public sealed class StemService : IDisposable
     }
 
     /// <summary>Register a whole timeline before the workers pick their first two clips.</summary>
-    internal ClipSound[] Prepare(IReadOnlyList<Clip> clips, bool preview)
+    internal ClipSound[] Prepare(IReadOnlyList<Clip> clips, bool preview, bool keep = false)
     {
         bool solo = clips.Any(c => c.Solo);
-        Keys[] keys = [.. clips.Select(KeysOf)];
+        Keys[] keys = TimelineKeys(clips, keep);
         RenderSlot[] timeline = [.. clips.Select(c => new RenderSlot(c, solo))];
         var sounds = new ClipSound[clips.Count];
         lock (_gate)
@@ -293,16 +323,11 @@ public sealed class StemService : IDisposable
     }
 
     /// <summary>Forget obsolete results. Older playback and export plans still own their sounds.</summary>
-    public void Keep(IEnumerable<Clip> clips)
+    public void Keep(IEnumerable<Clip> clips) =>
+        TimelineKeys(clips as IReadOnlyList<Clip> ?? clips.ToArray(), true);
+
+    private void KeepKeys(HashSet<string> wanted, HashSet<string> recordings)
     {
-        HashSet<string> wanted = [], recordings = [];
-        foreach (Clip clip in clips)
-        {
-            Keys keys = KeysOf(clip);
-            wanted.Add(keys.Original);
-            wanted.Add(keys.Requested);
-            recordings.Add(RecordingKey(Fingerprint(clip.File), clip.Song, clip.Length));
-        }
         lock (_gate)
         {
             _wanted = wanted;
@@ -697,8 +722,7 @@ public sealed class StemService : IDisposable
 
     private static string Text(double value) => value.ToString("0.######", CultureInfo.InvariantCulture);
 
-    private string OriginalKey(Clip clip, double semitones) =>
-        OriginalKey(Fingerprint(clip.File), clip.Song, clip.Length, semitones, clip.Sound);
+
 
     private string OriginalKey(string hash, int song, double length, double semitones, ChipSound? settings)
     {
@@ -738,10 +762,10 @@ public sealed class StemService : IDisposable
     /// <summary>What .NET prepares when it is used for the first time takes a tenth of a second.</summary>
     public static void WarmUp(Clip clip) => _ = ShortHash(Shape(clip)) + Convert.ToHexString(MD5.HashData([0])) + SoundName(clip.Sound);
 
-    private string ArrangedKey(Clip clip)
+    private string ArrangedKey(Clip clip, string pitched)
     {
         string shape = Shape(clip);
-        string name = OriginalKey(clip, clip.Semitones) + "-" + ShortHash(shape);
+        string name = pitched + "-" + ShortHash(shape);
         return $"{name}-{Text(EndFor(name, clip))}";
     }
 

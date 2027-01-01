@@ -1,5 +1,15 @@
 namespace SidMixMe.Mixing;
 
+public sealed record TempoBounds(int? Down, int? Up)
+{
+    internal bool Valid => Down is not (< 0 or > 99) && Up is not (< 0 or > 99);
+    internal string Describe(int limit)
+    {
+        static string Side(int? value, int cap) => value.HasValue ? $"{value}%" : cap > 0 ? $"{cap}%" : "∞";
+        return $"−{Side(Down, limit)} / +{Side(Up, limit)}";
+    }
+}
+
 /// <summary>What the timeline is playing, including a local grid change and the next automation point.</summary>
 public sealed record TempoReading(double? Original, double? Base, double? Current, double? Target, double Factor, string Cause)
 {
@@ -54,10 +64,12 @@ public static partial class Blend
         Again(mix, clip, options with { KeepCurves = true });
     }
 
-    public static void SetTempoPolicy(Mix mix, Clip clip, bool protect, int? limit, BlendOptions options)
+    public static void SetTempoPolicy(Mix mix, Clip clip, bool protect, int? limit, BlendOptions options, TempoBounds? bounds = null)
     {
         if (limit is < 0 or >= 100) throw new ArgumentOutOfRangeException(nameof(limit));
-        if (Protected(mix).Contains(clip) || clip.ProtectTempo == protect && clip.TempoLimit == limit) return;
+        if (bounds is { Valid: false }) throw new ArgumentOutOfRangeException(nameof(bounds));
+        if (Protected(mix).Contains(clip) || clip.ProtectTempo == protect && clip.TempoLimit == limit && clip.Directional == bounds) return;
+        clip.Directional = bounds;
         clip.TempoLimit = limit;
         clip.ProtectTempo = protect;
         if (!mix.Clips.Contains(clip))

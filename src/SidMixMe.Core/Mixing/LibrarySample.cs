@@ -9,7 +9,7 @@ namespace SidMixMe.Mixing;
 internal sealed record LibrarySample(string Id, string File, string Md5, int Song, int Chips, double Length,
     string Name, int Voice, VoiceRole Role, double From, double Period, double Bpm, string? Key,
     double Semitones, double Tuning, ChipSound? Sound, DjCell Cell, bool Favourite = false, int Rating = 0,
-    bool ProtectTempo = false, int? TempoLimit = null, string Collection = "", string Tags = "")
+    bool ProtectTempo = false, int? TempoLimit = null, string Collection = "", string Tags = "", TempoBounds? Directional = null)
 {
     internal bool Valid => Guid.TryParse(Id, out _) && !string.IsNullOrWhiteSpace(File) && Path.IsPathFullyQualified(File)
         && Md5 is { Length: 32 } && Md5.All(Uri.IsHexDigit) && Song > 0 && Chips is >= 1 and <= 3
@@ -19,7 +19,7 @@ internal sealed record LibrarySample(string Id, string File, string Md5, int Son
         && Collection is { Length: <= 60 } && Tags is { Length: <= 240 } && Key is not { Length: > 32 }
         && !Collection.Any(char.IsControl) && !Tags.Any(char.IsControl)
         && double.IsFinite(Semitones) && double.IsFinite(Tuning) && Sound is not { IsValid: false }
-        && Cell is { Notes: < 4096, Height: <= 108 } && Rating is >= 0 and <= 5 && TempoLimit is not (< 0 or >= 100);
+        && Cell is { Notes: < 4096, Height: <= 108 } && Rating is >= 0 and <= 5 && Directional is not { Valid: false } && TempoLimit is not (< 0 or >= 100);
 
     internal static LibrarySample[] Available(IEnumerable<LibrarySample> entries, CancellationToken cancel)
     {
@@ -83,7 +83,7 @@ internal static partial class DjMix
             throw new InvalidOperationException("Choose a shorter loop inside one tempo grid.");
         var entry = new LibrarySample(Guid.NewGuid().ToString("N"), Path.GetFullPath(clip.File), source.Md5, clip.Song,
             source.Header.Chips, clip.Length, name.Trim(), voice, role, from, period, bpm, part?.Key ?? clip.Key, clip.Semitones,
-            clip.Tuning, clip.Sound, Signature(clip, from, voice), ProtectTempo: clip.ProtectTempo, TempoLimit: clip.TempoLimit);
+            clip.Tuning, clip.Sound, Signature(clip, from, voice), ProtectTempo: clip.ProtectTempo, TempoLimit: clip.TempoLimit, Directional: clip.Directional);
         if (!entry.Valid || clip.Song > source.Header.Songs || TrackIndex(voice) >= clip.Tracks.Count)
             throw new InvalidOperationException("Check the name, voice and loop length against this SID.");
         return entry;
@@ -93,7 +93,7 @@ internal static partial class DjMix
     {
         File = e.File, Md5 = e.Md5, Song = e.Song, Length = e.Length, Title = e.Name,
         In = e.From, Out = e.From + e.Period, Bpm = e.Bpm, FirstBeat = e.From, Key = e.Key, GridByHand = true,
-        Sound = e.Sound, Semitones = e.Semitones, Tuning = e.Tuning, ProtectTempo = e.ProtectTempo, TempoLimit = e.TempoLimit,
+        Sound = e.Sound, Semitones = e.Semitones, Tuning = e.Tuning, ProtectTempo = e.ProtectTempo, TempoLimit = e.TempoLimit, Directional = e.Directional,
         Tracks = [.. Enumerable.Range(0, e.Chips * Clip.TracksPerChip).Select(i => new Track { Mute = i != TrackIndex(e.Voice) })]
     };
 
@@ -109,7 +109,7 @@ internal static partial class DjMix
         if (Beats.Tempo(host, at) is not double bpm)
             throw new InvalidOperationException("Set a tempo for the tune at the playhead first.");
         double speed = bpm * map.TempoAt(at) / entry.Bpm;
-        if (!double.IsFinite(speed) || Math.Abs(speed - 1) > Math.Min(0.15, sample.EffectiveTempoLimit(limit)) + 1e-8)
+        if (!double.IsFinite(speed) || Math.Abs(speed - 1) > Math.Min(0.15, sample.LimitFor(limit, speed)) + 1e-8)
             throw new InvalidOperationException("The tempo at the playhead is outside the sample's speed limit.");
         sample.Speed = Math.Abs(speed - 1) < 1e-8 ? 1 : speed;
         sample.KeepPitch = Math.Abs(speed - 1) > 0.00055;
@@ -128,7 +128,7 @@ internal static partial class DjMix
         int plays = manual ?? Math.Min(8, (int)Math.Floor(Math.Min(1 / fraction, (e.Length - e.From) / e.Period) + 1e-6));
         if (plays is < 2 or > 8 || e.From + e.Period * plays > e.Length + 1e-6) return null;
         double shift = Math.Abs(e.Period / (space.Duration * fraction) - 1);
-        if (shift > Math.Min(0.15, source.Clip.EffectiveTempoLimit(limit)) + 1e-8) return null;
+        if (shift > Math.Min(0.15, source.Clip.LimitFor(limit, e.Period / (space.Duration * fraction))) + 1e-8) return null;
         if (e.Role != VoiceRole.Drums &&
             (!MusicKey.Fits(host.Key, e.Key) || Math.Abs(host.Clip.Semitones - e.Semitones) >= 0.1)) return null;
         var h = host.Voices;

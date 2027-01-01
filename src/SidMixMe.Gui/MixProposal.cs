@@ -64,7 +64,7 @@ internal sealed record MixProposal(Mix Before, Mix After, PlanSummary Current, P
             source = order;
         }
         var (clips, _) = AutoMix.Plan(source, options, update ? before : null, palette, cancel);
-        var proposed = new Mix { Clips = clips, Gain = before.Gain, Options = options };
+        var proposed = new Mix { Clips = clips, Gain = before.Gain, Options = options with { Preview = null } };
         if (!sort) CheckHighlights(source, clips);
         cancel.ThrowIfCancellationRequested();
         return new(compare, proposed, PlanSummary.Of(compare, options), PlanSummary.Of(proposed, options), order);

@@ -75,24 +75,41 @@ public sealed class MixPlan
         for (int i = 0; i < Clips.Length; i++)
         {
             Clip c = mix.Clips[i];
-            // Ducking can change a second clip. Solo and mute can change
+            // Ducking only changes its host. Solo and mute can change
             // membership of the playback index and the worker priorities.
             var old = Clips[i].Clip;
-            if (old.Id != c.Id || c.Sample != null || c.Mute || c.Solo || old.Solo ||
+            if (old.Id != c.Id || c.Mute || c.Solo || old.Solo ||
                 old.Semitones != c.Semitones || old.KeepPitch != c.KeepPitch)
                 return Create(mix, stems, preview: true);
             if (c.Id == id) changed = i;
         }
         if (changed < 0) return Create(mix, stems, preview: true);
 
+        // Recreate the host from its untouched project curves and reapply
+        // all its inserts in the same order as a full render. Other voices
+        // still belong to the immutable plan held by the audio callback.
         var clip = mix.Clips[changed];
-        var sound = stems.InspectTimeline(clip, out _);
-        if (sound.Sound == null) return Create(mix, stems, preview: true);
-        var next = FromSounds(new Mix { Clips = [clip] }, [sound]).Clips[0];
+        var host = clip.Sample?.HostId ?? clip.Id;
+        List<int> members = [];
+        for (int i = 0; i < Clips.Length; i++)
+            if ((mix.Clips[i].Sample?.HostId ?? mix.Clips[i].Id) == host) members.Add(i);
+        var group = new Mix { Clips = [.. members.Select(i => mix.Clips[i])] };
+        var sounds = new ClipSound[members.Count];
+        for (int i = 0; i < members.Count; i++)
+        {
+            sounds[i] = stems.InspectTimeline(group.Clips[i], out _);
+            if (sounds[i].Sound == null) return Create(mix, stems, preview: true);
+        }
+        var replacement = FromSounds(group, sounds);
         var copy = (ClipPlan[])Clips.Clone();
-        var previous = copy[changed];
-        copy[changed] = next;
-        bool sameTaps = previous.EchoFrom == next.EchoFrom && previous.EchoDelay == next.EchoDelay;
+        bool sameTaps = true;
+        for (int i = 0; i < members.Count; i++)
+        {
+            var previous = copy[members[i]];
+            var next = replacement.Clips[i];
+            copy[members[i]] = next;
+            sameTaps &= previous.EchoFrom == next.EchoFrom && previous.EchoDelay == next.EchoDelay;
+        }
         return new MixPlan(copy, mix.Gain, Length, sameTaps ? Index : null);
     }
 

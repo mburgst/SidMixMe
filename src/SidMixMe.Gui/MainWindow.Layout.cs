@@ -33,6 +33,9 @@ internal sealed partial class MainWindow
         Grid.SetRow(ModeTools, twoRows ? 1 : 0);
         Grid.SetColumn(ModeTools, twoRows ? 0 : 1);
         Grid.SetColumnSpan(ModeTools, twoRows ? 2 : 1);
+        Grid.SetRow(GuideTools, Grid.GetRow(ModeTools));
+        Grid.SetColumn(GuideTools, Grid.GetColumn(ModeTools));
+        Grid.SetColumnSpan(GuideTools, Grid.GetColumnSpan(ModeTools));
         Grid.SetRow(EditTools, twoRows ? 1 : 0);
         Grid.SetColumnSpan(EditTools, twoRows ? 2 : 1);
         Toolbar.RowSpacing = twoRows ? 3 : 0;

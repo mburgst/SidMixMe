@@ -122,5 +122,6 @@ internal static partial class GuiChecks
             && document.Mix.Clips[2].Transition is null);
         document.Undo();
         Check("one Undo restores the previous timeline", document.Mix.ToJson() == before);
+        DjStyle515(document);
     }
 }

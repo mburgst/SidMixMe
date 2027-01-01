@@ -55,10 +55,48 @@ internal static partial class GuiChecks
         Activate(pairs, "Use in draft");
         Check("a nested edit stays in the studio", WaitFor(() => ButtonIn(dialog, "Undo draft").IsEnabled, 10)
             && document.Snapshot == original && !task.IsCompleted);
+        Activate(dialog, "Undo draft");
+        Check("redo stays available in the compact Studio", ButtonIn(dialog, "Redo draft").IsEnabled &&
+            Inside(ButtonIn(dialog, "Redo draft"), dialog) && Inside(ButtonIn(dialog, "Drafts…"), dialog));
+        Activate(dialog, "Redo draft");
+        Check("redo reinstates the lock without touching the project", ButtonIn(dialog, "Undo draft").IsEnabled &&
+            !ButtonIn(dialog, "Redo draft").IsEnabled && document.Snapshot == original);
+        var key = "Review-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            Activate(dialog, "Drafts…");
+            var files = Child("Studio drafts");
+            Field<TextBox>(files, "StudioName").Text = key;
+            Activate(files, "Save new");
+            Check("save a named draft with selectable pairs and compact controls", WaitFor(() =>
+                ButtonIn(files, "Resume draft").IsEnabled && Field<ComboBox>(files, "StudioPairs").ItemCount == 3, 10)
+                && Inside(ButtonIn(files, "Use transition"), files) && Inside(ButtonIn(files, "Resume draft"), files));
+            Picture("515-drafts", files);
+            Activate(files, "Cancel");
+            Wait(0.1);
+            Activate(dialog, "Undo draft");
+            Activate(dialog, "Drafts…");
+            files = Child("Studio drafts");
+            Check("saved draft survives closing and reopening the shelf", WaitFor(() =>
+                Equals(Field<ComboBox>(files, "StudioFiles").SelectedItem, key) && ButtonIn(files, "Resume draft").IsEnabled, 10));
+            Activate(files, "Resume draft");
+            Check("resume restores only the private snapshot", WaitFor(() =>
+                ButtonIn(dialog, "Undo draft").IsEnabled && !files.IsVisible, 5) && document.Snapshot == original);
+        }
+        finally { StudioStorage.Delete(key); }
         Activate(dialog, "Target assistant…");
         var target = Child("Target assistant");
         Check("time adjustment stays available after locking a pair",
             WaitFor(() => ButtonIn(target, "Use in draft").IsEnabled, 10));
+        var priorities = Field<ComboBox>(target, "TimePriority");
+        var solutions = Field<ComboBox>(target, "TimeSolutions");
+        Check("timing strategies, optional energy targets and candidate list fit at 960 x 600",
+            priorities.ItemCount == 3 && solutions.ItemCount > 0 && Inside(solutions, target) &&
+            Inside(Field<TextBox>(target, "CalmTime"), target) && Inside(ButtonIn(target, "Use in draft"), target));
+        priorities.SelectedIndex = 1;
+        Check("the balanced suggestion can be inspected before applying",
+            WaitFor(() => ButtonIn(target, "Use in draft").IsEnabled, 10));
+        Picture("515-time", target);
         Activate(target, "Use in draft");
         Check("the studio displays the new duration",
             WaitFor(() => Field<TextBlock>(dialog, "StudioDuration").Text?.Contains("on target") == true, 10));
@@ -119,6 +157,20 @@ internal static partial class GuiChecks
             document.Revision == revision + 1 && document.Mix.Clips[1].LockTransition && document.Options.TargetSeconds == 127);
         if (document.Revision > revision) document.Undo();
         Check("one undo restores the entire pre-studio project", document.Snapshot == original);
+        // Simulate closing after the last in-flight write, leaving recovery
+        // available exactly as it would be after losing the process lease.
+        var autosave = new StudioRecovery();
+        autosave.Capture(plan.After);
+        autosave.Capture(plan.StudioDraft!);
+        var finished = autosave.Finish(clean: false);
+        Check("Studio writes finish without holding the editor open", WaitFor(() => finished.IsCompletedSuccessfully, 10));
+        var interrupted = RecoveryStore.Interrupted().SingleOrDefault(session => session.Name == "Mix Studio");
+        try
+        {
+            Check("the recovery offer can reconstruct the latest unpublished Studio work",
+                interrupted != null && Mix.FromJson(File.ReadAllText(interrupted.Files[0])).ToJson() == plan.StudioDraft!.ToJson());
+        }
+        finally { interrupted?.Discard(); }
         _window.Width = size.Width;
         _window.Height = size.Height;
         Wait(0.15);

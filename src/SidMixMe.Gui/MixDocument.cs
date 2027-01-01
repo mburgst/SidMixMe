@@ -36,8 +36,7 @@ internal sealed partial class MixDocument : IDisposable
         _settle.Tick += (_, _) =>
         {
             _settle.Stop();
-            Stems.Keep(Mix.Clips);
-            Player.Plan = MixPlan.Create(Mix, Stems);
+            Player.Plan = MixPlan.FromSounds(Mix, Stems.Prepare(Mix.Clips, preview: false, keep: true));
             Changed?.Invoke();
         };
         Facts = new TuneFacts(Stems, (data, song) => SongLength(settings, data, song), _closing.Token);
@@ -418,16 +417,29 @@ internal sealed partial class MixDocument : IDisposable
             progress($"Analysing {i + 1} of {tunes.Length}  ·  {tune.Title}", (double)i / tunes.Length);
             await Analyse(tune).WaitAsync(cancel);
             CheckCurrent();
-            if (tune.Analysis is null) throw new InvalidOperationException($"Could not analyse {tune.Title}. Check the tune file and try again.");
+            if (tune.Analysis is null && (!options.DjMix || sort)) throw new InvalidOperationException($"Could not analyse {tune.Title}. Check the tune file and try again.");
         }
         progress(sort ? "Comparing setlist orders" : "Building transitions", 1);
         CheckCurrent();
         // The editor stays usable while the mix is built. Work only on private copies.
         var before = new Mix { Gain = Mix.Gain, Options = options,
+            ReviewedTransitions = Mix.ReviewedTransitions == null ? null : new(Mix.ReviewedTransitions),
             Setlist = [.. tunes.Select(t => t.Copy())], Clips = [.. Mix.Clips.Select(c => c.Copy())] };
         // The palette owns Avalonia brushes. Initialise it on the window thread.
         int colours = Colours.Tunes.Length;
         AutoMixOptions planning = quick ? options with { TargetSeconds = 0 } : options;
+        if (planning.DjMix && !sort && !quick && !warningsOnly)
+        {
+            progress("Preparing DJ previews", 0);
+            IProgress<double> preparing = new Progress<double>(p =>
+            {
+                if (!cancel.IsCancellationRequested && _revision == start) progress("Preparing DJ previews", p);
+            });
+            var previewAudio = await DjPreview.Prepare(Stems, before.Setlist, preparing.Report, cancel);
+            CheckCurrent();
+            planning = planning with { Preview = previewAudio };
+            progress("Comparing DJ transitions", 1);
+        }
         if (planning.DjMix && !sort && !warningsOnly && _settings.UseLibrarySamples && _settings.Samples.Count > 0)
         {
             var library = await LibrarySamples(cancel);
@@ -472,7 +484,13 @@ internal sealed partial class MixDocument : IDisposable
         int pairs = Mix.Decks.Count() - 1;
         string transitions = pairs > 0 ? $"  ·  {blended} of {pairs} transitions blended" : "";
         if (options.DjMix && pairs > 0)
+        {
             transitions += DjSummary(clips);
+            int unreadable = tunes.Count(c => c.Analysis == null);
+            int fallback = clips.Count(c => c.FadeIn?.Dj?.MissingAudio == true);
+            if (unreadable > 0 || fallback > 0)
+                transitions += $"   ·   Check Transitions • {unreadable} unanalysed tunes • {fallback} pairs without audio";
+        }
         double duration = AutoMix.Duration(clips);
         return $"Mix ready  ·  {TimelineView.Clock(duration, false)}{MainWindow.TargetDifference(duration, options)}{transitions}.{LargeChanges(clips)} Press Space to play or Ctrl+Z to undo.";
     }
@@ -507,6 +525,14 @@ internal sealed partial class MixDocument : IDisposable
     // drop must not keep an entire folder of unmeasured recordings alive.
     private readonly SemaphoreSlim _analysisSlots = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 6));
     private static Source AnalysisKey(Clip clip) => new(clip.File, clip.Song, clip.Length, clip.Sound?.Reduced, clip.Md5);
+    internal async Task RetryDj(Clip clip)
+    {
+        if (clip.Analysis != null) return;
+        await Analyse(clip);
+        if (clip.Analysis != null && clip.SourceId is { } source &&
+            Mix.Setlist.Find(c => c.Id == source && AnalysisKey(c) == AnalysisKey(clip)) is { } entry)
+            entry.Analysis = clip.Analysis;
+    }
 
     public bool IsAnalysing(Clip clip) => clip.Analysis is null && _analysis.ContainsKey(AnalysisKey(clip));
     public bool HasQuickResult(Clip clip) => clip.Analysis is null &&

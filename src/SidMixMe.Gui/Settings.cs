@@ -12,6 +12,7 @@ internal sealed partial class Settings
     /// <summary>All tunes of a mix at the median of their tempos instead of each at its own.</summary>
     public bool MedianTempo { get; set; }
     public bool DjMix { get; set; }
+    public Mixing.DjMode DjStyle { get; set; }
     public bool UseLibrarySamples { get; set; }
     public Mixing.SampleIntensity Intensity { get; set; }
     public int SampleGap { get; set; }
@@ -73,10 +74,10 @@ internal sealed partial class Settings
     public Mixing.AutoMixOptions Defaults
     {
         get => new(MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions, DjMix: DjMix)
-            { Intensity = Intensity, SampleGap = SampleGap };
-        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions, DjMix, Intensity, SampleGap) =
+            { Mode = DjStyle, Intensity = Intensity, SampleGap = SampleGap };
+        set => (MostSeconds, BlendBars, SwapBass, MedianTempo, MaxTempoPercent, LevelVolumes, SmartTransitions, DjMix, Intensity, SampleGap, DjStyle) =
             (value.MostSeconds, value.Bars, value.SwapBass, value.MedianTempo, value.MaxTempoPercent, value.LevelVolumes, value.SmartTransitions, value.DjMix,
-                value.Intensity, value.SampleGap);
+                value.Intensity, value.SampleGap, value.Mode);
     }
 
     private static string FilePath => Path.Combine(AppFolders.Data, "settings.json");

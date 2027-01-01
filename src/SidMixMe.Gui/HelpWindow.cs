@@ -62,6 +62,10 @@ internal sealed class HelpWindow : Window
         ("Loops, after 4", [
             ("L", "Loop 4 bars of the tune or the chosen voice"), ("Shift+Left, Right", "A beat shorter or longer"), ("Alt+Up, Down", "Once more or less"), ("Alt+Del", "Remove the loop")]),
         ("Setlist", [
+            ("F6", "Guided or expert workspace, presets, layouts and starred shortcuts"),
+            ("Ctrl+Shift+T", "Edit entry, main and exit BPM or restore a section. Set separate automatic limits"),
+            ("Setlist heading", "Manage named setlists, transfer tunes and import or export M3U8, CSV and JSON"),
+            ("Studio drafts", "Save and compare local drafts. Use Ctrl+K to open one as a new project"),
             ("F3", "Find a bridge before the selected tune. Preview both transitions"),
             ("Double-click", "Reveal the linked timeline tune or add it if it is new"),
             ("Ctrl+F in setlist", "Filter by tune, #subtune, BPM, key or status. Duplicates matches identical SID data and song"),

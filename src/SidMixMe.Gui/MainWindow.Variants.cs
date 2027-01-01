@@ -20,6 +20,7 @@ internal sealed partial class MixDocument
             Mix copy = entry.State.WorkingCopy();
             copy.Options ??= _settings.Defaults;
             copy.Variants = Mix.Variants;
+            copy.RestoreSetlists(Mix);
             Mix = copy;
             Select(null);
         }, $"Open {entry.Name}");

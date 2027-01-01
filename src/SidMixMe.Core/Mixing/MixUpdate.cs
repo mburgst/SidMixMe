@@ -42,6 +42,25 @@ public static class MixUpdate
         var index = old.Index().ToDictionary(p => p.Item, p => p.Index);
         var locked = Blend.Protected(original);
         var custom = new HashSet<Clip>();
+        if (options?.DjMix == true && original.ReviewedTransitions is { Count: > 0 })
+        {
+            // Reviewed DJ pairs survive an update while the same occurrences
+            // stay adjacent. A new song or source must not inherit approval.
+            var approved = Blend.Transitions(original).Where(p => p.To.FadeIn?.Dj != null &&
+                p.To.SourceId != null && TransitionReview.Approved(original, p)).ToLookup(p => p.To.SourceId!);
+            static bool Same(Clip a, Clip b) => a.SourceId == b.SourceId && a.Song == b.Song &&
+                a.File == b.File && a.Md5 == b.Md5;
+            for (int i = 1; i < generated.Count; i++)
+            {
+                if (generated[i].SourceId is not string id) continue;
+                foreach (var pair in approved[id])
+                    if (Same(pair.From, generated[i - 1]) && Same(pair.To, generated[i]))
+                    {
+                        custom.Add(pair.From);
+                        custom.Add(pair.To);
+                    }
+            }
+        }
         for (int i = 1; i < old.Count; i++)
             if (old[i].Transition is not null)
             {

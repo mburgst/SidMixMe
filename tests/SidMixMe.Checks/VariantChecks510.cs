@@ -11,6 +11,7 @@ internal static class VariantChecks510
     {
         string root = Directory.CreateDirectory(Path.Combine(folder, "variants")).FullName;
         Snapshots(check);
+        SetlistChecks515.Run(check, root);
         Files(check, root);
         Transfers(check, root);
         Comparison512(check);

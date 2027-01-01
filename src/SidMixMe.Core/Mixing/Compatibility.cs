@@ -158,7 +158,7 @@ public static partial class AutoMix
                 harmony[i, j] = MusicKey.Distance(names[i], names[j]) is int d ? 2 * d : 24;
         double?[] levels = [.. prepared.Select(Volume)];
         double[] seconds = [.. prepared.Select(Seconds)];
-        double[] limits = [.. prepared.Select(c => c.EffectiveTempoLimit(options.MaxTempoPercent))];
+        (double Down, double Up)[] limits = [.. prepared.Select(c => c.TempoLimits(options.MaxTempoPercent))];
         double Rough(int i, int j)
         {
             double cost = RepeatCost(i, j) + harmony[keyIndex[i], keyIndex[j]];
@@ -169,8 +169,8 @@ public static partial class AutoMix
             double folded = Beats.Fold(a / b);
             double bar = 240 / a * Math.Max(1, folded);
             if (room < bar) cost += 190;
-            else if (folded * (1 - limits[i]) > 1 + limits[j] + 1e-9 ||
-                     (1 - limits[j]) / folded > 1 + limits[i] + 1e-9) cost += 160;
+            else if (folded * (1 - limits[i].Down) > 1 + limits[j].Up + 1e-9 ||
+                     (1 - limits[j].Down) / folded > 1 + limits[i].Up + 1e-9) cost += 160;
             else cost += 30 * Math.Clamp(1 - room / (bar * (prepared[j].Transition?.Bars ?? options.Bars)), 0, 1);
             return cost + 85 * Math.Abs(Math.Log2(folded));
         }

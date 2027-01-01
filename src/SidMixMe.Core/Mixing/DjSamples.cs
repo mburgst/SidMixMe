@@ -130,7 +130,7 @@ internal static partial class DjMix
         else if (period / heardBar > 1.65) period /= 2;
         else if (period / heardBar < 0.65) period *= 2;
         double shift = Math.Abs(period / heardBar - 1);
-        if (shift > Math.Min(0.15, clip.EffectiveTempoLimit(limit)) + 1e-8) return null;
+        if (shift > Math.Min(0.15, clip.LimitFor(limit, period / heardBar)) + 1e-8) return null;
         period *= length;
         double from = source.Align(source.Part.From);
         if (from + period > source.Part.To || from + period * space.Bars > clip.Length) return null;
@@ -204,7 +204,7 @@ internal static partial class DjMix
             Sample = new(pick.Space.Host.Clip.Id, pick.HostVoice, pick.Space.From, pick.Space.Until) { Layer = layer },
             File = src.File, Md5 = src.Md5, Song = src.Song, Length = src.Length, Author = src.Author,
             Title = $"{src.Title} / {label}", Sound = src.Sound, Analysis = src.Analysis, RoleMap = src.RoleMap,
-            ProtectTempo = src.ProtectTempo, TempoLimit = src.TempoLimit,
+            ProtectTempo = src.ProtectTempo, TempoLimit = src.TempoLimit, Directional = src.Directional,
             LevelDb = src.LevelDb, SkipLeveling = src.SkipLeveling, Tuning = src.Tuning, Key = pick.Source.Key,
             Bpm = 240 / pick.Source.Bar, FirstBeat = pick.Source.Beat, GridByHand = true,
             Semitones = src.Semitones, Speed = Math.Abs(speed - 1) < 1e-8 ? 1 : speed,
@@ -263,7 +263,7 @@ internal static partial class DjMix
         var time = new TimeMap(host.Speed, host.Tempo);
         double start = time.ToHeard(link.At);
         double speed = (sample.Out - sample.In) / (time.ToHeard(link.Until) - start);
-        if (!double.IsFinite(speed) || Math.Abs(speed - 1) > Math.Min(0.15, sample.EffectiveTempoLimit(options.MaxTempoPercent)) + 1e-8)
+        if (!double.IsFinite(speed) || Math.Abs(speed - 1) > Math.Min(0.15, sample.LimitFor(options.MaxTempoPercent, speed)) + 1e-8)
             return false;
         sample.Start = host.Start + start - time.ToHeard(host.In);
         sample.Speed = Math.Abs(speed - 1) < 1e-8 ? 1 : speed;
@@ -310,12 +310,19 @@ internal static partial class DjMix
     // an insert therefore restores the original voice, even after a project reload.
     internal static void DuckSamples(List<ClipPlan> plans)
     {
+        Dictionary<string, ClipPlan>? hosts = null;
         foreach (var insert in plans)
         {
             var sample = insert.Clip;
             if (sample.Sample is not { Layer: false, HostVoice: >= 1 and <= 9 } link || sample.Gain <= 0 ||
                 !insert.Tracks.Any(t => t.Audible && t.FollowsVoices is null && t.Settings.Gain > 0)) continue;
-            var host = plans.Find(p => p.Clip.Id == link.HostId && p.Clip.Sample is null);
+            if (hosts == null)
+            {
+                hosts = [];
+                foreach (var plan in plans)
+                    if (plan.Clip.Sample == null) hosts.TryAdd(plan.Clip.Id, plan);
+            }
+            var host = hosts.GetValueOrDefault(link.HostId);
             int index = TrackIndex(link.HostVoice);
             if (host is null || index >= host.Tracks.Length || host.Clip.RoleMap is { Active: true } ||
                 sample.Start < host.Clip.Start || insert.End > host.End) continue;

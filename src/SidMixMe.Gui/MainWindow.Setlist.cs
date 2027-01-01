@@ -29,6 +29,7 @@ internal sealed partial class MainWindow
 
     private void WireSetlist()
     {
+        SetlistsButton.Click += (_, _) => ManageSetlists();
         MakeMixButton.Click += async (_, _) => await MakeMix();
         StartMixButton.Click += async (_, _) => await MakeMix();
         QuickMixButton.Click += async (_, _) => await MakeMix(quick: true);
@@ -109,11 +110,17 @@ internal sealed partial class MainWindow
         };
         foreach (ComboBox box in new[] { TempoChoice, MixTempoBox })
         {
-            box.ItemsSource = new[] { "Glide", "Median", "DJ Mix" };
+            box.ItemsSource = new[] { "Glide", "Median", "DJ Club", "DJ Classic", "DJ Creative" };
+            ToolTip.SetTip(box, "Apply with Make the mix or Blend all. DJ Club varies rhythm and bass, DJ Classic favours smooth phrases, DJ Creative adds fills and layers.");
             box.SelectionChanged += (_, _) =>
             {
                 if (_showing || box.SelectedIndex < 0) return;
-                _document.SetOptions(_document.Options with { MedianTempo = box.SelectedIndex == 1, DjMix = box.SelectedIndex == 2 });
+                int index = box.SelectedIndex;
+                _document.SetOptions(_document.Options with
+                {
+                    MedianTempo = index == 1, DjMix = index >= 2,
+                    Mode = index >= 2 ? (DjMode)(index - 2) : _document.Options.Mode
+                });
                 if (_document.Mix.Clips.Count > 1)
                     Say("Press Blend all to apply the mix mode. Manually set speeds are kept.");
             };
@@ -189,7 +196,7 @@ internal sealed partial class MainWindow
         TargetButton.Content = options.TargetSeconds > 0 ? TimelineView.Clock(options.TargetSeconds, false) + "…" : "No target…";
         EnergyButton.Content = EnergyName(options.Energy) + "…";
         LengthBox.SelectedIndex = Array.FindIndex(Lengths, l => l.Seconds == options.MostSeconds);
-        TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.DjMix ? 2 : options.MedianTempo ? 1 : 0;
+        TempoChoice.SelectedIndex = MixTempoBox.SelectedIndex = options.DjMix ? 2 + (int)options.Mode : options.MedianTempo ? 1 : 0;
         BarsBox.SelectedIndex = MixBarsBox.SelectedIndex = Array.IndexOf(BarChoices, options.Bars);
         SwapBassBox.IsChecked = MixSwapBassBox.IsChecked = options.SwapBass;
         bool empty = mix.Clips.Count == 0;
@@ -206,7 +213,7 @@ internal sealed partial class MainWindow
         int tunes = mix.Decks.Count(), samples = mix.Clips.Count - tunes;
         BlendAllButton.IsEnabled = tunes > 1;
         AllTemposButton.IsEnabled = mix.Clips.Any(c => !MixDocument.HasOwnTempo(c));
-        string mode = options.DjMix ? "Rhythm loops and voice swaps" : options.MedianTempo
+        string mode = options.DjMix ? $"DJ {options.Mode} · loops and voice swaps" : options.MedianTempo
             ? Blend.MedianTempo(empty ? mix.Setlist : mix.Decks) is double bpm ? $"Median {bpm:F1} BPM" : "Median of detected tempos"
             : "Smooth tempo changes";
         ShowTransitionSummary(mode, options);
@@ -403,6 +410,7 @@ internal sealed partial class MainWindow
         Item(menu, "Add to mix", PutListed);
         Item(menu, "Show on timeline", () => RevealListed(clip.Id), _links.Entries.GetValueOrDefault(clip.Id)?.First is not null);
         Item(menu, "Find in setlist…", FindListed);
+        Item(menu, "Manage setlists…", ManageSetlists);
         Item(menu, "Find bridge before…", () => FindBridge(clip), index > 0);
         Item(menu, "Replace tune…", () => FindBridge(clip, replace: true), _document.Mix.Setlist.Count > 1);
         Item(menu, "Play time and position…", () => EditListed(clip));
@@ -434,7 +442,7 @@ internal sealed partial class MainWindow
     private readonly Blend.PlanCache _estimateCache = new();
     private readonly record struct EstimateInput(string Id, int Song, double Length, int? Limit, double? Bpm,
         string? Key, TuneAnalysis? Analysis, double Beat, bool Skip, bool Grid, HotCue[]? Hot, BeatAnchor[]? Anchors,
-        double In, int? TempoLimit, bool ProtectTempo, double Speed, double Gain, TransitionSettings? Transition, MixRange[]? Highlights);
+        double In, int? TempoLimit, TempoBounds? Directional, bool ProtectTempo, double Speed, double Gain, TransitionSettings? Transition, MixRange[]? Highlights);
     private EstimateInput[] _estimated = [];
     private AutoMixOptions? _estimateOptions;
     private (double Seconds, TransitionRating[] Transitions) _estimate = (0, []);
@@ -476,8 +484,11 @@ internal sealed partial class MainWindow
     private void ShowSetlist()
     {
         List<Clip> setlist = _document.Mix.Setlist;
+        string active = _document.Mix.ActiveName;
+        ActiveSetlist.Text = _document.Mix.SetlistName == null && _document.Mix.OtherSetlists == null ? "2  Setlist ▾" : $"2  {active} ▾";
+        ToolTip.SetTip(SetlistsButton, $"{active}  ·  Manage setlists, transfer tunes or import and export lists");
         var state = setlist.Select(c => new EstimateInput(c.Id, c.Song, c.Length, c.MaxSeconds, c.Bpm, c.Key, c.Analysis,
-            c.FirstBeat, c.SkipLeveling, c.GridByHand, c.HotCues, c.GridAnchors, c.In, c.TempoLimit, c.ProtectTempo,
+            c.FirstBeat, c.SkipLeveling, c.GridByHand, c.HotCues, c.GridAnchors, c.In, c.TempoLimit, c.Directional, c.ProtectTempo,
             c.Speed, c.Gain, c.Transition, c.MustPlay)).ToArray();
         if (_estimateOptions != _document.Options || !_estimated.SequenceEqual(state))
         {

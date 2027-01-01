@@ -27,6 +27,7 @@ internal sealed partial class MixNavigator : Control
 
     private Mix? _mix;
     private NavigatorMode _mode;
+    internal NavigatorMode CurrentMode => _mode;
     private MixSample[]? _profile;
     private Sid.TuneAnalysis?[] _analysis = [];
     internal bool AnalysisChanged(Mix mix)

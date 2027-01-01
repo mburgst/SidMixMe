@@ -59,8 +59,10 @@ internal static partial class DjMix
         var library = (options.LocalSamples ?? []).Where(e => e.Valid).Select(e => (Entry: e, Source: SavedPhrase(e))).ToArray();
         var ends = decks.Select(MixPlan.EndOf).ToArray();
         var reserved = clips.Where(c => c.Sample != null).Select(c => (c.Start, End: MixPlan.EndOf(c))).ToList();
-        bool creative = options.Intensity == SampleIntensity.Creative;
-        bool subtle = options.Intensity == SampleIntensity.Subtle;
+        bool creative = options.Intensity == SampleIntensity.Creative ||
+            options.Intensity == SampleIntensity.Balanced && options.Mode == DjMode.Creative;
+        bool subtle = options.Intensity == SampleIntensity.Subtle ||
+            options.Intensity == SampleIntensity.Balanced && options.Mode == DjMode.Classic;
         double gap = options.SampleGap > 0 ? options.SampleGap : subtle ? 45 : creative ? 3 : 8;
         VoiceRole[] roles = [VoiceRole.Drums, VoiceRole.Bass, VoiceRole.Arpeggio];
         var used = new Dictionary<(string File, int Song, int Voice, double From), int>();
@@ -79,6 +81,12 @@ internal static partial class DjMix
             double room = before - Math.Max(after, host.Start);
             int budget = creative ? 2 : 1;
             if (Measured(host) && !subtle && room >= 75) budget = creative ? (room >= 135 ? 4 : 3) : 2;
+            var entry = host.FadeIn?.Dj?.Style;
+            var exit = i + 1 < decks.Length ? decks[i + 1].FadeIn?.Dj?.Style : null;
+            // Keep a deliberate lull open. Avoid stacking a further quote
+            // between two busy handovers or a pair of bass trades.
+            if (options.Energy?.At((i + 0.5) / decks.Length) is < 0.2 && !creative) continue;
+            if (entry is Mash or Cuts && exit is Mash or Cuts) budget = Math.Min(budget, creative ? 1 : 0);
             var existing = clips.Where(c => c.Sample?.HostId == host.Id).ToArray();
             var local = existing.Select(c => (c.Md5 ?? c.File, c.Song, SampleInfo(c).Voice, Math.Round(c.In, 3))).ToHashSet();
             var chosen = new HashSet<VoiceRole>();
@@ -95,6 +103,7 @@ internal static partial class DjMix
                     if (local.Contains(id)) return;
                     double penalty = last == source ? 0.5 : 0;
                     if (chosen.Contains(pick.Role)) penalty += 1.25;
+                    if (pick.Role == VoiceRole.Bass && (entry == Bass || exit == Bass)) penalty += 1.5;
                     if (used.TryGetValue(id, out int recent))
                     {
                         if (recent == count) return;

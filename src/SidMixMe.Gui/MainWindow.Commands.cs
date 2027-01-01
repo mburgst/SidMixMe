@@ -34,7 +34,12 @@ internal sealed partial class MainWindow
         yield return new("Browse & mix", "Ctrl+Shift+B", "playlist crates sort collection library", () => BrowseBatch(), null);
         yield return new("Collections and ratings", "Ctrl+Shift+F", "library tags stars notes", () => Collections(TuneList.SelectedItem as TuneItem), null);
         yield return new("Tune filters", "", "playlist bpm key", ShowFilters, null);
+        yield return new("Workspace…", "F6", "guided setup expert layout favourites beginner Einstieg", ShowWorkspace, null);
         yield return new("Find in setlist", "Ctrl+F", "setlist duplicates search filters suchen Dubletten", FindListed, needList);
+        yield return new("Manage setlists…", "", "setlist playlist import export M3U8 CSV JSON", ManageSetlists, null);
+        yield return new("DJ style editor…", "", "dj performance classic club creative style Stil", ShowDjEditor, playable);
+        yield return new("Open studio draft…", "", "draft recovery open Entwurf", OpenStudioDraft, null);
+        yield return new("Tempo overview…", "Ctrl+Shift+T", "bpm slower faster entry main exit Tempoübersicht", ShowTempoOverview, playable);
         yield return new("DJ overview", "", "navigator samples ducking Must Play DJ Übersicht", () => Navigator.Switch(NavigatorMode.DJ), playable);
         yield return new("Quick Mix", "Ctrl+Alt+M", "quick preview sofort schnell", () => _ = MakeMix(quick: true), needList);
         yield return new("Mix studio…", "", "draft preview compare blind Zielzeit Entwurf Vorhören", () => _ = MakeMix(studio: true), needList);
@@ -110,7 +115,13 @@ internal sealed partial class MainWindow
                 .OrderByDescending(c => favourites.Contains(c.Name))
                 .ThenBy(c => c.Reason != null)
                 .ThenBy(c => { int i = recent.IndexOf(c.Name); return i >= 0 ? i : int.MaxValue; })];
-            list.ItemsSource = shown.Select(c => $"{(favourites.Contains(c.Name) ? "★ " : "")}{c.Name}   {c.Keys}{(c.Reason == null ? "" : "   ·   unavailable")}").ToArray();
+            string Star(StudioCommand c) => favourites.IndexOf(c.Name) switch
+            {
+                >= 0 and < 6 => $"★ Ctrl+Shift+F{favourites.IndexOf(c.Name)+5}   ",
+                >= 6 => "★ ",
+                _ => ""
+            };
+            list.ItemsSource = shown.Select(c => $"{Star(c)}{c.Name}   {c.Keys}{(c.Reason == null ? "" : "   ·   unavailable")}").ToArray();
             list.SelectedIndex = shown.Length == 0 ? -1 : Math.Max(0, Array.IndexOf(shown, keep));
             Status();
         }

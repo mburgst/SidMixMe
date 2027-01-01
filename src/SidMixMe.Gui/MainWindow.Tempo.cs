@@ -65,13 +65,18 @@ internal sealed partial class MainWindow
                 : protect ? "Applying protection removes manual and automatic tempo changes. Undo restores them."
                 : listed ? "These settings apply when you make the mix."
                 : "Limits apply to automatic changes. Manual tempo edits stay in place.";
+            if (clip.Directional is { } bounds && !protect)
+                hint.Text += limits[limit.SelectedIndex] == clip.TempoLimit ? $"  Directional limits {bounds.Describe(cap)}." :
+                    "  Changing this limit replaces separate limits for slowing down and speeding up.";
             if (locked || clip.Bpm is not double own) return;
             foreach (var other in neighbours)
             {
                 if (other.Bpm is not double adjacent) continue;
                 double ratio = Beats.Fold(own / adjacent);
-                double otherCap = other.EffectiveTempoLimit(options.MaxTempoPercent);
-                bool clash = ratio * (1 - change) > 1 + otherCap || 1 - otherCap > ratio * (1 + change);
+                var otherCap = other.TempoLimits(options.MaxTempoPercent);
+                var ownBounds = limit.SelectedIndex == Array.IndexOf(limits, clip.TempoLimit) && !protect ?
+                    clip.TempoLimits(options.MaxTempoPercent) : (change, change);
+                bool clash = ratio * (1 - ownBounds.Item1) > 1 + otherCap.Up || 1 - otherCap.Down > ratio * (1 + ownBounds.Item2);
                 if (!clash && Math.Abs(Math.Log2(ratio)) <= 0.24) continue;
                 hint.Text += $"\n{own:0.#} and {adjacent:0.#} BPM · {(clash ? "No shared tempo" : "Large change")}. Try a free fade or a bridge near {own / Math.Sqrt(ratio):0.#} BPM.";
                 break;
@@ -96,7 +101,7 @@ internal sealed partial class MainWindow
                 var entries = sequence.Where((_, i) => Math.Abs(i - index) <= 1).Select(c => c.Copy()).ToList();
                 draft = new Mix { Setlist = entries, Gain = mix.Gain };
                 if (edited) Blend.SetTempoPolicy(draft, entries.Single(c => c.Id == clip.Id),
-                    policy.IsChecked == true, limits[limit.SelectedIndex], options);
+                    policy.IsChecked == true, limits[limit.SelectedIndex], options, Bounds());
                 draft.Clips = AutoMix.Build(entries, _document.Options).Clips;
                 target = draft.Clips.First(c => c.SourceId == clip.Id && c.Sample is null);
             }
@@ -104,7 +109,7 @@ internal sealed partial class MainWindow
             {
                 draft = edited ? mix.WorkingCopy() : mix;
                 target = draft.Clips[mix.Clips.IndexOf(clip)];
-                if (edited) Blend.SetTempoPolicy(draft, target, policy.IsChecked == true, limits[limit.SelectedIndex], options);
+                if (edited) Blend.SetTempoPolicy(draft, target, policy.IsChecked == true, limits[limit.SelectedIndex], options, Bounds());
             }
             var (from, to) = PreviewRange(target);
             if (!listed && _cursor > clip.Start + 0.05 && MixDocument.PositionIn(clip, _cursor) is double position)
@@ -138,20 +143,22 @@ internal sealed partial class MainWindow
             _document.Edit(() => Blend.ResetAutomatic(mix, clip, options), "Reset automatic tempo");
             dialog.Close();
         };
+        TempoBounds? Bounds() => limits[limit.SelectedIndex] == clip.TempoLimit ? clip.Directional : null;
         apply.Click += (_, _) =>
         {
             session.Stop();
             bool protect = policy.IsChecked == true;
             var selected = limits[limit.SelectedIndex];
+            var bounds = Bounds();
             _document.Edit(() =>
             {
-                Blend.SetTempoPolicy(mix, clip, protect, selected, options);
+                Blend.SetTempoPolicy(mix, clip, protect, selected, options, bounds);
                 // Keep the linked row consistent for future rebuilds.
                 if (!listed && clip.SourceId is { } source && mix.Setlist.Find(c => c.Id == source && c.Song == clip.Song && c.File == clip.File) is { } entry)
                 {
-                    Blend.SetTempoPolicy(mix, entry, protect, selected, options);
+                    Blend.SetTempoPolicy(mix, entry, protect, selected, options, bounds);
                     if (mix.AppliedSetlist?.Choices.GetValueOrDefault(source) is { } used)
-                        mix.AppliedSetlist.Choices[source] = used with { TempoLimit = selected, ProtectTempo = protect ? true : null };
+                        mix.AppliedSetlist.Choices[source] = used with { TempoLimit = selected, Directional = bounds, ProtectTempo = protect ? true : null };
                 }
             }, "Tempo assistant");
             dialog.Close();

@@ -56,7 +56,7 @@ public sealed partial class Mix
 
     [JsonInclude] internal List<MixVariant>? Variants { get; set; }
     [JsonIgnore] internal IEnumerable<Clip> ProjectTunes =>
-        Tunes.Concat((Variants ?? []).SelectMany(v => v.State.Tunes));
+        Tunes.Concat(ParkedTunes).Concat((Variants ?? []).SelectMany(v => v.State.Tunes.Concat(v.State.ParkedTunes)));
 
     private void ValidateVariants()
     {
@@ -78,7 +78,7 @@ public sealed partial class Mix
         AppliedSetlist = AppliedSetlist is { } applied ? applied with { Choices = new(applied.Choices) } : null,
         ReviewedTransitions = ReviewedTransitions is null ? null : new(ReviewedTransitions),
         Clips = [.. Clips.Select(c => preview && c.Sample == null ? c : c.Copy())],
-        Setlist = preview ? Setlist : [.. Setlist.Select(c => c.Copy())],
+        SetlistName = SetlistName, Setlist = preview ? Setlist : [.. Setlist.Select(c => c.Copy())],
         Markers = [.. Markers], Range = Range
     };
 

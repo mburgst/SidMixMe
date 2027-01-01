@@ -10,19 +10,25 @@ public enum FadeCause { MissingBeat, TempoLimit, ManualTempo, NoGlideRoom, ByCho
 /// <summary>Why a timed fade was drawn. Keep this with the fade when project defaults change.</summary>
 public sealed record TimedFade(FadeCause Cause, int Bars, int MaxTempoPercent, int? ExitLimit = null, int? EntryLimit = null)
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TempoBounds? ExitBounds { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TempoBounds? EntryBounds { get; init; }
     // Per-tune overrides at the time of the fade. Zero means protected and -1 unlimited.
     internal string Limits()
     {
         string Label(int? value) => (value ?? (MaxTempoPercent > 0 ? MaxTempoPercent : -1)) switch
         { -1 => "unlimited", 0 => "protected", int percent => $"±{percent}%" };
-        string left = Label(ExitLimit), right = Label(EntryLimit);
+        string left = ExitBounds?.Describe(ExitLimit ?? MaxTempoPercent) ?? Label(ExitLimit);
+        string right = EntryBounds?.Describe(EntryLimit ?? MaxTempoPercent) ?? Label(EntryLimit);
         return left == right ? left : $"{left} → {right}";
     }
 
     [JsonIgnore]
     internal bool IsValid => Enum.IsDefined(Cause) && Bars is > 0 and <= int.MaxValue / 4
         && ExitLimit is not (< -1 or >= 100) && EntryLimit is not (< -1 or >= 100)
-        && MaxTempoPercent is >= 0 and < 100 && (MaxTempoPercent > 0 || ExitLimit >= 0 || EntryLimit >= 0 || Cause is FadeCause.MissingBeat or FadeCause.ByChoice
+        && ExitBounds is not { Valid: false } && EntryBounds is not { Valid: false }
+        && MaxTempoPercent is >= 0 and < 100 && (ExitBounds != null || EntryBounds != null || MaxTempoPercent > 0 || ExitLimit >= 0 || EntryLimit >= 0 || Cause is FadeCause.MissingBeat or FadeCause.ByChoice
             or FadeCause.UncertainBeat or FadeCause.LargeGap);
 }
 

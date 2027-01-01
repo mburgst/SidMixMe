@@ -204,6 +204,22 @@ public sealed partial class Clip
     /// <summary>Maximum automatic deviation in percent. Null follows the project, zero removes the limit.</summary>
     public int? TempoLimit { get; set; }
 
+    // A blank side inherits the ordinary limit. Zero forbids that direction.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TempoBounds? Directional { get; set; }
+    public (double Down, double Up) TempoLimits(int project)
+    {
+        if (ProtectTempo) return (0, 0);
+        double inherited = EffectiveTempoLimit(project);
+        return (Directional?.Down / 100.0 ?? inherited, Directional?.Up / 100.0 ?? inherited);
+    }
+
+    internal double LimitFor(int project, double speed)
+    {
+        var limits = TempoLimits(project);
+        return speed < 1 ? limits.Down : limits.Up;
+    }
+
     public double EffectiveTempoLimit(int projectPercent) => ProtectTempo ? 0
         : (TempoLimit ?? projectPercent) == 0 ? double.PositiveInfinity : (TempoLimit ?? projectPercent) / 100.0;
 
@@ -394,7 +410,8 @@ public sealed partial class Mix
             throw new InvalidDataException("The mix has unknown transition or length settings.");
         if (mix.Range is { IsValid: false } || mix.Markers.Exists(m => m is null || !m.IsValid))
             throw new InvalidDataException("The mix has an invalid time range or marker.");
-        foreach (Clip clip in mix.Tunes)
+        mix.ValidateSetlists();
+        foreach (Clip clip in mix.Tunes.Concat(mix.ParkedTunes))
         {
             if (clip is null || clip.Tracks.Exists(t => t is null))
                 throw new InvalidDataException("The project has an empty tune or voice entry.");
@@ -405,7 +422,7 @@ public sealed partial class Mix
             if (clip.Sample is { Valid: false } || clip.MaxSeconds is < 0 || !(clip.Length > 0) || !double.IsFinite(clip.Length) || !(clip.Out > clip.In) || !double.IsFinite(clip.Out)
                 || !double.IsFinite(clip.Start) || !double.IsFinite(clip.In) || !(clip.Speed > 0) || !double.IsFinite(clip.Speed)
                 || clip.Bpm is < Beats.MinBpm or > Beats.MaxBpm || !double.IsFinite(clip.FirstBeat)
-                || clip.TempoLimit is < 0 or >= 100 || clip.ProtectTempo && clip.ChangesTempo
+                || clip.TempoLimit is < 0 or >= 100 || clip.Directional is { Valid: false } || clip.ProtectTempo && clip.ChangesTempo
                 || clip.LevelDb is < -60 or > 12 || !double.IsFinite(clip.LevelDb)
                 || clip.Loop is { } loop && (!(loop.To - loop.From > 0.001) || loop.Times < 1 || loop.CrossfadeMs is < 0 or > 20)
                 || clip.Sound is { IsValid: false }

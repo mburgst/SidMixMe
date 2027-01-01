@@ -41,7 +41,7 @@ internal static partial class DjMix
         else if (bar / heard < 0.65) bar *= 2;
         else if (Math.Abs(bar * 0.75 / heard - 1) < 0.002) bar *= 0.75;
         double shift = Math.Abs(bar / heard - 1);
-        if (shift > Math.Min(0.15, clip.EffectiveTempoLimit(limit)) + 1e-8) return null;
+        if (shift > Math.Min(0.15, clip.LimitFor(limit, bar / heard)) + 1e-8) return null;
         var pick = Resize(new(slot, source, loop.From, bar, bass, VoiceRole.Bass, replace,
             slot.Score + 3.2 - 12 * shift), loop.To - loop.From);
         if (pick is null) return null;

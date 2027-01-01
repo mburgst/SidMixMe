@@ -8,6 +8,8 @@ internal enum CompareBy { Occurrence, Position, Transition }
 internal sealed record StudioRow(string Label, Clip? Current, Clip? Draft, double? Seconds = null,
     Clip? OutgoingA = null, Clip? OutgoingB = null)
 {
+    public override string ToString() => Label;
+
     internal string Changes(Mix current, Mix draft)
     {
         if (Seconds != null) return $"Same mix position   ·   {Label}";

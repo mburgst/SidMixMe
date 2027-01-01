@@ -47,13 +47,7 @@ internal sealed partial class MainWindow
         if (selected.Count == 0) return;
         var list = _document.Mix.Setlist;
         int position = list.IndexOf(selected[^1]) + 1;
-        var copies = selected.Select(entry =>
-        {
-            var copy = entry.Copy();
-            copy.Id = Guid.NewGuid().ToString("N");
-            copy.SourceId = null;
-            return copy;
-        }).ToList();
+        var copies = selected.Select(Mix.NewEntry).ToList();
         _document.Edit(() => list.InsertRange(position, copies), $"Duplicate {copies.Count} setlist entries");
         foreach (var clip in copies)
             if (clip.Analysis is null) _ = _document.MeasureGrid(clip);
@@ -106,6 +100,7 @@ internal sealed partial class MainWindow
         Add("Move up", () => StepListed(-1));
         Add("Move down", () => StepListed(1));
         Add("Duplicate block", DuplicateListed);
+        Add("Copy or move between setlists…", ManageSetlists);
         Add("Add to mix", PutListed);
         Add("Remove from setlist", DropListed);
         Menu = menu;

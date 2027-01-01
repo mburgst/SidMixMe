@@ -171,9 +171,13 @@ internal sealed partial class MainWindow
         var target = new Button { Content = "Target assistant…" };
         var setTime = new Button { Content = "Set target…" };
         var undo = new Button { Content = "Undo draft", Name = "UndoDraft" };
+        var redo = new Button { Content = "Redo draft", Name = "RedoDraft" };
+        var files = new Button { Content = "Drafts…", Name = "StudioShelf" };
+        files.IsVisible = undo.IsVisible = redo.IsVisible = editable;
+        var recovery = new StudioRecovery { Failed = text => status.Text = text };
         var timeline = new Button { Content = "Use timeline", IsVisible = update && result.Before.Clips.Count != 0 };
         ToolTip.SetTip(timeline, "Start with the original timeline to optimise just a few pairs. Undo draft brings back the full proposal.");
-        var edits = Line(choose, setTime, target, timeline, undo);
+        var edits = Line(choose, setTime, target, timeline);
         var samples = Picker("DraftSample");
         samples.Width = 272;
         var hear = new Button { Content = "Listen" };
@@ -235,8 +239,10 @@ internal sealed partial class MainWindow
             choose.IsEnabled = studio.Mix.Decks.Skip(1).Any();
             timeline.IsEnabled = !studio.TimelineOnly;
             undo.IsEnabled = studio.CanUndo;
-            target.IsEnabled = studio.Mix.Options!.TargetSeconds > 0 &&
-                Math.Abs(studio.Summary.Duration - studio.Mix.Options.TargetSeconds) >= 0.05;
+            redo.IsEnabled = studio.CanRedo;
+            if (editable && (studio.CanUndo || studio.CanRedo)) recovery.Capture(studio.Mix);
+            target.IsEnabled = studio.Mix.Options!.TargetSeconds > 0;
+            ToolTip.SetTip(target, "Set a target first. Even on time, optional energy goals can improve the placement of a peak or cool-down.");
             SampleControls();
         }
 
@@ -273,6 +279,7 @@ internal sealed partial class MainWindow
             shuffled = hidden && Random.Shared.Next(2) != 0;
             overview.IsVisible = changes.IsVisible = use.IsVisible = !hidden;
             edits.IsVisible = editable && !hidden;
+            files.IsVisible = undo.IsVisible = redo.IsVisible = editable && !hidden;
             sampleRow.IsVisible = editable && layers.Length > 0 && !hidden;
             mode.IsEnabled = list.IsVisible = !hidden;
             jump.IsVisible = !hidden && mode.SelectedIndex == (int)CompareBy.Position;
@@ -291,6 +298,12 @@ internal sealed partial class MainWindow
         keepB.Click += (_, _) => Accept(!shuffled);
         use.Click += (_, _) => { if (!hidden) Accept(true); };
         undo.Click += (_, _) => { studio.Undo(); Refresh(); };
+        redo.Click += (_, _) => { studio.Redo(); Refresh(); };
+        files.Click += async (_, _) =>
+        {
+            session.Stop();
+            if (await BrowseDrafts(dialog, studio)) Refresh();
+        };
         timeline.Click += (_, _) => { studio.UseTimeline(); Refresh(); };
         choose.Click += async (_, _) =>
         {
@@ -349,9 +362,10 @@ internal sealed partial class MainWindow
             {
                 overview, edits, sampleRow, selector, changes,
                 Line(current, proposed, stop, compare.Controls),
-                status, DialogButtons(dialog, "Cancel", keepA, keepB, use)
+                status, DialogButtons(dialog, "Cancel", files, undo, redo, keepA, keepB, use)
             }
         } };
-        return await dialog.ShowDialog<bool>(this);
+        try { return await dialog.ShowDialog<bool>(this); }
+        finally { await recovery.Finish(clean: !_closing); }
     }
 }

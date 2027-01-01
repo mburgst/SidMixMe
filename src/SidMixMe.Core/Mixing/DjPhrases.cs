@@ -39,9 +39,9 @@ internal static partial class DjMix
             else b *= 4.0 / 3;
         }
         double ratio = Beats.Fold(a / b);
-        double cap = old.EffectiveTempoLimit(options.MaxTempoPercent);
-        double other = next.EffectiveTempoLimit(options.MaxTempoPercent);
-        if (ratio * (1 - cap) > 1 + other || 1 - other > ratio * (1 + cap)) return null;
+        var cap = old.TempoLimits(options.MaxTempoPercent);
+        var other = next.TempoLimits(options.MaxTempoPercent);
+        if (ratio * (1 - cap.Down) > 1 + other.Up || 1 - other.Down > ratio * (1 + cap.Up)) return null;
         double gap = Math.Abs(Math.Log2(ratio));
         // Permit the wider double-time glide only with two well-supported
         // phrases and room for a gradual change. Respect per-tune protection.
@@ -108,11 +108,25 @@ internal static partial class DjMix
             if (incoming)
             {
                 if (grid.Part(index) == DjPart.Motif) score += 0.35;
-                if (grid.Part(index + count / 2) == DjPart.Break) score -= 1.5;
                 if (grid.Part(index + count) == DjPart.Refrain) score += 0.6;
                 if (lead.Hits == 0 && lead.Notes == 0) continue;
                 // Give the new lead room, but ensure there is a rhythm at handover.
-                var takeover = grid.Cell(index + count / 2, roles.Bass);
+                int handover = index + count / 2;
+                if (grid.MeasuredBeats && count >= 6)
+                {
+                    // A rest at the midpoint need not disqualify an otherwise
+                    // strong entry. The final choice uses both decks' phases.
+                    double Strength(int bar)
+                    {
+                        var cell = grid.Cell(bar, roles.Bass);
+                        return Math.Min(cell.Hits, 6) + ((cell.Gates | cell.Noise) & 1)
+                            + (cell.Notes != 0 ? 1 : 0) - (grid.Part(bar) == DjPart.Break ? 4 : 0);
+                    }
+                    for (int j = (int)Math.Ceiling(count * 0.33); j <= count * 0.69; j++)
+                        if (Strength(index + j) > Strength(handover)) handover = index + j;
+                }
+                if (grid.Part(handover) == DjPart.Break) score -= 1.5;
+                var takeover = grid.Cell(handover, roles.Bass);
                 score += Math.Min(1, lead.Hits / 4.0) + Math.Min(1, takeover.Hits / 4.0);
                 if (bass.Hits < 2 && takeover.Hits >= 4) score += 0.35;
                 if (takeover.Hits == 0 && takeover.Notes == 0) continue;

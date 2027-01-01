@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.15
+
+- Compare DJ styles for one handover with a graph, A/B listening, regeneration and a pair lock.
+- Inspect entry, main and exit BPM, edit a point, restore a section and limit automatic speed changes independently in each direction.
+- Save Studio drafts locally, resume or recover work, redo decisions and transfer individual transitions between drafts.
+- Manage multiple setlists per project. Copy or move selections, exchange JSON, M3U8 and CSV, select search matches and remove verified repeats with confirmation.
+- Switch between Guided and Expert, choose mix presets, save layouts and assign shortcuts to favourite commands.
+- Plan DJ styles across the set with Classic, Club or Creative profiles, measured energy, sample spacing and protected handovers.
+- Update only affected playback groups after DJ control edits. Share source checks during preparation and compare incremental playback against a full rebuild.
+- Share identical DJ audio evaluations and reuse completed scores within a bounded cache.
+- Isolate unavailable audio by SID and subtune, keep scoring other handovers and retry from the editor.
+- Compare target-duration suggestions with adaptive search, timing and phrase priorities, and optional peak and cool-down times.
+
 ## 0.5.14
 
 - Plan transitions, DJ samples and target time in one Studio draft. Undo individual decisions there and apply the result in a single edit.

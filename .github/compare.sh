@@ -4,7 +4,7 @@ set -euo pipefail
 tmp=$(mktemp -d "${RUNNER_TEMP:?}/sidmixme-compare.XXXXXXXX")
 trap 'rm -rf -- "$tmp"' EXIT
 declare -A dll
-for rev in v0.5.12 v0.5.13 HEAD; do
+for rev in v0.5.13 v0.5.14 HEAD; do
     src="$tmp/$rev"
     mkdir "$src"
     git archive "$rev" | tar -xf - -C "$src"
@@ -16,9 +16,9 @@ for rev in v0.5.12 v0.5.13 HEAD; do
 done
 
 # Alternate forward and reverse order. Each build takes each position twice.
-for order in 'v0.5.12 v0.5.13 HEAD' 'HEAD v0.5.13 v0.5.12' \
-             'v0.5.13 HEAD v0.5.12' 'v0.5.12 HEAD v0.5.13' \
-             'HEAD v0.5.12 v0.5.13' 'v0.5.13 v0.5.12 HEAD'; do
+for order in 'v0.5.13 v0.5.14 HEAD' 'HEAD v0.5.14 v0.5.13' \
+             'v0.5.14 HEAD v0.5.13' 'v0.5.13 HEAD v0.5.14' \
+             'HEAD v0.5.13 v0.5.14' 'v0.5.14 v0.5.13 HEAD'; do
     for rev in $order; do
         dotnet "${dll[$rev]}" --benchmark | tee "$tmp/last"
         printf '%s\t%s\n' "$rev" "$(tail -1 "$tmp/last")" >> "$tmp/measurements"
@@ -31,7 +31,7 @@ with open(sys.argv[1]) as f:
     for line in f:
         rev, data = line.strip().split('\t')
         results.setdefault(rev, []).append(json.loads(data))
-reference = results['v0.5.13'][0]
+reference = results['v0.5.14'][0]
 for rev, runs in results.items():
     metrics = {k: statistics.median(r[k] for r in runs) for k in reference
                if k.endswith(('Ms', 'Cpu', 'Bytes'))}
@@ -42,9 +42,9 @@ for rev, runs in results.items():
                 raise SystemExit(f'{rev}: mismatch in {field}')
 print('Identical samples and measurements', reference['samples'], reference['pcmSha256'])
 for field in ('analysisMs', 'analysisCpu', 'emulationMs', 'exportMs'):
-    old, new = (statistics.median(r[field] for r in results[rev]) for rev in ('v0.5.13', 'HEAD'))
+    old, new = (statistics.median(r[field] for r in results[rev]) for rev in ('v0.5.14', 'HEAD'))
     if old:
-        print(f'{field} change vs 0.5.13 {100 * (new / old - 1):+.2f}%')
+        print(f'{field} change vs 0.5.14 {100 * (new / old - 1):+.2f}%')
 PY
 
 dotnet "${dll[HEAD]}" --analysis-benchmark

@@ -1,4 +1,5 @@
 using SidMixMe.Gui;
+using SidMixMe.Sid;
 using SidMixMe.Mixing;
 
 internal static class StudioChecks514
@@ -25,8 +26,40 @@ internal static class StudioChecks514
         try { TargetSelection.Combine([eight, six, four], 10, new CancellationToken(true)); }
         catch (OperationCanceledException) { cancelled = true; }
         check("an obsolete target search can be cancelled", cancelled);
+        check("adaptive time search allows more precision on short sets",
+            TargetSelection.Capacity(8) > TargetSelection.Capacity(500));
+        var exact = Edit(0, -10, penalty: 20);
+        var balanced = Edit(0, -9.75, penalty: 5);
+        var musical = Edit(0, -9, penalty: 1);
+        TimingOption[] Plans(TimingPriority priority) =>
+            TargetSelection.Search([exact, balanced, musical], 10, priority, [], default);
+        check("three alternatives trade time against edit cost within the chosen tolerance",
+            Plans(TimingPriority.Closest) is [{ Seconds: 0 }, _, _] &&
+            Plans(TimingPriority.Balanced)[0].Changes[0] == balanced &&
+            Plans(TimingPriority.Musical)[0].Changes[0] == musical);
+        var beforePeak = Edit(0, -10);
+        var afterPeak = Edit(2, -10);
+        check("same-duration solutions distinguish the actual peak entrance",
+            TargetSelection.Search([beforePeak, afterPeak], 10, TimingPriority.Closest,
+                [new TimingPoint("Peak", 1, "Lead", 100, 100)], default)[0].Changes.Single() == afterPeak);
+        var measured = PlanningChecks512.TimeProposal();
+        foreach (var (i, c) in measured.After.Clips.Index())
+            c.Analysis = new TuneAnalysis(120, 0, "C", 0) { Sections = new([
+                new TuneSection(0, 240, 120, 0, 1, null) { Energy = i switch { 2 => 1, 3 => 0.1, _ => 0.5 } }
+            ]) };
+        var times = new TargetEdits(measured.After, measured.Before.Setlist, default);
+        var goals = times.Suggestions(TimingPriority.Closest, 460, 710, default);
+        check("intermediate goals follow the strongest measured entrance and the following quieter tune",
+            goals.Length > 0 && goals[0].Milestones.Contains("Peak · SID 3") &&
+            goals[0].Milestones.Contains("Cool-down · SID 4") &&
+            Math.Abs(AutoMix.Duration(times.Build(goals[0].Changes).Clips) - measured.After.Options!.TargetSeconds) < 0.5);
+        var protectedTune = PlanningChecks512.TimeProposal();
+        protectedTune.After.Clips[^1].Solo = true;
+        check("a protected solo cannot be trimmed by timing edits",
+            new TargetEdits(protectedTune.After, protectedTune.Before.Setlist, default).Choices.Count == 0);
 
         var plan = PlanningChecks512.TimeProposal();
+        plan.Before.SetlistName = "Night set";
         string untouched = plan.After.ToJson();
         var studio = new StudioDraft(plan);
         var choice = new SelectiveMix(studio.Mix, studio.Mix.Options!).Build(new HashSet<int>(), new HashSet<int> { 0 });
@@ -43,6 +76,45 @@ internal static class StudioChecks514
         studio.Undo();
         check("a discarded studio session leaves the proposal unchanged", !studio.CanUndo &&
             studio.Mix.ToJson() == new StudioDraft(plan).Mix.ToJson() && plan.After.ToJson() == untouched);
+        studio.Redo();
+        studio.Redo();
+        check("both draft changes can be redone without touching the parent",
+            studio.Mix.ToJson() == adjusted.ToJson() && !studio.CanRedo && plan.StudioDraft == null);
+        studio.Undo();
+        studio.SetTarget(1010);
+        check("a new draft edit clears only the forward history", !studio.CanRedo && studio.CanUndo);
+        var key = "test-studio-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            StudioStorage.Save(key, studio.Mix, null);
+            bool duplicate = false;
+            try { StudioStorage.Save(key, plan.After, null); }
+            catch (InvalidOperationException) { duplicate = true; }
+            var restored = StudioStorage.Load(key, null);
+            var active = new StudioDraft(plan);
+            active.Resume(restored, key);
+            check("named drafts round-trip their constraints and restore as a private edit",
+                duplicate && restored.SetlistName == "Night set" &&
+                 active.Mix.Options?.TargetSeconds == 1010 && active.Mix.Clips[1].LockTransition &&
+                active.CanUndo && active.TimelineOnly && plan.After.ToJson() == untouched);
+            active.Undo();
+            restored.Setlist[0].Song++;
+            bool stale = false;
+            try { active.Resume(restored, key); }
+            catch (InvalidOperationException) { stale = true; }
+            check("a draft from another subtune cannot replace this setlist", stale && !active.CanUndo);
+            var saved = StudioStorage.Load(key, null);
+            var recipe = VariantComparison.Between(active.Mix, saved).Choices.First();
+            active.TakeTransition(recipe);
+            check("a single saved recipe transfers independently of target and locks",
+                active.CanUndo && active.Mix.Options!.TargetSeconds == plan.After.Options!.TargetSeconds &&
+                !active.Mix.Clips[1].LockTransition && plan.After.ToJson() == untouched);
+            bool invalid = false;
+            try { StudioStorage.Save("../other", studio.Mix, null); }
+            catch (ArgumentException) { invalid = true; }
+            check("draft names cannot leave their local folder", invalid);
+        }
+        finally { StudioStorage.Delete(key); }
 
         var mix = DjEditorChecks512.Fixture();
         var draft = MixProposal.ForSelection(mix, mix.Options!);

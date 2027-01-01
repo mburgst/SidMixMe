@@ -134,7 +134,7 @@ public static partial class Blend
                     project.SwapBass, match.Leave, match.Enter);
                 next.Transition = choice;
                 string? result;
-                try { result = Draw(old, next, project, automatic: true); }
+                try { result = Audition(old, next, project, match) ?? Draw(old, next, project, automatic: true); }
                 finally { next.Transition = null; }
                 if (result != null)
                 {
@@ -173,12 +173,13 @@ public static partial class Blend
     {
         double gap = old.Bpm is double a && next.Bpm is double b
             ? Math.Abs(Math.Log2(Beats.Fold(a / b))) : 0;
-        double cap = old.EffectiveTempoLimit(project.MaxTempoPercent), other = next.EffectiveTempoLimit(project.MaxTempoPercent);
+        var cap = old.TempoLimits(project.MaxTempoPercent);
+        var other = next.TempoLimits(project.MaxTempoPercent);
         double ratioOfTempos = Beats.Fold((old.Bpm ?? 120) / (next.Bpm ?? 120));
         FadeCause? free = old.Bpm is null || next.Bpm is null ? FadeCause.MissingBeat
             : Uncertain(old, tail) || Uncertain(next, head) ? FadeCause.UncertainBeat
-            : ratioOfTempos * (1 - cap) > 1 + other + Near || 1 - other > ratioOfTempos * (1 + cap) + Near ? FadeCause.TempoLimit
-            : (double.IsInfinity(cap) || double.IsInfinity(other)) && gap > 0.24 ? FadeCause.LargeGap : null;
+            : ratioOfTempos * (1 - cap.Down) > 1 + other.Up + Near || 1 - other.Down > ratioOfTempos * (1 + cap.Up) + Near ? FadeCause.TempoLimit
+            : (double.IsInfinity(cap.Up) && double.IsInfinity(cap.Down) || double.IsInfinity(other.Up) && double.IsInfinity(other.Down)) && gap > 0.24 ? FadeCause.LargeGap : null;
 
         bool clash = old.Key is not null && next.Key is not null && !MusicKey.Fits(MusicKey.OfClip(old), MusicKey.OfClip(next));
         double room = Math.Min(old.Out - old.In, next.Out - next.In) / 2;
