@@ -9,13 +9,15 @@ namespace SidMixMe.Mixing;
 internal sealed record LibrarySample(string Id, string File, string Md5, int Song, int Chips, double Length,
     string Name, int Voice, VoiceRole Role, double From, double Period, double Bpm, string? Key,
     double Semitones, double Tuning, ChipSound? Sound, DjCell Cell, bool Favourite = false, int Rating = 0,
-    bool ProtectTempo = false, int? TempoLimit = null)
+    bool ProtectTempo = false, int? TempoLimit = null, string Collection = "", string Tags = "")
 {
     internal bool Valid => Guid.TryParse(Id, out _) && !string.IsNullOrWhiteSpace(File) && Path.IsPathFullyQualified(File)
         && Md5 is { Length: 32 } && Md5.All(Uri.IsHexDigit) && Song > 0 && Chips is >= 1 and <= 3
         && !string.IsNullOrWhiteSpace(Name) && Name.Length <= 80 && Voice >= 1 && Voice <= 3 * Chips
         && Enum.IsDefined(Role) && double.IsFinite(Length) && From >= 0 && Period is >= 0.1 and <= 24
         && From + Period <= Length + 1e-6 && Bpm is >= Beats.MinBpm and <= Beats.MaxBpm
+        && Collection is { Length: <= 60 } && Tags is { Length: <= 240 } && Key is not { Length: > 32 }
+        && !Collection.Any(char.IsControl) && !Tags.Any(char.IsControl)
         && double.IsFinite(Semitones) && double.IsFinite(Tuning) && Sound is not { IsValid: false }
         && Cell is { Notes: < 4096, Height: <= 108 } && Rating is >= 0 and <= 5 && TempoLimit is not (< 0 or >= 100);
 
@@ -33,6 +35,25 @@ internal sealed record LibrarySample(string Id, string File, string Md5, int Son
                 e.Song <= source.Header.Songs));
         }
         return [.. result];
+    }
+
+    internal static LibrarySample[] Repair(IReadOnlyList<LibrarySample> entries, IEnumerable<string> roots, CancellationToken cancel)
+    {
+        var known = Available(entries, cancel).Select(e => e.Id).ToHashSet();
+        var problems = entries.Where(e => !known.Contains(e.Id)).GroupBy(e => (e.File, e.Md5))
+            .ToDictionary(g => g.Key, g => new SourceProblem(g.Key.File, g.Key.Md5,
+                [.. g.Select(e => e.Song).Distinct()], System.IO.File.Exists(g.Key.File)));
+        ProjectRepair.Search([.. problems.Values], roots, token: cancel);
+        var result = new List<LibrarySample>();
+        foreach (var old in entries)
+        {
+            cancel.ThrowIfCancellationRequested();
+            if (problems.TryGetValue((old.File, old.Md5), out var issue) &&
+                issue.Selection is { } choice && issue.Exact(choice))
+                result.Add(old with { File = choice.File });
+        }
+        // Verify bytes and subtunes again, including changes during a long scan.
+        return Available(result, cancel);
     }
 }
 

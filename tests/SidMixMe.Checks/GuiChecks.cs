@@ -664,6 +664,7 @@ internal static partial class GuiChecks
         document.AddToSetlist(first);
         Wait(0.2);
         Check($"three tunes in the setlist, none in the mix ({Named<TextBlock>("SetlistFacts").Text})", setlist.ItemCount == 3 && document.Mix.Clips.Count == 0);
+        Search514(document, setlist);
         setlist.SelectedIndex = 0;
         setlist.ContainerFromIndex(0)!.Focus();
         Key(PhysicalKey.ArrowDown, RawInputModifiers.Alt);
@@ -881,6 +882,7 @@ internal static partial class GuiChecks
             Check("invalid project data leaves the editor intact", !document.Open(invalid) && !document.Mix.Tunes.Any());
         }
         ProjectSafety(document, path);
+        Controls514();
     }
 
     private static bool Inside(Control child, Control parent) =>

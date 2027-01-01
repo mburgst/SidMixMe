@@ -10,7 +10,7 @@ namespace SidMixMe.Gui;
 
 internal sealed partial class MainWindow
 {
-    private string? _reviewedSnapshot;
+    private long _reviewedVersion = -1;
     private int _issues;
     private Action<RenderStatus>? _refreshAudio;
     private static readonly int[] CacheSizes = [1, 5, 10, 20, 50];
@@ -41,9 +41,9 @@ internal sealed partial class MainWindow
     private void ShowTransitionSummary(string mode, AutoMixOptions options)
     {
         // Background beat detection also changes a transition, without making an undo step.
-        if (!_document.IsEditing && (!ReferenceEquals(_reviewedSnapshot, _document.Snapshot) || Navigator.AnalysisChanged(_document.Mix)))
+        if (!_document.IsEditing && (_reviewedVersion != _document.ViewVersion || Navigator.AnalysisChanged(_document.Mix)))
         {
-            _reviewedSnapshot = _document.Snapshot;
+            _reviewedVersion = _document.ViewVersion;
             var transitions = Blend.Transitions(_document.Mix);
             _issues = transitions.Count(t => t.HasIssue);
             Navigator.ShowMix(_document.Mix, transitions);

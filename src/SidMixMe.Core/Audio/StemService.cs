@@ -45,6 +45,7 @@ public sealed class StemService : IDisposable
     private Task? _overviewReader;
     private readonly RenderPriority _priority = new();
     private readonly RenderBudget _budget = new();
+    internal readonly OriginalPcm Mixed = new();
     private readonly Dictionary<string, int> _exports = [];
     private readonly Dictionary<object, HashSet<string>> _previews = [];
     private HashSet<string>? _wanted;
@@ -88,6 +89,7 @@ public sealed class StemService : IDisposable
                     DropRecording(key);
             }
         }
+        else Mixed.Clear();
         return _cache.Clear(registers);
     }
     public RenderProfile Profile { get => _budget.Profile; set => _budget.Profile = value; }
@@ -534,7 +536,9 @@ public sealed class StemService : IDisposable
         }
 
         cancel.ThrowIfCancellationRequested();
-        SidRecording recording = (await Record(clip.File, clip.Song, clip.Length).WaitAsync(cancel)).With(clip.Sound?.Reduced);
+        byte[] sid = ReadSid(clip.File);
+        string identity = Identify(clip.File, sid);
+        SidRecording recording = (await Record(clip.File, clip.Song, clip.Length, sid, knownHash: identity).WaitAsync(cancel)).With(clip.Sound?.Reduced);
         cancel.ThrowIfCancellationRequested();
         Func<SidRecording, int?, SidRecording>? arrange = null;
         if (job.Arranged)
@@ -549,6 +553,12 @@ public sealed class StemService : IDisposable
         else if (job.Original is not null)
             arrange = (source, _) => SidArranger.Apply(source, [new Piece(0, clip.Length, 0)], new TimeMap(1, new Curve()), clip.Semitones);
 
+        // Join an active or completed full analysis even if the editor
+        // assigned transposition or a loop to a later, separate render job.
+        // Do not fill the pool for exports and already measured tunes.
+        bool create;
+        lock (_gate) create = clip.Analysis == null && !_exports.ContainsKey(job.Key);
+        using var shared = arrange == null ? ShareOriginal(identity, clip.Song, clip.Length, recording, true, create) : null;
         StemData data = SidStems.Render(recording, _sampleRate, arrange,
             job.Arranged ? track => clip.Tracks.ElementAtOrDefault(track)?.Loop is not null : null, done => Volatile.Write(ref job.Progress, done), cancel,
             live =>
@@ -556,7 +566,7 @@ public sealed class StemService : IDisposable
                 lock (_gate)
                     job.Live = new StemSet(live);
                 Changed?.Invoke();
-            }, _budget);
+            }, _budget, shared);
         cancel.ThrowIfCancellationRequested();
         StemSet result = StemSet.Save(path, data);
         _ = _cache.Refresh();
@@ -585,9 +595,10 @@ public sealed class StemService : IDisposable
         SidRecording.Record(data, song, seconds, _roms, cancel);
 
     // An analysis has already read and identified the SID. Record precisely those bytes.
-    internal Task<SidRecording> Record(string file, int song, double length, byte[] data, Action<SidRecording>? progress = null)
+    internal Task<SidRecording> Record(string file, int song, double length, byte[] data,
+        Action<SidRecording>? progress = null, string? knownHash = null)
     {
-        string key = RecordingKey(Identify(file, data), song, length);
+        string key = RecordingKey(knownHash ?? Identify(file, data), song, length);
         lock (_gate)
         {
             _closing.Token.ThrowIfCancellationRequested();
@@ -665,6 +676,7 @@ public sealed class StemService : IDisposable
     {
         string hash = Convert.ToHexStringLower(MD5.HashData(data));
         _fingerprints[file] = (data.LongLength, File.GetLastWriteTimeUtc(file), hash);
+        SidMixMe.Library.ContentIndex.Current.Observe(file, hash, data.Length);
         return hash;
     }
 
@@ -680,6 +692,14 @@ public sealed class StemService : IDisposable
 
     private static string SoundName(ChipSound? settings) =>
         settings?.Reduced is { } custom ? "-" + ShortHash(JsonSerializer.Serialize(custom)) : "";
+
+    internal OriginalPcm.Lease? ShareOriginal(string hash, int song, double length,
+        SidRecording source, bool playback, bool create = true)
+    {
+        if (_sampleRate != LoudnessMeter.Rate) return null;
+        string key = OriginalKey(hash, song, length, 0, source.Sound);
+        return Mixed.Acquire($"{key}-{source.StartCycle}-{source.EndCycle}", source, playback, create);
+    }
 
     // Only completed, checksum-verified PCM at native tempo, pitch and sampling
     // rate. Neither live tracks nor waveform previews are valid for analysis.
@@ -763,5 +783,7 @@ public sealed class StemService : IDisposable
         // The native code must be out of its buffers before the process goes on.
         try { Task.WaitAll(workers, 5000); } catch (AggregateException) { }
         _cache.Refresh().Wait(1000);
+        Mixed.Clear();
+        SidMixMe.Library.ContentIndex.Current.Flush();
     }
 }

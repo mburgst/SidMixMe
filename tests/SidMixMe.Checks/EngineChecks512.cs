@@ -49,6 +49,71 @@ internal static class EngineChecks512
         return result.Loudness.HasValue && result.Peak > 0 && timing.EmulationMs > 0 && warm.ReusedPcm && identical ? 0 : 1;
     }
 
+    // Each run uses different header bytes to avoid both disk caches but
+    // writes exactly the same registers. Alternate trial order after warm-up.
+    internal static async Task<int> Playable()
+    {
+        const int tunes = 4;
+        int slots = Math.Clamp(Environment.ProcessorCount / 2, 2, 6);
+        async Task<(double Elapsed, double Analysis, string Hash, int Hits)> Run(int pass, bool reuse, double duration)
+        {
+            using var stems = new StemService(C64Roms.None, Player.SampleRate);
+            if (!reuse) stems.Mixed.Budget = 0;
+            using var facts = new TuneFacts(stems, (_, _) => duration, default);
+            await facts.Cache.Loaded;
+            Clip[] clips = [.. Enumerable.Range(0, tunes).Select(i =>
+            {
+                string file = At($"playable-{pass}-{i}.sid");
+                byte[] sid = MixChecks.Tune(true, (byte)(21 + i));
+                sid[0x16] = (byte)('A' + pass * tunes + i);
+                File.WriteAllBytes(file, sid);
+                return new Clip
+                {
+                    File = file, Song = 1, Length = duration, Out = duration, Start = duration * i,
+                    Sound = i % 2 == 0 ? null : ChipSound.Default with { DigiBoost = true }
+                };
+            })];
+            var timer = Stopwatch.StartNew();
+            await Parallel.ForEachAsync(clips, new ParallelOptions { MaxDegreeOfParallelism = slots }, async (clip, _) =>
+            {
+                clip.Analysis = await facts.Analyse(clip.File, 1, duration, clip.Sound);
+                clip.Bpm = clip.Analysis.Bpm;
+            });
+            double analysis = timer.Elapsed.TotalMilliseconds;
+            var ready = await stems.FinalSounds(clips, null, default);
+            timer.Stop();
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            foreach (var clip in clips)
+                hash.AppendData(JsonSerializer.SerializeToUtf8Bytes(clip.Analysis! with { ContentId = null }));
+            foreach (var status in ready)
+            {
+                if (status.Sound is not { IsLive: false } sound || !status.IsFinal)
+                    throw new InvalidOperationException("Setlist not fully playable.");
+                for (int i = 0; i < sound.TrackCount; i++)
+                {
+                    using var read = sound.ReadTrack(i);
+                    hash.AppendData(System.Runtime.InteropServices.MemoryMarshal.AsBytes(read.Samples));
+                }
+            }
+            return (timer.Elapsed.TotalMilliseconds, analysis, Convert.ToHexString(hash.GetHashAndReset()), stems.Mixed.Hits);
+        }
+        await Run(0, true, 1.5);
+        var a = await Run(1, false, 12);
+        var b = await Run(2, true, 12);
+        var c = await Run(3, true, 12);
+        var d = await Run(4, false, 12);
+        double separateMs = (a.Elapsed + d.Elapsed) / 2, sharedMs = (b.Elapsed + c.Elapsed) / 2;
+        bool identical = a.Hash == b.Hash && a.Hash == c.Hash && a.Hash == d.Hash;
+        Console.WriteLine(JsonSerializer.Serialize(new
+        {
+            playableTunes = tunes, slots, separateAnalysisMs = (a.Analysis + d.Analysis) / 2,
+            sharedAnalysisMs = (b.Analysis + c.Analysis) / 2,
+            separateMs, sharedMs, savedPercent = 100 * (1 - sharedMs / separateMs),
+            identical, hits = b.Hits + c.Hits, analysisAndPcm = b.Hash
+        }));
+        return identical && b.Hits == tunes && c.Hits == tunes ? 0 : 1;
+    }
+
     private static string At(string name) => Path.Combine(AppFolders.Data, name);
 
     private static Clip Insert(Clip host, string file, bool layer, double offset, double seconds) => new()
@@ -261,7 +326,42 @@ internal static class EngineChecks512
         var clipped = StemSet.Save(At("clipped.stems"), solo);
         _ = LoudnessMeter.Measure(source, default, values => actual = values, timing: timing, verified: clipped);
         check("a saturated residual falls back to chip emulation", !timing.ReusedPcm && actual.SequenceEqual(expected));
+        await Share514(source, boosted, samples, split, expected, check);
         await Migration(source, pcm, check);
+    }
+
+    private static async Task Share514(SidRecording source, SidRecording boosted, short[] samples,
+        StemData split, List<double> energy, Action<string, bool> check)
+    {
+        var pool = new OriginalPcm();
+        var budget = new RenderBudget { Profile = RenderProfile.Live };
+        budget.Observe(true, true);
+        using (var a = pool.Acquire("solo", source, false)!)
+        using (var b = pool.Acquire("solo", source, true)!)
+        {
+            double[] levels = [];
+            var measure = Task.Run(() => LoudnessMeter.Measure(source, default,
+                x => levels = x, budget: budget, shared: a));
+            var play = Task.Run(() => SidStems.Render(source, LoudnessMeter.Rate, null, null, null,
+                default, _ => { }, budget, b));
+            await Task.WhenAll(measure, play).WaitAsync(TimeSpan.FromSeconds(30));
+            check("live playback and analysis share the original PCM under a one-thread budget",
+                pool.Hits == 1 && levels.SequenceEqual(energy) && play.Result.Length == samples.Length &&
+                play.Result.Tracks[0].AsSpan(0, samples.Length).SequenceEqual(samples));
+        }
+        check("shared audio returns its memory once stems are ready", pool.Bytes == 0);
+        using (var analysis = pool.Acquire("boost", boosted, false)!)
+            _ = LoudnessMeter.Measure(boosted, default, shared: analysis);
+        using (var render = pool.Acquire("boost", boosted, true)!)
+        {
+            var cached = SidStems.Render(boosted, LoudnessMeter.Rate, null, null, null, default, _ => { }, budget, render);
+            check("completed mixed PCM preserves all isolated voices and the residual",
+                pool.Hits == 2 && split.Length == cached.Length &&
+                split.Tracks.Index().All(p => p.Item.AsSpan(0, split.Length).SequenceEqual(cached.Tracks[p.Index].AsSpan(0, split.Length))));
+        }
+        pool.Budget = 1;
+        check("out-of-budget requests keep streaming without allocating a whole chip",
+            pool.Acquire("oversize", boosted, false) == null && pool.Bytes == 0);
     }
 
     private static async Task Migration(SidRecording source, StemSet pcm, Action<string, bool> check)

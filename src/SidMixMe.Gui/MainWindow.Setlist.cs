@@ -42,6 +42,7 @@ internal sealed partial class MainWindow
                 menu.Items.Add(item);
             }
             Item(menu, "Quick Mix · use available measurements", () => _ = MakeMix(quick: true));
+            Item(menu, "Mix studio…", () => _ = MakeMix(studio: true));
             if (_document.Mix.Clips.Count > 0) Item(menu, "Optimize mix · keep edits", () => _ = MakeMix(optimize: true));
             if (_document.Mix.Decks.Skip(1).Any()) Item(menu, "Optimize warnings only…", () => _ = MakeMix(warningsOnly: true));
             menu.Open(MakeMixButton);
@@ -401,6 +402,7 @@ internal sealed partial class MainWindow
         Item(menu, _document.Monitor.IsAuditioning ? "Stop" : "Listen", ListenToListed);
         Item(menu, "Add to mix", PutListed);
         Item(menu, "Show on timeline", () => RevealListed(clip.Id), _links.Entries.GetValueOrDefault(clip.Id)?.First is not null);
+        Item(menu, "Find in setlist…", FindListed);
         Item(menu, "Find bridge before…", () => FindBridge(clip), index > 0);
         Item(menu, "Replace tune…", () => FindBridge(clip, replace: true), _document.Mix.Setlist.Count > 1);
         Item(menu, "Play time and position…", () => EditListed(clip));
@@ -560,7 +562,7 @@ internal sealed partial class MainWindow
         return place;
     }
 
-    internal async Task MakeMix(bool sort = false, bool quick = false, bool optimize = false, bool warningsOnly = false)
+    internal async Task MakeMix(bool sort = false, bool quick = false, bool optimize = false, bool warningsOnly = false, bool studio = false)
     {
         if (_export is not null || _document.Mix.Setlist.Count == 0)
         {
@@ -569,7 +571,7 @@ internal sealed partial class MainWindow
         }
         bool existing = _document.Mix.Clips.Count > 0;
         bool update = existing && (warningsOnly || quick || optimize || _document.Mix.QuickMix);
-        bool review = sort || existing || !quick && _document.Options.TargetSeconds > 0;
+        bool review = studio || sort || existing || !quick && _document.Options.TargetSeconds > 0;
         if (!sort && existing && !update)
         {
             var dialog = PanelWindow("Update the timeline", 500);

@@ -10,7 +10,8 @@ internal enum ExportState { Queued, Running, Paused, Complete, Cancelled, Failed
 
 internal sealed record SavedExport(string Path, string Snapshot, AudioExportOptions Options, ExportFiles.Stamp? Original,
     ExportState State, DateTime Queued, TimeSpan Active, long Bytes, string? Error, Dictionary<string, ExportFiles.Stamp>? Outputs,
-    Dictionary<string, string>? Sources = null, Guid Recovery = default, string? Machine = null, double WorkSeconds = 0);
+    Dictionary<string, string>? Sources = null, Guid Recovery = default, string? Machine = null, double WorkSeconds = 0,
+    string? SnapshotId = null);
 
 internal sealed record ExportStatus(ExportState State, string Stage, double Fraction, TimeSpan Active, TimeSpan? Remaining,
     string Timings, MasterReport? Report, string? Error)
@@ -42,17 +43,17 @@ internal sealed class AudioExportJob(SavedExport saved, Action persist, string? 
     internal static double EstimateWork(Mix mix, AudioExportOptions options) =>
         (options.TargetLufs.HasValue || options.Report ? 2 : 1) * AutoMix.Duration(mix.Clips);
     internal string Snapshot => saved.Snapshot;
-    private readonly Lazy<ExportDemand> _demand = new(() =>
+    private ExportDemand? _demand;
+    internal Mix ReadMix()
     {
-        Mix mix;
-        try { mix = Mix.FromJson(saved.Snapshot); }
+        try { return Mix.FromJson(saved.Snapshot); }
         catch (Exception ex) when (ex is JsonException or InvalidDataException or ArgumentException or NullReferenceException)
         {
             throw new IOException($"Cannot read the saved mix for {System.IO.Path.GetFileName(saved.Path)}. {ex.Message}", ex);
         }
-        return ExportDemand.Of(saved, mix);
-    });
-    internal ExportDemand Demand => _demand.Value;
+    }
+    internal ExportDemand Demand => _demand ??= ExportDemand.Of(saved, ReadMix());
+    internal ExportDemand Measure(Mix mix) => _demand ??= ExportDemand.Of(saved, mix);
     internal Dictionary<string, ExportFiles.Stamp>? Outputs { get; private set; } = saved.Outputs;
     internal Dictionary<string, string>? Sources { get; private set; } = saved.Sources;
     internal Task Completion { get; set; } = Task.CompletedTask;
@@ -299,6 +300,7 @@ internal sealed partial class AudioExportQueue : IDisposable
                     ?? throw new InvalidDataException("Invalid queue.");
             }
             catch (FileNotFoundException) { entries = []; }
+            Dictionary<string, string> snapshots = [];
             foreach (var e in entries)
             {
                 if (e is null || !Path.IsPathFullyQualified(e.Path) || !Enum.IsDefined(e.State)
@@ -306,11 +308,14 @@ internal sealed partial class AudioExportQueue : IDisposable
                     || e.Options is null || e.Options.Range is { IsValid: false } ||
                     Path.GetExtension(e.Path).ToLowerInvariant() is not (".wav" or ".flac" or ".mp3"))
                     throw new InvalidDataException("Invalid saved job.");
-                bool open = e.State is ExportState.Running or ExportState.Paused or ExportState.Queued;
-                _jobs.Add(new(open ? e with { State = ExportState.Interrupted } : e, Save, RecoveryFolder));
+                var saved = ReadSnapshot(e, snapshots);
+                bool open = saved.State is ExportState.Running or ExportState.Paused or ExportState.Queued;
+                _jobs.Add(new(open ? saved with { State = ExportState.Interrupted } : saved, Save, RecoveryFolder));
             }
             // Only the lease owner, after successful validation of the whole
             // journal, may reclaim unreferenced private recovery files.
+            _stored = entries.Select(e => e.SnapshotId).OfType<string>().Where(ValidId).ToHashSet();
+            PruneSnapshots(_stored);
             ExportResume.Prune(RecoveryFolder!, entries.Where(e => e.State is not
                 (ExportState.Cancelled or ExportState.Complete)).Select(e => e.Recovery).ToHashSet());
         }
@@ -331,21 +336,28 @@ internal sealed partial class AudioExportQueue : IDisposable
         {
             if (_lease is null || _path is null) return;
             string temporary = _path + $".{Guid.NewGuid():N}.tmp";
+            HashSet<string> next = [], valid = [];
             try
             {
                 var entries = _jobs.Select(j => j.Save()).ToArray();
                 var history = entries.Where(e => e.State == ExportState.Complete).TakeLast(50).ToHashSet();
+                var metadata = entries.Where(e => e.State != ExportState.Complete || history.Contains(e))
+                    .Select(e => Externalize(e, next, valid)).ToArray();
                 using (var file = File.Open(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 {
-                    JsonSerializer.Serialize(file, entries.Where(e => e.State != ExportState.Complete || history.Contains(e)), Mix.Json);
+                    JsonSerializer.Serialize(file, metadata, Mix.Json);
                     file.Flush(true);
                 }
                 File.Move(temporary, _path, overwrite: true);
+                if (!_stored.IsSubsetOf(next)) PruneSnapshots(next);
+                _stored = next;
+                _published = valid;
                 JournalWrites++;
                 _warning = null;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
             {
+                if (!next.IsSubsetOf(_stored)) PruneSnapshots(_stored);
                 _warning = $"Could not save export queue. {ex.Message}";
             }
             finally

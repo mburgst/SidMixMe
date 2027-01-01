@@ -5,6 +5,7 @@ using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using SidMixMe.Audio;
+using SidMixMe.Library;
 using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
@@ -25,6 +26,10 @@ internal sealed partial class MainWindow
 
     private static ComboBox SamplePicker(string name, string[] items, double width, int index = 0) => new()
         { Name = name, ItemsSource = items, Width = width, SelectedIndex = index };
+    private static TextBox SampleCollection() => new()
+        { Name = "SampleCollection", Width = 160, MaxLength = 60, PlaceholderText = "Collection" };
+    private static TextBox SampleTags() => new()
+        { Name = "SampleTags", Width = 270, MaxLength = 240, PlaceholderText = "Tags, separated by commas" };
     private static StackPanel SampleLine(params Control[] controls)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
@@ -42,6 +47,8 @@ internal sealed partial class MainWindow
         var dialog = PanelWindow("Save DJ sample", 480);
         var position = MixDocument.PositionIn(clip, seconds) ?? clip.In;
         var name = new TextBox { Name = "BookmarkName", MaxLength = 80, Text = clip.Title[..Math.Min(clip.Title.Length, 80)] };
+        var collection = SampleCollection();
+        var tags = SampleTags();
         var original = DjMix.SampleInfo(clip);
         int track = Timeline.Voice;
         int n = clip.Sample != null ? original.Voice - 1 : track < 0 || track % 4 == 3 ? 0 : track - track / 4;
@@ -72,7 +79,9 @@ internal sealed partial class MainWindow
             {
                 double[] bars = [0.5, 0.75, 1, 1.5, 2];
                 var entry = DjMix.Capture(clip, voice.SelectedIndex + 1, (VoiceRole)role.SelectedIndex, position,
-                    bars[length.SelectedIndex], name.Text ?? "") with { Favourite = favourite.IsChecked == true };
+                    bars[length.SelectedIndex], name.Text ?? "") with { Favourite = favourite.IsChecked == true,
+                        Collection = collection.Text?.Trim() ?? "", Tags = tags.Text?.Trim() ?? "" };
+                if (!entry.Valid) throw new InvalidDataException("Check the collection and tags.");
                 _settings.Samples.Add(entry);
                 _settings.Save();
                 _refreshSamples?.Invoke(entry.Id);
@@ -87,7 +96,8 @@ internal sealed partial class MainWindow
             Margin = new Thickness(14), Spacing = 8, Children =
             {
                 new TextBlock { Text = "Sample name" }, name,
-                SampleLine(voice, role, length, favourite), status, DialogButtons(dialog, "Cancel", save)
+                SampleLine(voice, role, length, favourite), SampleLine(collection, tags),
+                status, DialogButtons(dialog, "Cancel", save)
             }
         }};
         await dialog.ShowDialog(_samples ?? this);
@@ -98,13 +108,27 @@ internal sealed partial class MainWindow
     internal void ShowSamples()
     {
         if (_samples != null) { _samples.Activate(); return; }
-        var dialog = _samples = PanelWindow("DJ sample library", 650);
+        var dialog = _samples = PanelWindow("DJ sample library", 720);
         var session = new DraftLoop(_document);
-        var search = new TextBox { PlaceholderText = "Find by name or file", Width = 180 };
+        var lifetime = new CancellationTokenSource();
+        var token = lifetime.Token;
+        CancellationTokenSource? active = null;
+        var wave = new SampleWave(_document.Stems);
+        var collection = SampleCollection();
+        var tags = SampleTags();
+        var collections = SamplePicker("LibraryCollections", ["All collections"], 160);
+        var sort = SamplePicker("LibrarySort", ["Favourite first", "Name", "BPM", "Key", "Rating", "Most used"], 145);
+        var projects = new Button { Content = "Projects…" };
+        var repair = new Button { Content = "Repair…" };
+        var import = new Button { Content = "Import…" };
+        var export = new Button { Content = "Export…" };
+        ToolTip.SetTip(export, "Pack the entire library and original SID files in a 7z archive.");
+        ToolTip.SetTip(repair, "Check all sources and relink exact matches from your folders.");
+        var search = new TextBox { Name = "SampleSearch", PlaceholderText = "Name, file or tags", Width = 175 };
         var filter = SamplePicker("LibraryFilter", ["All categories", .. Enum.GetNames<VoiceRole>()], 146);
         var favourites = new CheckBox { Content = "Favourites" };
         var capture = new Button { Content = "Save voice…" };
-        var list = new ListBox { Name = "LibrarySamples", Height = 122 };
+        var list = new ListBox { Name = "LibrarySamples", Height = 98 };
         var name = new TextBox { Width = 162, MaxLength = 80, PlaceholderText = "Name" };
         var role = SamplePicker("LibraryRole", Enum.GetNames<VoiceRole>(), 124);
         var rating = SamplePicker("LibraryRating", ["Rate", "1/5", "2/5", "3/5", "4/5", "5/5"], 82);
@@ -120,7 +144,12 @@ internal sealed partial class MainWindow
         var insert = new Button { Content = "Insert" };
         ToolTip.SetTip(insert, "Insert at the playhead on lane 3.");
         var hint = new TextBlock { MinHeight = 38, TextWrapping = TextWrapping.Wrap };
-        var source = new TextBlock { TextTrimming = TextTrimming.CharacterEllipsis };
+        var source = new TextBlock { Width = 442, TextTrimming = TextTrimming.CharacterEllipsis };
+        var usage = new SampleUsage();
+        string? usageFolder = null;
+        void SetCount() => projects.Content = list.SelectedItem is SampleRow row ? $"Projects ({usage.Count(row.Entry)})…" : "Projects…";
+        int selection = 0;
+        bool updatingCollections = false;
         var options = _document.Options;
         var automatic = new CheckBox { Name = "UseLibrary", Content = "Include library in DJ Mix", IsChecked = _settings.UseLibrarySamples };
         SampleIntensity[] modes = [SampleIntensity.Subtle, SampleIntensity.Balanced, SampleIntensity.Creative];
@@ -129,13 +158,18 @@ internal sealed partial class MainWindow
         var apply = new Button { Content = "Apply" };
         session.Status = message => hint.Text = message;
         LibrarySample? Selected() => (list.SelectedItem as SampleRow)?.Entry;
-        void SelectEntry()
+        async void SelectEntry()
         {
+            int current = ++selection;
             session.Stop();
+            wave.Show(null);
             var entry = Selected();
-            foreach (var control in new Control[] { name, role, rating, favourite, update, remove, preview, tempo, listen, insert })
+            SetCount();
+            foreach (var control in new Control[] { name, role, rating, favourite, update, remove, preview, tempo, listen, insert, collection, tags, projects })
                 control.IsEnabled = entry != null;
             name.Text = entry?.Name ?? "";
+            collection.Text = entry?.Collection ?? "";
+            tags.Text = entry?.Tags ?? "";
             role.SelectedIndex = (int)(entry?.Role ?? VoiceRole.Drums);
             rating.SelectedIndex = entry?.Rating ?? 0;
             favourite.IsChecked = entry?.Favourite ?? false;
@@ -144,16 +178,52 @@ internal sealed partial class MainWindow
             ToolTip.SetTip(source, entry?.File);
             hint.Text = entry == null ? "Use Save voice or right-click a tune and open Trim, loop and cues."
                 : "Drag a sample onto the timeline to insert on lane 3. In mix previews the loop at the playhead.";
+            source.Foreground = Brush.Parse(Colours.Text);
+            if (entry == null) return;
+            try
+            {
+                await Task.Delay(80, token);
+                if (current != selection) return;
+                bool found = await Task.Run(() => LibrarySample.Available([entry], token).Length == 1, token);
+                if (current != selection || token.IsCancellationRequested) return;
+                if (found) wave.Show(entry);
+                else
+                {
+                    source.Text = $"Missing or changed SID · Repair…   {Path.GetFileName(entry.File)}";
+                    source.Foreground = Brush.Parse(Colours.Warning);
+                    preview.IsEnabled = tempo.IsEnabled = listen.IsEnabled = insert.IsEnabled = false;
+                }
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        }
+        void ReloadCollections(string? selected = null)
+        {
+            updatingCollections = true;
+            string[] names = ["All collections", .. _settings.Samples.Select(e => e.Collection).Where(s => s.Length > 0)
+                .Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)];
+            collections.ItemsSource = names;
+            collections.SelectedIndex = Math.Max(0, Array.FindIndex(names, s => s.Equals(selected, StringComparison.OrdinalIgnoreCase)));
+            updatingCollections = false;
         }
         void Refresh(string? id = null)
         {
             id ??= Selected()?.Id;
             var query = search.Text?.Trim() ?? "";
-            var rows = _settings.Samples.Where(e => (filter.SelectedIndex == 0 || filter.SelectedIndex == (int)e.Role + 1)
+            var matches = _settings.Samples.Where(e => (filter.SelectedIndex == 0 || filter.SelectedIndex == (int)e.Role + 1)
+                && (collections.SelectedIndex <= 0 || e.Collection.Equals(collections.SelectedItem as string, StringComparison.OrdinalIgnoreCase))
                 && (favourites.IsChecked != true || e.Favourite) && (e.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || Path.GetFileName(e.File).Contains(query, StringComparison.OrdinalIgnoreCase)))
-                .OrderByDescending(e => e.Favourite).ThenByDescending(e => e.Rating).ThenBy(e => e.Name)
-                .Select(e => new SampleRow(e)).ToArray();
+                || e.Tags.Contains(query, StringComparison.OrdinalIgnoreCase) || e.Collection.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || Path.GetFileName(e.File).Contains(query, StringComparison.OrdinalIgnoreCase)));
+            var ordered = sort.SelectedIndex switch
+            {
+                1 => matches.OrderBy(e => e.Name),
+                2 => matches.OrderBy(e => e.Bpm),
+                3 => matches.OrderBy(e => e.Key ?? "—"),
+                4 => matches.OrderByDescending(e => e.Rating),
+                5 => matches.OrderByDescending(usage.Count),
+                _ => matches.OrderByDescending(e => e.Favourite).ThenByDescending(e => e.Rating)
+            };
+            var rows = ordered.ThenBy(e => e.Name).Select(e => new SampleRow(e)).ToArray();
             list.ItemsSource = rows;
             if (rows.Length > 0)
             {
@@ -164,12 +234,15 @@ internal sealed partial class MainWindow
         }
         _refreshSamples = id =>
         {
+            ReloadCollections();
             filter.SelectedIndex = 0;
             search.Text = "";
             favourites.IsChecked = false;
             Refresh(id);
         };
         search.TextChanged += (_, _) => Refresh();
+        collections.SelectionChanged += (_, _) => { if (!updatingCollections) Refresh(); };
+        sort.SelectionChanged += (_, _) => Refresh();
         filter.SelectionChanged += (_, _) => Refresh();
         favourites.IsCheckedChanged += (_, _) => Refresh();
         list.SelectionChanged += (_, _) => SelectEntry();
@@ -183,10 +256,12 @@ internal sealed partial class MainWindow
         {
             if (Selected() is not { } e) return;
             var changed = e with { Name = name.Text?.Trim() ?? "", Role = (VoiceRole)role.SelectedIndex,
-                Favourite = favourite.IsChecked == true, Rating = rating.SelectedIndex };
+                Favourite = favourite.IsChecked == true, Rating = rating.SelectedIndex,
+                Collection = collection.Text?.Trim() ?? "", Tags = tags.Text?.Trim() ?? "" };
             if (!changed.Valid) { hint.Text = "Give this sample a name."; return; }
             _settings.Samples[_settings.Samples.IndexOf(e)] = changed;
             _settings.Save();
+            ReloadCollections(collections.SelectedIndex > 0 ? changed.Collection : null);
             Refresh(e.Id);
         };
         remove.Click += (_, _) =>
@@ -194,6 +269,7 @@ internal sealed partial class MainWindow
             if (Selected() is not { } entry) return;
             _settings.Samples.Remove(entry);
             _settings.Save();
+            ReloadCollections(collections.SelectedItem as string);
             Refresh();
             hint.Text = "Bookmark removed. The original SID and timeline clips remain available.";
         };
@@ -232,7 +308,7 @@ internal sealed partial class MainWindow
         preview.Click += (_, _) => { if (Selected() is { } e) Use(e, _cursor, solo: true); };
         tempo.Click += (_, _) => { if (Selected() is { } e) Use(e, _cursor, followTempo: true); };
         listen.Click += (_, _) => { if (Selected() is { } e) Use(e, _cursor); };
-        stop.Click += (_, _) => session.Stop();
+        stop.Click += (_, _) => { session.Stop(); active?.Cancel(); };
         insert.Click += (_, _) => { if (Selected() is { } e) Use(e, _cursor, true); };
         _sampleDrop = (entry, at) => Use(entry, at, true);
         WireSampleDrag(list);
@@ -246,12 +322,95 @@ internal sealed partial class MainWindow
             _settings.Save();
             hint.Text = "Saved for the next DJ Mix. Choose DJ Mix in the setlist options to use these settings.";
         };
+        async Task Run(Func<CancellationToken, Task> action)
+        {
+            if (active != null) return;
+            using var work = active = CancellationTokenSource.CreateLinkedTokenSource(token);
+            session.Stop();
+            import.IsEnabled = export.IsEnabled = repair.IsEnabled = false;
+            stop.Content = "Cancel";
+            try { await action(work.Token); }
+            catch (OperationCanceledException) when (work.IsCancellationRequested) { hint.Text = "Cancelled."; }
+            catch (Exception ex) { hint.Text = ex.Message; }
+            finally
+            {
+                active = null;
+                stop.Content = "Stop";
+                import.IsEnabled = export.IsEnabled = repair.IsEnabled = true;
+            }
+        }
+        async Task CountUses(string? folder, CancellationToken cancel)
+        {
+            var clips = _document.Mix.ProjectTunes.Where(c => c.Sample != null).Select(c => c.Copy()).ToArray();
+            string? path = _document.FilePath;
+            string[] recent = [.. _settings.Recent];
+            usage = await Task.Run(() => SampleUsage.Read(clips, path, recent, folder, cancel), cancel);
+            cancel.ThrowIfCancellationRequested();
+            usageFolder = folder;
+            if (sort.SelectedIndex == 5 && !session.Active && list.ItemCount > 1) Refresh();
+            SetCount();
+        }
+        projects.Click += async (_, _) => await Run(async cancel =>
+        {
+            if (Selected() is not { } entry) return;
+            await CountUses(usageFolder, cancel);
+            while (await SampleProjects(dialog, usage, entry) is { } folder)
+            {
+                hint.Text = "Counting sample uses…";
+                await CountUses(folder, cancel);
+                hint.Text = "Usage includes the selected project folder.";
+            }
+        });
+        repair.Click += async (_, _) => await Run(async cancel =>
+        {
+            var entries = _settings.Samples.ToArray();
+            var roots = new List<string>(_settings.Folders);
+            if (_settings.HvscFolder is { } hvsc) roots.Add(hvsc);
+            hint.Text = "Checking SID files…";
+            int repaired = 0;
+            while (true)
+            {
+                var fixedEntries = await Task.Run(() => LibrarySample.Repair(entries, roots, cancel), cancel);
+                cancel.ThrowIfCancellationRequested();
+                foreach (var e in fixedEntries)
+                {
+                    int i = _settings.Samples.FindIndex(s => s.Id == e.Id && s.Md5 == e.Md5);
+                    if (i < 0) continue;
+                    _settings.Samples[i] = _settings.Samples[i] with { File = e.File };
+                    repaired++;
+                }
+                if (fixedEntries.Length > 0) _settings.Save();
+                entries = _settings.Samples.ToArray();
+                Refresh();
+                int missing = entries.Length - (await Task.Run(() => LibrarySample.Available(entries, cancel), cancel)).Length;
+                cancel.ThrowIfCancellationRequested();
+                hint.Text = $"Relinked {repaired} samples · {missing} missing or changed.";
+                if (missing == 0 || await SampleFolder(dialog) is not { } folder) break;
+                roots = [folder];
+            }
+        });
+        async Task Pack(bool read, CancellationToken cancel)
+        {
+            var result = await SampleArchiveAction(dialog, read, cancel);
+            if (result.New.Length > 0)
+            {
+                _settings.Samples.AddRange(result.New);
+                _settings.Save();
+                _refreshSamples?.Invoke(result.New[0].Id);
+            }
+            hint.Text = result.Message;
+        }
+        import.Click += async (_, _) => await Run(c => Pack(true, c));
+        export.Click += async (_, _) => await Run(c => Pack(false, c));
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
-            Margin = new Thickness(14), Spacing = 8, Children =
+            Margin = new Thickness(12), Spacing = 6, Children =
             {
-                SampleLine(search, filter, favourites, capture), list, source,
+                SampleLine(search, filter, favourites, capture, sort),
+                SampleLine(collections, projects, repair, import, export),
+                list, SampleLine(source, wave),
                 SampleLine(name, role, rating, favourite, update),
+                SampleLine(collection, tags),
                 SampleLine(preview, tempo, listen, stop, plays, insert, remove), hint,
                 new TextBlock { Text = "Automatic samples   ·   Minimum gap in seconds (0 = automatic)", FontWeight = FontWeight.SemiBold },
                 SampleLine(automatic, intensity, gap, apply), DialogButtons(dialog, "Close")
@@ -259,13 +418,24 @@ internal sealed partial class MainWindow
         }};
         dialog.Closed += (_, _) =>
         {
+            lifetime.Cancel();
+            lifetime.Dispose();
+            wave.Show(null);
             session.Dispose();
             _samples = null;
             _refreshSamples = null;
             _sampleDrop = null;
         };
+        ReloadCollections();
         Refresh();
         dialog.Show(this);
+        async Task InitialCount()
+        {
+            try { await CountUses(null, token); }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { hint.Text = ex.Message; }
+        }
+        _ = InitialCount();
     }
 
     private void WireSampleDrag(ListBox list)

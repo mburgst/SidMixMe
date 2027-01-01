@@ -1,0 +1,130 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Input;
+using Avalonia.Input.Raw;
+using Avalonia.VisualTree;
+using SidMixMe.Audio;
+using SidMixMe.Gui;
+using SidMixMe.Mixing;
+
+internal static partial class GuiChecks
+{
+    private static void Search514(MixDocument document, ListBox setlist)
+    {
+        setlist.SelectedIndex = 0;
+        setlist.ContainerFromIndex(0)!.Focus();
+        Key(PhysicalKey.F, RawInputModifiers.Control);
+        var dialog = Dialog("Find in setlist");
+        T Get<T>(string name) where T : Control => dialog.GetVisualDescendants().OfType<T>().Single(c => c.Name == name);
+        var results = Get<ListBox>("SetlistResults");
+        var query = Get<TextBox>("FindEntry");
+        Get<CheckBox>("FindRepeated").IsChecked = true;
+        Check("find two occurrences of the same SID without modifying the list", WaitFor(() => results.ItemCount == 2, 20));
+        query.Text = "#900";
+        Check("subtune is exact", WaitFor(() => results.ItemCount == 0, 3));
+        query.Text = "#1";
+        Check("duplicate and subtune filters combine", WaitFor(() => results.ItemCount == 2 && Inside(results, dialog), 5));
+        results.SelectedIndex = results.ItemCount - 1;
+        Picture("514-find", dialog);
+        Activate(dialog, "Go to entry");
+        Check("reveal the second occurrence by id", WaitFor(() => setlist.SelectedIndex == 2, 4)
+            && document.Mix.Setlist.Count == 3);
+        if (dialog.IsVisible) dialog.Close();
+        int reads = 0;
+        var list = Enumerable.Range(0, 1000).Select(i => (i.ToString(), $"folder-{i}/music.sid", 1)).ToArray();
+        list[97] = ("97", list[95].Item2, 2);
+        var hits = MainWindow.RepeatedEntries(list, path =>
+        {
+            reads++;
+            return path.Contains("folder-95/") || path.Contains("folder-96/") ? "match" : path;
+        }, default);
+        Check("renamed copies match by content, separate subtunes and identical filenames stay distinct",
+            hits.SetEquals(["95", "96"]) && reads == 999);
+    }
+
+    private static void Navigator514(MixDocument document, Clip sample)
+    {
+        var nav = Named<MixNavigator>("Navigator");
+        var host = document.Mix.Clips.Single(c => c.Id == sample.Sample!.HostId);
+        Size size = _window.ClientSize;
+        _window.Width = 960;
+        _window.Height = 600;
+        nav.Switch(NavigatorMode.DJ);
+        Wait(0.15);
+        var x = (sample.Start + MixPlan.EndOf(sample)) / 2 / AutoMix.Duration(document.Mix.Clips) * nav.Bounds.Width;
+        Point On(int lane) => new(x, 1 + (nav.Bounds.Height - 2) * (lane + 0.5) / 3);
+        void Pick(int lane)
+        {
+            Point p = nav.TranslatePoint(On(lane), _window)!.Value;
+            _window.MouseMove(p);
+            _window.MouseDown(p, MouseButton.Left);
+            _window.MouseUp(p, MouseButton.Left);
+            Wait(0.1);
+        }
+        Check("separate hits for the third lane and its host at the same time",
+            Inside(nav, _window) && nav.FindDj(On(2))?.Clip == sample && nav.FindDj(On(host.Lane))?.Clip == host);
+        Pick(host.Lane);
+        Check("DJ overview selects the underlying tune", document.Selected == host);
+        Pick(2);
+        Check("DJ overview selects the exact third-lane insertion", document.Selected == sample);
+        Picture("514-navigator");
+        nav.Switch(NavigatorMode.Timeline);
+        _window.Width = size.Width;
+        _window.Height = size.Height;
+        Wait(0.1);
+    }
+
+    private static void Controls514()
+    {
+        using var doc = new MixDocument(new Settings());
+        var mix = new Mix();
+        string file = Path.Combine(_folder, "unavailable-for-history.sid");
+        for (int i = 0; i < 1000; i++)
+            mix.Clips.Add(new Clip { File = file, Length = 30, Start = 30 * i, Out = 30, Tracks = [new(), new(), new(), new()] });
+        mix.StoreVariant("A");
+        mix.StoreVariant("B");
+        doc.OpenLoaded(mix, Path.Combine(_folder, "history-test.sidmix"));
+        string initial = doc.Snapshot;
+        Clip clip = doc.Mix.Clips[15];
+        var variant = doc.Mix.Variants![0];
+        var edits = new List<double>();
+        var moves = new List<double>();
+        for (int i = 0; i < 45; i++)
+        {
+            long start = Stopwatch.GetTimestamp();
+            doc.EditControl(clip, () =>
+            {
+                clip.Gain = 0.3;
+                clip.FilterCurve.Add(3, -0.5);
+                clip.Tracks[0].Volume.Add(2, 0.2);
+            }, "Controls");
+            edits.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+            start = Stopwatch.GetTimestamp();
+            doc.Undo();
+            moves.Add(Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        }
+        double P95(List<double> samples) => samples.Skip(5).Order().ElementAt(37);
+        Console.WriteLine($"History 1000 clips 2 variants edit p95 {P95(edits):F2} ms undo p95 {P95(moves):F2} ms");
+        Check("single control edits preserve variant identity and undo to a byte-identical saved project",
+            !doc.IsModified && doc.Mix.Variants![0] == variant && doc.Mix.Clips[15] == clip &&
+            doc.Snapshot == initial && doc.Mix.ToJson() == initial && doc.History.Bytes < 16000);
+        doc.Redo();
+        Check("control redo restores both curves and gain", doc.IsModified && clip.FilterCurve.At(3) == -0.5 &&
+            clip.Tracks[0].Volume.At(2) == 0.2 && clip.Gain == 0.3);
+        doc.BeginControl(clip, "Cancel fader");
+        clip.Gain = 0.5;
+        doc.Cancel();
+        Check("control drag can be cancelled", clip.Gain == 0.3 && doc.History.Past == 1);
+        doc.Edit(() => doc.Mix.Clips.RemoveAt(0));
+        doc.BeginControl(null, "Master volume");
+        doc.Mix.Gain = 0.75;
+        doc.End();
+        string last = doc.Snapshot;
+        doc.JumpHistory(-3);
+        Check("mixed history crosses project snapshots in either direction", doc.Snapshot == initial && !doc.IsModified);
+        doc.JumpHistory(3);
+        Check("jump restores a master edit after structural changes", doc.Mix.ToJson() == last && doc.IsModified);
+    }
+}

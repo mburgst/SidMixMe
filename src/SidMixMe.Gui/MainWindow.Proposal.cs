@@ -18,11 +18,15 @@ internal sealed partial class MainWindow
         return $"  ·  Target {TimelineView.Clock(options.TargetSeconds, false)} ({delta})";
     }
 
-    private async void ChooseTarget()
+    private void ChooseTarget()
     {
         OptionsButton.Flyout?.Hide();
+        _ = PromptTarget(this, _document.Options.TargetSeconds);
+    }
+
+    private async Task<int?> PromptTarget(Window owner, int target)
+    {
         var dialog = PanelWindow("Target time", 490);
-        var target = _document.Options.TargetSeconds;
         var field = new TextBox { Name = "TargetMinutes", Text = target > 0 ? $"{target / 60}:{target % 60:00}" : "60:00", Width = 108 };
         var times = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
         foreach (int minutes in new[] { 15, 30, 45, 60, 90 })
@@ -37,8 +41,8 @@ internal sealed partial class MainWindow
         var off = new Button { Content = "No target" };
         void Set(int seconds)
         {
-            _document.SetOptions(_document.Options with { TargetSeconds = seconds });
-            dialog.Close();
+            if (owner == this) _document.SetOptions(_document.Options with { TargetSeconds = seconds });
+            dialog.Close(seconds);
         }
         off.Click += (_, _) => Set(0);
         apply.Click += (_, _) =>
@@ -69,113 +73,283 @@ internal sealed partial class MainWindow
                 error, DialogButtons(dialog, "Cancel", apply, off)
             }
         };
-        await dialog.ShowDialog(this);
+        return await dialog.ShowDialog<int?>(owner);
     }
 
-    private async Task<bool> ReviewPlan(MixProposal result, bool update, bool quick = false)
+    internal async Task<bool> ReviewPlan(MixProposal result, bool update, bool quick = false)
     {
-        var dialog = PanelWindow("Mix preview", 610);
-        using var session = new DraftLoop(_document);
         bool sort = result.Order is not null;
-        var title = sort ? "Best order   ·   Only the setlist will change" :
-            update ? "Update mix   ·   Keep edits and locks" : result.Before.Clips.Count == 0 ? "Build mix" : "Rebuild all   ·   Replace the timeline";
-        var grid = new Grid { ColumnDefinitions = new ColumnDefinitions("1.5*,*,*"), RowSpacing = 4, ColumnSpacing = 10 };
-        void Row(string label, string before, string after)
-        {
-            int row = grid.RowDefinitions.Count;
-            grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
-            foreach (var (index, text) in new[] { label, before, after }.Index())
-            {
-                var cell = new TextBlock
-                {
-                    Text = text, FontWeight = row == 0 ? FontWeight.SemiBold : FontWeight.Normal,
-                    Foreground = Brush.Parse(index == 2 ? Colours.Accent : index == 0 ? Colours.Soft : Colours.Text)
-                };
-                Grid.SetColumn(cell, index);
-                Grid.SetRow(cell, row);
-                grid.Children.Add(cell);
-            }
-        }
-        var a = result.Current;
-        var b = result.Proposed;
-        Row(sort ? "Setlist estimates" : "Timeline", "Current", "Proposed");
-        Row("Duration", TimelineView.Clock(a.Duration, true), TimelineView.Clock(b.Duration, true));
-        Row("Good transitions", $"{a.Good}", $"{b.Good}");
-        Row("Difficult transitions", $"{a.Difficult}", $"{b.Difficult}");
-        Row("Warnings", $"{a.Warnings}", $"{b.Warnings}");
-        Row("Biggest tempo change", $"{a.MaxShift:P1}", $"{b.MaxShift:P1}");
-        if (sort)
-        {
-            int pinned = result.Order!.Count(c => c.Pinned);
-            Row("Pinned positions", $"{pinned}", $"{pinned}");
-        }
-        else Row("Protected tunes", $"{a.Locked}", $"{b.Locked}");
-        string difference = TargetDifference(b.Duration, result.After.Options!);
-        if (result.After.Options!.TargetSeconds is > 0 && b.Duration > result.After.Options.TargetSeconds + 1 &&
-            result.After.Clips.Any(c => c.HasHighlights))
-            difference += "   ·   Over target with Must Play. Adjust ranges or other limits.";
+        bool editable = !sort && !quick;
+        var dialog = PanelWindow("Mix preview · Studio", 714);
+        using var session = new DraftLoop(_document);
+        var studio = new StudioDraft(result);
+        var title = new TextBlock { FontWeight = FontWeight.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis };
+        var grid = new Grid { ColumnDefinitions = new("1.5*,*,*"), RowSpacing = 3, ColumnSpacing = 10 };
         var goal = result.After.Options!.Energy;
         var chart = new EnergyChart { Name = "ProposedEnergy", Height = 38, IsVisible = goal != null };
-        if (goal != null) chart.Show(goal, result.After.Clips);
-        var status = new TextBlock { Name = "DraftStatus", TextTrimming = TextTrimming.CharacterEllipsis };
-        session.Status = text => status.Text = text;
+        if (goal != null) ToolTip.SetTip(chart, $"Energy · {EnergyName(goal)} goal (dashed) and estimated tune activity");
+        var duration = new TextBlock { Name = "StudioDuration", Foreground = Brush.Parse(Colours.Accent), TextWrapping = TextWrapping.Wrap };
+        var overview = new StackPanel { Spacing = 5, Children = { title, grid, chart, duration } };
+
+        void Overview()
+        {
+            grid.RowDefinitions.Clear();
+            grid.Children.Clear();
+            void Row(string label, string before, string after)
+            {
+                int row = grid.RowDefinitions.Count;
+                grid.RowDefinitions.Add(new RowDefinition(GridLength.Auto));
+                foreach (var (index, text) in new[] { label, before, after }.Index())
+                {
+                    var cell = new TextBlock
+                    {
+                        Text = text, FontWeight = row == 0 ? FontWeight.SemiBold : FontWeight.Normal,
+                        Foreground = Brush.Parse(index == 2 ? Colours.Accent : index == 0 ? Colours.Soft : Colours.Text)
+                    };
+                    Grid.SetColumn(cell, index);
+                    Grid.SetRow(cell, row);
+                    grid.Children.Add(cell);
+                }
+            }
+            string modeName = sort ? "Best order   ·   Only the setlist will change" :
+                studio.TimelineOnly ? "Timeline only   ·   Setlist changes stay pending" :
+                update ? "Update mix   ·   Keep edits and locks" : result.Before.Clips.Count == 0 ? "Build mix" : "Rebuild all   ·   Replace the timeline";
+            title.Text = modeName + (studio.CanUndo ? $"   ·   {studio.Last}" : "");
+            var a = result.Current;
+            var b = studio.Summary;
+            Row(sort ? "Setlist estimates" : "Overview", "Current", "Draft");
+            Row("Duration", TimelineView.Clock(a.Duration, true), TimelineView.Clock(b.Duration, true));
+            Row("Good transitions", $"{a.Good}", $"{b.Good}");
+            Row("Difficult transitions", $"{a.Difficult}", $"{b.Difficult}");
+            Row("Warnings", $"{a.Warnings}", $"{b.Warnings}");
+            Row("Biggest tempo change", $"{a.MaxShift:P1}", $"{b.MaxShift:P1}");
+            if (sort)
+            {
+                int pinned = result.Order!.Count(c => c.Pinned);
+                Row("Pinned positions", $"{pinned}", $"{pinned}");
+            }
+            else Row("Protected tunes", $"{a.Locked}", $"{b.Locked}");
+            var options = studio.Mix.Options!;
+            string difference = TargetDifference(b.Duration, options);
+            if (options.TargetSeconds > 0 && b.Duration > options.TargetSeconds + 1 && studio.Mix.Clips.Any(c => c.HasHighlights))
+                difference += "   ·   Over target with Must Play. Check other limits.";
+            duration.Text = difference.TrimStart(' ', '·');
+            duration.IsVisible = difference != "";
+            if (goal != null) chart.Show(goal, studio.Mix.Clips);
+        }
+
+        static StackPanel Line(params Control[] controls)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 7 };
+            foreach (var item in controls) row.Children.Add(item);
+            return row;
+        }
+        static ComboBox Picker(string name) => new() { Name = name, HorizontalAlignment = HorizontalAlignment.Stretch };
         var current = new Button { Content = "Hear current" };
         var proposed = new Button { Content = "Hear proposal" };
         var stop = new Button { Content = "Stop" };
         var use = new Button { Content = "Apply", Classes = { "accent" }, IsDefault = true };
-        var list = new ComboBox
+        var keepA = new Button { Content = "Keep A", IsVisible = false };
+        var keepB = new Button { Content = "Keep B", IsVisible = false };
+        var status = new TextBlock { Name = "DraftStatus", TextTrimming = TextTrimming.CharacterEllipsis };
+        var changes = new TextBlock { Name = "DraftChanges", TextTrimming = TextTrimming.CharacterEllipsis };
+        var compare = new PreviewSwitch(session);
+        var blind = new CheckBox { Content = "Blind", Name = "DraftBlind" };
+        var mode = Picker("DraftCompareBy");
+        mode.ItemsSource = new[] { "Same tune", "Same time", "Same pair" };
+        mode.SelectedIndex = 0;
+        var list = Picker("DraftTune");
+        var second = new TextBox { Name = "DraftPosition", Width = 90, PlaceholderText = "min:sec" };
+        ToolTip.SetTip(second, "Go to a mix position in seconds or minutes:seconds");
+        var go = new Button { Content = "Go" };
+        var jump = Line(second, go);
+        var selector = new Grid { ColumnDefinitions = new("147,*,Auto,80"), ColumnSpacing = 8, Children = { mode, list, jump, blind } };
+        Grid.SetColumn(list, 1);
+        Grid.SetColumn(jump, 2);
+        Grid.SetColumn(blind, 3);
+        var choose = new Button { Content = "Choose transitions…" };
+        var target = new Button { Content = "Target assistant…" };
+        var setTime = new Button { Content = "Set target…" };
+        var undo = new Button { Content = "Undo draft", Name = "UndoDraft" };
+        var timeline = new Button { Content = "Use timeline", IsVisible = update && result.Before.Clips.Count != 0 };
+        ToolTip.SetTip(timeline, "Start with the original timeline to optimise just a few pairs. Undo draft brings back the full proposal.");
+        var edits = Line(choose, setTime, target, timeline, undo);
+        var samples = Picker("DraftSample");
+        samples.Width = 272;
+        var hear = new Button { Content = "Listen" };
+        var change = new Button { Content = "Replace…" };
+        var mute = new Button { Content = "Disable" };
+        var sampleRow = Line(new TextBlock { Text = "DJ samples", VerticalAlignment = VerticalAlignment.Center }, samples, hear, change, mute);
+
+        StudioRow[] rows = [];
+        Clip[] layers = [];
+        bool shuffled = false;
+        bool hidden = false;
+        StudioRow? Selected() => (uint)list.SelectedIndex < rows.Length ? rows[list.SelectedIndex] : null;
+        Clip? Layer() => (uint)samples.SelectedIndex < layers.Length ? layers[samples.SelectedIndex] : null;
+        void SampleControls()
         {
-            Name = "DraftTune", HorizontalAlignment = HorizontalAlignment.Stretch,
-            ItemsSource = Enumerable.Range(0, Math.Max(result.Before.Clips.Count, result.After.Clips.Count)).Select(i =>
-            {
-                string before = result.Before.Clips.ElementAtOrDefault(i)?.Title ?? "—";
-                string after = result.After.Clips.ElementAtOrDefault(i)?.Title ?? "—";
-                return $"{i + 1}.  " + (before == after ? after : $"{before}   →   {after}");
-            }).ToArray()
-        };
-        void Hear(Mix mix)
-        {
-            if (list.SelectedIndex < 0 || mix.Clips.ElementAtOrDefault(list.SelectedIndex) is not { } clip) return;
-            var (from, to) = PreviewRange(clip);
-            if (list.SelectedIndex == 0) (from, to) = (clip.Start, Math.Min(clip.Start + 15, MixPlan.EndOf(clip)));
-            session.Start(mix, from, to);
+            var sample = Layer();
+            mute.Content = sample?.Mute == true ? "Enable" : "Disable";
+            hear.IsEnabled = sample != null;
+            mute.IsEnabled = change.IsEnabled = sample != null && studio.Editable(sample);
+            ToolTip.SetTip(change, change.IsEnabled ? "Replace this voice in the draft" : "The sample or its host is protected");
         }
-        list.SelectionChanged += (_, _) =>
+        void Details()
+        {
+            var row = Selected();
+            changes.Text = row?.Changes() ?? "No transitions to compare.";
+            if (row?.Seconds is { } at) second.Text = RangeTime(at);
+            ToolTip.SetTip(changes, changes.Text);
+            current.IsEnabled = row?.Current != null;
+            proposed.IsEnabled = row?.Draft != null;
+            blind.IsEnabled = current.IsEnabled && proposed.IsEnabled;
+        }
+        void Rows(double? position = null)
         {
             session.Stop();
-            current.IsEnabled = list.SelectedIndex >= 0 && list.SelectedIndex < result.Before.Clips.Count;
-            proposed.IsEnabled = list.SelectedIndex >= 0 && list.SelectedIndex < result.After.Clips.Count;
+            var previous = Selected();
+            var by = (CompareBy)Math.Max(0, mode.SelectedIndex);
+            jump.IsVisible = by == CompareBy.Position;
+            if (jump.IsVisible) position ??= previous?.Seconds ?? previous?.Draft?.Start ?? previous?.Current?.Start;
+            rows = StudioComparison.Rows(result.Before, studio.Mix, by, position);
+            int start = by == CompareBy.Occurrence && rows.Length > 1 ? 1 : 0;
+            int match = position != null ? Array.FindIndex(rows, r => r.Seconds == position) :
+                previous == null ? -1 : Array.FindIndex(rows, r =>
+                    r.Draft?.Id == previous.Draft?.Id && r.Current?.Id == previous.Current?.Id);
+            if (match < 0) match = Array.FindIndex(rows, start, r => r.Current != null && r.Draft != null);
+            list.ItemsSource = rows.Select(r => r.Label).ToArray();
+            list.SelectedIndex = rows.Length == 0 ? -1 : match >= 0 ? match : start;
+            Details();
+        }
+        void Refresh()
+        {
+            Overview();
+            Rows();
+            int previous = samples.SelectedIndex;
+            layers = [.. studio.Mix.Clips.Where(c => c.Sample != null).OrderBy(c => c.Start)];
+            samples.ItemsSource = layers.Select(c => $"{TimelineView.Clock(c.Start, true)}   ·   {(c.Mute ? "Off   ·   " : "")}{c.Title}").ToArray();
+            samples.SelectedIndex = layers.Length == 0 ? -1 : Math.Clamp(previous, 0, layers.Length - 1);
+            sampleRow.IsVisible = editable && layers.Length > 0;
+            edits.IsVisible = editable;
+            choose.IsEnabled = studio.Mix.Decks.Skip(1).Any();
+            timeline.IsEnabled = !studio.TimelineOnly;
+            undo.IsEnabled = studio.CanUndo;
+            target.IsEnabled = studio.Mix.Options!.TargetSeconds > 0 &&
+                Math.Abs(studio.Summary.Duration - studio.Mix.Options.TargetSeconds) >= 0.05;
+            SampleControls();
+        }
+
+        session.Status = text => status.Text = !hidden || text.Length == 0 ? text :
+            session.Active ? "Blind comparison" : "Preview unavailable. Uncheck Blind for details.";
+        mode.SelectionChanged += (_, _) => Rows();
+        void Go()
+        {
+            if (ReadTime(second, out double at) && at < Math.Max(result.Current.Duration, studio.Summary.Duration))
+                Rows(at);
+            else status.Text = "Choose a position within the mix in seconds or minutes:seconds.";
+        }
+        go.Click += (_, _) => Go();
+        second.KeyDown += (_, e) =>
+        {
+            if (e.Key != Avalonia.Input.Key.Enter) return;
+            e.Handled = true;
+            Go();
         };
-        list.SelectedIndex = result.After.Clips.Count > 1 ? 1 : 0;
-        current.Click += (_, _) => Hear(result.Before);
-        proposed.Click += (_, _) => Hear(result.After);
+        list.SelectionChanged += (_, _) => { session.Stop(); Details(); };
+        samples.SelectionChanged += (_, _) => { session.Stop(); SampleControls(); };
+        void Hear(bool b)
+        {
+            if (Selected() is not { } row) return;
+            var (left, right) = row.Regions(result.Before, studio.Mix);
+            compare.Play(b, shuffled ? right : left, shuffled ? left : right);
+        }
+        current.Click += (_, _) => Hear(false);
+        proposed.Click += (_, _) => Hear(true);
+        blind.IsCheckedChanged += (_, _) =>
+        {
+            session.Stop();
+            hidden = blind.IsChecked == true;
+            shuffled = hidden && Random.Shared.Next(2) != 0;
+            overview.IsVisible = changes.IsVisible = use.IsVisible = !hidden;
+            edits.IsVisible = editable && !hidden;
+            sampleRow.IsVisible = editable && layers.Length > 0 && !hidden;
+            mode.IsEnabled = list.IsVisible = !hidden;
+            jump.IsVisible = !hidden && mode.SelectedIndex == (int)CompareBy.Position;
+            current.Content = hidden ? "Hear A" : "Hear current";
+            proposed.Content = hidden ? "Hear B" : "Hear proposal";
+            keepA.IsVisible = keepB.IsVisible = hidden;
+            status.Text = hidden ? "Random A/B. Keep either version or uncheck Blind to return to the draft." : "";
+        };
         stop.Click += (_, _) => session.Stop();
-        use.Click += (_, _) => dialog.Close(true);
-        var choose = new Button { Content = "Choose transitions…", IsVisible = !sort && !quick && update && result.Before.Decks.Skip(1).Any() };
+        void Accept(bool draft)
+        {
+            if (draft) studio.Accept();
+            dialog.Close(draft);
+        }
+        keepA.Click += (_, _) => Accept(shuffled);
+        keepB.Click += (_, _) => Accept(!shuffled);
+        use.Click += (_, _) => { if (!hidden) Accept(true); };
+        undo.Click += (_, _) => { studio.Undo(); Refresh(); };
+        timeline.Click += (_, _) => { studio.UseTimeline(); Refresh(); };
         choose.Click += async (_, _) =>
         {
             session.Stop();
-            if (await ChooseTransitions(dialog, result, false)) dialog.Close(true);
+            var child = studio.Child();
+            if (await ChooseTransitions(dialog, child, false) && child.Accepted is { } selection)
+            {
+                studio.Update(selection.Draft, "Transitions");
+                Refresh();
+            }
         };
-        var target = new Button { Content = "Target assistant…", IsVisible = !quick && !sort &&
-            result.After.Options!.TargetSeconds > 0 && Math.Abs(b.Duration - result.After.Options.TargetSeconds) >= 0.05 };
+        setTime.Click += async (_, _) =>
+        {
+            session.Stop();
+            int old = studio.Mix.Options!.TargetSeconds;
+            if (await PromptTarget(dialog, old) is int seconds && seconds != old)
+            {
+                studio.SetTarget(seconds);
+                Refresh();
+            }
+        };
         target.Click += async (_, _) =>
         {
             session.Stop();
-            if (await ChooseTargetEdits(dialog, result)) dialog.Close(true);
+            var child = studio.Child();
+            if (await ChooseTargetEdits(dialog, child) && child.Timed is { } adjusted)
+            {
+                studio.Update(adjusted, "Timing");
+                Refresh();
+            }
         };
+        hear.Click += (_, _) =>
+        {
+            if (Layer() is { } c) session.Start(studio.Mix, c.Start - 2, MixPlan.EndOf(c) + 2);
+        };
+        mute.Click += (_, _) =>
+        {
+            if (Layer() is not { } c) return;
+            studio.ChangeSample(c, null);
+            Refresh();
+        };
+        change.Click += async (_, _) =>
+        {
+            session.Stop();
+            if (Layer() is { } c && await ChooseDjSample(dialog, studio.Mix, c) is { } next)
+            {
+                studio.ChangeSample(c, next);
+                Refresh();
+            }
+        };
+
+        Refresh();
         dialog.Content = new ScrollViewer { Content = new StackPanel
         {
-            Margin = new Thickness(16), Spacing = 7, Children =
+            Margin = new Thickness(14), Spacing = 7, Children =
             {
-                new TextBlock { Text = title, FontWeight = FontWeight.SemiBold, TextWrapping = TextWrapping.Wrap },
-                grid,
-                new TextBlock { Text = $"Energy   ·   {EnergyName(goal)} goal (dashed) and estimated tune activity", IsVisible = goal != null },
-                chart,
-                new TextBlock { Text = difference.TrimStart(' ', '·'), IsVisible = difference != "", TextWrapping = TextWrapping.Wrap },
-                list,
-                new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { current, proposed, stop } },
-                status, DialogButtons(dialog, "Cancel", target, choose, use)
+                overview, edits, sampleRow, selector, changes,
+                Line(current, proposed, stop, compare.Controls),
+                status, DialogButtons(dialog, "Cancel", keepA, keepB, use)
             }
         } };
         return await dialog.ShowDialog<bool>(this);

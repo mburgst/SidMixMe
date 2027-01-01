@@ -58,6 +58,7 @@ internal static partial class GuiChecks
         Check("undo also removes the new protection", !document.Mix.Clips[1].LockTransition);
         Highlights513(document);
         TargetAssistant513();
+        Studio514(document);
     }
 
     private static void TargetAssistant513()
@@ -76,6 +77,7 @@ internal static partial class GuiChecks
         Activate(dialog, "Clear all");
         Check("discarded time changes cannot be applied", !apply.IsEnabled && include.IsChecked == false);
         include.IsChecked = true;
+        Check("adjustments rebuild before applying", WaitFor(() => apply.IsEnabled, 10));
         Activate(dialog, "Apply mix");
         Check("accepting one suggestion changes the draft and keeps the original plan",
             WaitFor(() => task.IsCompleted, 5) && task.Result && plan.Timed is { } adjusted &&

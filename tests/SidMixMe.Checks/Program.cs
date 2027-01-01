@@ -12,6 +12,7 @@ using SidMixMe.Sid;
 //    or: SidMixMe.Checks --time tune.sid   how fast it renders
 //    or: SidMixMe.Checks --benchmark       synthetic analysis and PCM comparison
 //    or: SidMixMe.Checks --analysis-benchmark  individual stages of full analysis
+//    or: SidMixMe.Checks --setlist-benchmark  cold analysis through ready playback
 //    or: SidMixMe.Checks --range-benchmark     55–60 minute cut after restart
 //    or: SidMixMe.Checks --browser-benchmark   large library browser
 //    or: SidMixMe.Checks --index-benchmark     compact analysis index and first filter
@@ -36,6 +37,7 @@ if (args is ["--wave-benchmark"])
     return WaveChecks510.Benchmark();
 if (args is ["--browser-benchmark"])
     return BrowserChecks512.Benchmark();
+if (args is ["--setlist-benchmark"]) return await EngineChecks512.Playable();
 if (args is ["--analysis-benchmark"])
     return EngineChecks512.Analysis();
 if (args is ["--range-benchmark"])

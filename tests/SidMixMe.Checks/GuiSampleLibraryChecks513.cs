@@ -14,6 +14,8 @@ internal static partial class GuiChecks
         string before = document.Snapshot;
         _window.CaptureSample(sample, sample.Start);
         var capture = Dialog("Save DJ sample");
+        capture.GetVisualDescendants().OfType<TextBox>().Single(c => c.Name == "SampleCollection").Text = "Machine";
+        capture.GetVisualDescendants().OfType<TextBox>().Single(c => c.Name == "SampleTags").Text = "kick, groove";
         Activate(capture, "Save sample");
         Check("saving a voice only creates a local bookmark", !capture.IsVisible && document.Snapshot == before);
         if (capture.IsVisible) { capture.Close(); return; }
@@ -21,6 +23,21 @@ internal static partial class GuiChecks
         var library = Dialog("DJ sample library");
         var list = library.GetVisualDescendants().OfType<ListBox>().Single(c => c.Name == "LibrarySamples");
         var rating = library.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LibraryRating");
+        var sort = library.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LibrarySort");
+        var collections = library.GetVisualDescendants().OfType<ComboBox>().Single(c => c.Name == "LibraryCollections");
+        var search = library.GetVisualDescendants().OfType<TextBox>().Single(c => c.Name == "SampleSearch");
+        collections.SelectedIndex = 1;
+        search.Text = "not-a-tag";
+        Check("filter the sample collection by tag", WaitFor(() => list.ItemCount == 0, 3));
+        search.Text = "groove";
+        Check("the selected collection and tags find a matching voice", WaitFor(() => list.ItemCount == 1, 3)
+            && Equals(collections.SelectedItem, "Machine"));
+        sort.SelectedIndex = 5;
+        Wait(0.2);
+        var wave = library.GetVisualDescendants().OfType<SampleWave>().Single();
+        Check("waveform, usage sorting, package and repair actions fit the compact library",
+            Inside(wave, library) && Inside(sort, library) && sort.ItemCount == 6 &&
+            library.GetVisualDescendants().OfType<Button>().Count(b => b.Content is "Import…" or "Export…" or "Repair…" && Inside(b, library)) == 3);
         rating.SelectedIndex = 5;
         Activate(library, "Update");
         Check("the sample rating survives a refresh outside project history",

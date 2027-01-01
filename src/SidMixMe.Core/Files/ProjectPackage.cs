@@ -14,7 +14,7 @@ namespace SidMixMe.Files;
 /// A mix with everything it needs in one 7z file: the mix itself, which is JSON, a playlist
 /// to read, and the tunes in a folder. Unpacked by hand it opens just as well.
 /// </summary>
-public static class ProjectPackage
+public static partial class ProjectPackage
 {
     public const string Ending = ".7z";
     private const string Playlist = "playlist.txt";
@@ -74,6 +74,13 @@ public static class ProjectPackage
 
         cancel.ThrowIfCancellationRequested();
         string title = Clean(Path.GetFileNameWithoutExtension(path));
+        await WriteArchive(path, title + ".sidmix", Encoding.UTF8.GetBytes(copy.ToJson()),
+            Encoding.UTF8.GetBytes(Describe(title, copy, headers)), tunes, progress, cancel);
+    }
+
+    private static async Task WriteArchive(string path, string manifest, byte[] contents, byte[]? playlist,
+        Dictionary<string, byte[]> tunes, Action<string, double>? progress, CancellationToken cancel)
+    {
         string temporary = TemporaryPath(Path.GetDirectoryName(path)!);
         // Only a file we have created ourselves may be removed on failure.
         var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
@@ -94,8 +101,8 @@ public static class ProjectPackage
                     progress?.Invoke("Packing project", 0.25 + 0.7 * ++written / (tunes.Count + 2));
                     cancel.ThrowIfCancellationRequested();
                 }
-                await Add(title + ".sidmix", Encoding.UTF8.GetBytes(copy.ToJson()));
-                await Add(Playlist, Encoding.UTF8.GetBytes(Describe(title, copy, headers)));
+                await Add(manifest, contents);
+                if (playlist != null) await Add(Playlist, playlist);
                 foreach ((string name, byte[] data) in tunes.OrderBy(t => t.Key, StringComparer.Ordinal))
                     await Add(name, data);
             }
@@ -155,7 +162,8 @@ public static class ProjectPackage
     }
 
     /// <summary>Takes what belongs in a package and nothing else: it may come from anybody.</summary>
-    private static async Task<string> Extract(string path, string folder, Action<string, double>? progress, CancellationToken cancel)
+    private static async Task<string> Extract(string path, string folder, Action<string, double>? progress, CancellationToken cancel,
+        bool library = false)
     {
         try
         {
@@ -168,8 +176,10 @@ public static class ProjectPackage
                 if (entry.IsDirectory || entry.Key is not { } key)
                     continue;
                 string name = key.Replace('\\', '/');
-                bool mix = IsMix(name), tune = name.StartsWith(MixFile.TunesFolder + "/", StringComparison.Ordinal) && name.EndsWith(".sid", StringComparison.OrdinalIgnoreCase);
-                if (!mix && !tune && name != Playlist || name.Split('/').Any(part => part is "" or "." or ".." || part != Clean(part)))
+                bool mix = library ? name == SampleManifest : IsMix(name);
+                bool tune = name.StartsWith(MixFile.TunesFolder + "/", StringComparison.Ordinal) && name.EndsWith(".sid", StringComparison.OrdinalIgnoreCase)
+                    && (!library || IsSampleSource(name));
+                if (!mix && !tune && (library || name != Playlist) || name.Split('/').Any(part => part is "" or "." or ".." || part != Clean(part)))
                     continue;
                 int most = tune ? LargestTune : LargestMix;
                 if (entry.Size < 0 || entry.Size > most)
@@ -186,7 +196,7 @@ public static class ProjectPackage
                 }
             }
             if (mixName is null)
-                throw new InvalidDataException($"There is no mix in {Path.GetFileName(path)}.");
+                throw new InvalidDataException(library ? "This package has no DJ sample library." : $"There is no mix in {Path.GetFileName(path)}.");
 
             var buffer = new byte[65536];
             int written = 0;
@@ -207,7 +217,7 @@ public static class ProjectPackage
                 progress?.Invoke("Unpacking project", 0.95 * ++written / files.Count);
             }
             cancel.ThrowIfCancellationRequested();
-            Mix.FromJson(await File.ReadAllTextAsync(Path.Combine(folder, mixName), cancel));
+            if (!library) Mix.FromJson(await File.ReadAllTextAsync(Path.Combine(folder, mixName), cancel));
             return mixName;
         }
         catch (Exception e) when (e is SharpCompressException or EndOfStreamException or IndexOutOfRangeException or ArgumentException or InvalidOperationException or NotSupportedException or OverflowException or System.Text.Json.JsonException)

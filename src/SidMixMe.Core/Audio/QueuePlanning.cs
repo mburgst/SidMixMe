@@ -48,7 +48,15 @@ internal sealed partial class AudioExportQueue
     private void EnsureSpace(IEnumerable<AudioExportJob> jobs)
     {
         List<string> issues = [];
-        CheckSpace(jobs.Select(j => j.Demand), issues);
+        // Restored jobs sharing a snapshot can share the parse as well. Keep
+        // only one decoded mix live per group, never in the journal afterwards.
+        List<ExportDemand> demands = [];
+        foreach (var group in jobs.GroupBy(j => j.Snapshot, ReferenceEqualityComparer.Instance))
+        {
+            Mix mix = group.First().ReadMix();
+            foreach (var job in group) demands.Add(job.Measure(mix));
+        }
+        CheckSpace(demands, issues);
         if (issues.Count > 0) throw new IOException(issues[0]);
     }
 

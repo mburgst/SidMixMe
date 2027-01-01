@@ -58,6 +58,7 @@ internal static class PlanningChecks512
         check("Must Play reports a locked trim instead of discarding it", conflict && mix.Clips[0].Out < 160);
         TargetChoices(check);
         SelectionSpeed(check);
+        StudioChecks514.Run(check);
     }
 
     private static Clip Entry(int i) => new()
@@ -79,8 +80,8 @@ internal static class PlanningChecks512
         var list = plan.Before.Setlist;
         string original = mix.ToJson();
         var edits = new TargetEdits(mix, list, default);
-        check("target edits include the intro, longer blends and the final fade",
-            edits.Choices.Select(x => x.Name).Distinct().Count() == 3);
+        check("target edits include the intro, longer blends, repeat and final fade",
+            edits.Choices.Select(x => x.Name).Distinct().Count() == 4);
         foreach (var edit in edits.Choices)
         {
             var changed = Mix.FromJson(edits.Build([edit]).ToJson());
@@ -96,9 +97,10 @@ internal static class PlanningChecks512
         mix.Clips[2].MustPlay = [new(0, 240)];
         MixUpdate.MarkBuilt(mix.Clips[2]);
         var longer = new TargetEdits(mix, list, default);
-        check("only the unprotected tail allows a musical repeat", longer.Choices is [{ Index: 3, Delta: 8 }]);
-        if (longer.Choices.Count == 0) return;
-        var extended = Mix.FromJson(longer.Build(longer.Choices).ToJson());
+        var suggested = longer.Suggest();
+        check("only the unprotected tail allows a musical repeat", suggested is [{ Index: 3, Delta: 8 }]);
+        if (suggested.Length == 0) return;
+        var extended = Mix.FromJson(longer.Build(suggested).ToJson());
         check("a timed repeat adds the requested bars without shifting a lock",
             extended.Clips[3].Loop is { Times: 2 } && extended.Clips[1].Start == mix.Clips[1].Start &&
             Math.Abs(AutoMix.Duration(extended.Clips) - mix.Options.TargetSeconds) < 1e-6);

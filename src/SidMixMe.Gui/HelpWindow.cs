@@ -64,6 +64,9 @@ internal sealed class HelpWindow : Window
         ("Setlist", [
             ("F3", "Find a bridge before the selected tune. Preview both transitions"),
             ("Double-click", "Reveal the linked timeline tune or add it if it is new"),
+            ("Ctrl+F in setlist", "Filter by tune, #subtune, BPM, key or status. Duplicates matches identical SID data and song"),
+            ("DJ overview", "Right-click the navigator. Select a deck or sample and check red conflicts"),
+            ("Mix preview", "Change transitions, samples and duration in Studio. Undo draft steps or apply them together"),
             ("Best order", "Compare and hear a proposal, then apply it to the setlist"),
             ("Energy goal", "Choose a profile in Options or set five levels for Best order"),
             ("Shift+F3", "Compare replacements and hear both transitions. Use the timeline menu to update the mix too"),
@@ -91,7 +94,7 @@ internal sealed class HelpWindow : Window
             ("BPM and key", "Analysis is saved for each song. Narrow the search to check up to 200 more matches")]),
         ("View and files", [
             ("+, -, F", "Zoom, whole mix"), ("Page up, down", "Scroll"), ("G", "Snap to the beat on or off"), ("Ctrl+Z, Ctrl+Y", "Undo, redo"),
-            ("Ctrl+N, O, S, E", "New, open, save, export"), ("Ctrl+Shift+O", "Recent projects and recovery"), ("Ctrl+F", "Search tunes; Down goes to the list"), ("Enter, Ctrl+Enter", "In the list: listen, put into the setlist"), ("Ctrl+Shift+Enter", "Straight to the end of the mix"),
+            ("Ctrl+N, O, S, E", "New, open, save, export"), ("Ctrl+Shift+O", "Recent projects and recovery"), ("Ctrl+F", "Search the focused setlist or the tune browser"), ("Enter, Ctrl+Enter", "In the list: listen, put into the setlist"), ("Ctrl+Shift+Enter", "Straight to the end of the mix"),
             ("Esc", "Give up a drag; back to the timeline"), ("Tab, Enter", "Go through the buttons, press one"), ("Arrows, 0", "On a slider: change it, back to normal")]),
         ("Mouse", [
             ("Wheel", "Scroll, with Ctrl zoom, with Alt up and down"), ("Middle button", "Drag the view"), ("Right-click", "Menu; on a point or loop, remove it"),

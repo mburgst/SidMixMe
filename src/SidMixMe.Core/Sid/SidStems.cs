@@ -24,7 +24,7 @@ public static class SidStems
 
     internal static StemData Render(SidRecording recording, int sampleRate,
         Func<SidRecording, int?, SidRecording>? arrange, Func<int, bool>? hasOwnLoop, Action<double>? progress,
-        CancellationToken cancel, Action<LiveStems>? live, RenderBudget budget)
+        CancellationToken cancel, Action<LiveStems>? live, RenderBudget budget, OriginalPcm.Lease? shared = null)
     {
         const int PerChip = Clip.TracksPerChip, Rest = PerChip - 1;
         const uint All = 7;
@@ -107,7 +107,7 @@ public static class SidStems
             }, null, 100, 100);
             try
             {
-                var readers = new ManagedChip.Reader?[jobs.Count];
+                var readers = new IChipReader?[jobs.Count];
                 RenderPool.Run(jobs.Count, budget, cancel, i =>
                 {
                     cancel.ThrowIfCancellationRequested();
@@ -119,7 +119,9 @@ public static class SidStems
                             growing.Lengths[i] = int.MaxValue;
                         return false;
                     }
-                    var reader = readers[i] ??= new ManagedChip.Reader(job.Source, job.Track / PerChip, job.Voices, sampleRate);
+                    int chip = job.Track / PerChip;
+                    var reader = readers[i] ??= shared != null && arrange == null && (job.Voices == All || zeroRest[chip])
+                        ? shared.Reader(chip) : new ManagedChip.Reader(job.Source, chip, job.Voices, sampleRate);
                     ref short[] samples = ref (job.Plain ? plain : looped)[job.Track];
                     samples ??= job.Source.NewBuffer(sampleRate);
                     int at = (int)done[i];

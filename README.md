@@ -29,7 +29,7 @@ artefacts, because the tune is simply played anew.
 
 ## What it does
 
-This guide covers **SidMixMe 0.5.13**. See the [changelog](CHANGELOG.md) for what's new in this version.
+This guide covers **SidMixMe 0.5.14**. See the [changelog](CHANGELOG.md) for what's new in this version.
 
 - **Setlist.** Collect tunes, check how well each pair fits and see how long the mix is likely to run. Arrange the tunes by hand or use **Best order**.
 - **Timeline.** Move tunes, or drag them in one by one, overlap them, trim them. Everything snaps to the beat.
@@ -109,6 +109,17 @@ uses the complete measurements, your target duration and the active mix
 options. Compare the proposal before applying it. Locks and manual edits
 are preserved. The right-click menu on the mix button also offers these
 actions.
+
+The **Mix preview · Studio** window keeps one draft while you choose
+transitions, listen to or replace a DJ sample and set a target time.
+The total follows your edits. **Undo draft** takes back the last decision.
+**Apply** transfers the result to the project in one undo step. Close with
+**Cancel** to keep your original mix.
+
+Compare **Same tune** for a particular occurrence, **Same time** to check
+what plays at a position, or **Same pair** to check a handover. Review
+the changes, including entries only present on one side. **Blind** hides
+the identities while you listen. Choose **Keep A** or **Keep B** to decide.
 
 Select **Choose transitions…** in an update preview to compare the BPM, fade
 length and level of each pair. Listen to the current or selected version,
@@ -226,6 +237,13 @@ to the setlist. Apply **Update mix…** when you're ready to change the timeline
 
 ### Plan the setlist
 
+Focus the setlist and press **Ctrl+F**, or use **Find in setlist…** on its
+context menu. Combine a title, composer or filename with a subtune such as
+`#2`, a BPM range, key and status filters. **Duplicates** compares SID contents
+and subtune numbers, even for renamed copies. If a file is unavailable, the
+search can still match its exact path. Double-click a result to reveal that
+occurrence. Searching never changes the order or removes anything.
+
 The heading shows **Grid** while the player looks for the beat and key,
 then **Details** while it measures loudness, sections and oscillator roles.
 You can organise the setlist and drag tunes to the timeline during analysis.
@@ -293,9 +311,10 @@ or raise the per-tune limit. If it is too long, check individual overrides and l
 
 If the preview misses the target, open **Target assistant…**. Each option shows
 its effect in seconds. Try a shorter intro or outro, remove a repeat, extend a
-crossfade or add a repeated phrase on the beat grid. **Suggest** selects a
-combination. **Clear all** lets you start manually. Selecting a different edit
-on the same tune replaces the first. Compare A and B before **Apply mix**.
+crossfade or add a repeated phrase on the beat grid. **Suggest** searches
+for a combination in the background. A cut and an extension can work together.
+**Clear all** lets you start manually. Selecting a different edit on the same
+tune replaces the first. Compare A and B before **Use in draft**.
 The assistant leaves manual edits, locks and hosts of DJ samples in place.
 If no safe change gets closer, the original preview remains available.
 
@@ -307,6 +326,8 @@ in **Edit history**. The dot marks the current state. Pick a step and choose
 another edit. History is local to the open document. It retains up to 100 steps
 using periodic checkpoints and compressed changes, with a 32 MiB target for
 the stored data. The most recent edit can always be undone.
+Faders and automation edits store just the affected controls in history.
+Tempo and arrangement changes can move other clips and keep full checkpoints.
 
 The symbol next to the row number compares this occurrence with the timeline.
 **✓** means it is present, **+** means it is new, **Δ** marks a change of settings,
@@ -344,8 +365,13 @@ playhead, markers and red ticks at transition warnings. Click to seek. Drag
 the outlined view or use the wheel over the strip to scroll without moving
 the playhead. **F** brings the whole timeline back into view.
 
-Right-click this strip to switch between **Timeline**, **Tempo**, **Energy**
-and **Loudness** without reducing the editing area. Hover for values, click
+Right-click this strip and choose **DJ** for three separate lanes. Click a
+deck or sample to select it. Cyan indicates a layer, purple shows ducking and
+green marks voice changes, loops and bass swaps. Gold marks Must Play ranges.
+Check red conflicts before applying another transition. Hover for details.
+
+Choose **Timeline**, **Tempo**, **Energy** or **Loudness** for the compact
+view. Hover for values, click
 to hear a passage during playback. Red vertical lines flag changes over 10%
 between displayed tempo samples. Violet shading marks at least eight seconds
 of very low activity or level. The curves follow the arrangement, including
@@ -478,6 +504,14 @@ Select a host tune, then compare **Solo**, **At BPM** and **In mix**. **At BPM**
 plays the isolated voice at the playhead's current tempo. Choose the number
 of passes and use **Insert at playhead** or drag the sample onto the timeline.
 Listen to lane 3 and use Undo to reverse the insertion.
+
+Give samples a collection and tags. Sort by BPM, key, rating or use count.
+Select an entry for its waveform. **Projects…** shows uses in the open mix,
+recent projects and variants. **Search folder…** includes more projects.
+Use **Repair…** to find exact matches for missing or changed SID sources.
+The content index remembers unchanged files between searches. Each proposed
+replacement is verified before use. **Export…** packs the library and its SID
+files into a 7z archive. **Import…** adds bookmarks from a package.
 
 Enable **Include library in DJ Mix** to let automatic plans borrow saved samples.
 Choose **Subtle**, **Balanced** or **Creative** and a minimum gap in seconds.
@@ -839,6 +873,9 @@ choose another filename. The queue remembers up to 50 completed jobs with their
 active time, combined size and result. **Clear finished** removes finished entries
 from the list and keeps the files.
 
+The queue stores immutable snapshots separately from order, progress and
+priority. Jobs can share unchanged project data. A damaged snapshot affects
+only jobs that depend on it. Unused data is reclaimed when the queue is saved.
 One open window at a time owns the queue file in the application data directory.
 If another instance owns it or writing fails, the queue shows a warning and
 **Save queue and quit** is unavailable.
@@ -892,6 +929,7 @@ be done with it. The ones to begin with:
 |---|---|
 | Space, Home, End | play or stop, to the start, to the end |
 | Ctrl+K | search commands and shortcuts |
+| Ctrl+F | find entries in the focused setlist or search the tune browser |
 | Ctrl+Shift+B | browse, select and mix songs |
 | Ctrl+Shift+R | record automation |
 | Ctrl+Shift+V | save and compare mix variants |
@@ -1048,18 +1086,20 @@ after recording. Export includes two overlapping sources, a tempo change,
 EQ and a volume curve. Each invocation starts with a fresh profile.
 
 Use the optional **Audio and library comparison** in a manual CI run
-to time 0.5.11, 0.5.12 and the chosen revision on the same Linux runner.
+to time 0.5.12, 0.5.13 and the chosen revision on the same Linux runner.
 The six runs per revision rotate their order. The job compares decoded
 PCM and analysis fields, then checks startup and indexing at 10,000,
 50,000 and 100,000 entries. The standalone benchmark also reports
 register recording, arrangement, emulation, interpolation and effect
 timings separately from the end-to-end export.
 Use `--analysis-benchmark` to compare fresh emulation with verified PCM reuse,
+`--setlist-benchmark` to time full analysis and playback readiness together,
 `--range-benchmark` for the final five minutes of a one-hour DJ mix after restart, and
 `--browser-benchmark` for 100,000 synthetic candidates with concurrent
 library updates and device-free audio rendering.
 The separate index benchmark times opening and filtering a generated
 index, excluding application startup, source validation and audio analysis.
+It also compares cold and repeat searches across 100,000 generated SID files.
 The startup benchmark measures Avalonia initialisation through the first
 headless frame and first page of 400 results with a synthetic HVSC path
 list. It excludes process launch, fixture creation and actual SID reads.

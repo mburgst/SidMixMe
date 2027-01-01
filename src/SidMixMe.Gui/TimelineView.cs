@@ -827,7 +827,9 @@ internal sealed partial class TimelineView : Control
     {
         _drag = drag;
         _pointer = e.GetPosition(this);
-        if (drag is not (Drag.Playhead or Drag.Pan or Drag.Highlight or Drag.Range or Drag.Marquee))
+        if (drag == Drag.Point && Mode != EditMode.Tempo && _clip != null)
+            _document!.BeginControl(_clip, $"Edit {Mode.ToString().ToLowerInvariant()} curve");
+        else if (drag is not (Drag.Playhead or Drag.Pan or Drag.Highlight or Drag.Range or Drag.Marquee))
             _document!.Begin(drag switch
             {
                 Drag.Clip => _dragGroup is null ? "Move tune" : "Move selection",
@@ -882,11 +884,11 @@ internal sealed partial class TimelineView : Control
         Rect plot = Plot(track, strip);
         if (CurveOf(clip, track) is { } curve && PointAt(clip, curve, plot, at) is { } point)
         {
-            _document!.Edit(() =>
+            _document!.EditControl(clip, () =>
             {
                 if (Mode == EditMode.Tempo) Blend.TakeTempoPoint(clip, point.At);
                 Take(curve, point);
-            });
+            }, "Remove curve point", Mode == EditMode.Tempo);
         }
         else if (Mode == EditMode.Loop && LoopOf(clip, track) is not null)
         {
@@ -967,7 +969,7 @@ internal sealed partial class TimelineView : Control
         CurvePoint? there = curve.Points.Where(p => Math.Abs(p.At - at) < 0.05).MinBy(p => Math.Abs(p.At - at));
         if (direction == 0 && there is null)
             return "The curve has no point here.";
-        _document!.Edit(() =>
+        _document!.EditControl(clip, () =>
         {
             if (Mode == EditMode.Tempo) Blend.TakeTempoPoint(clip, there?.At ?? at);
             if (direction == 0)
@@ -988,7 +990,7 @@ internal sealed partial class TimelineView : Control
                 next = Neutral;
             if (there is null) curve.Add(at, next);
             else curve.Points[curve.Points.IndexOf(there)] = there with { Value = next };
-        });
+        }, "Bend curve", Mode == EditMode.Tempo);
         double value = curve.At(at, Neutral);
         return $"{Mode}{(Voice < 0 ? "" : $" of {VoiceName(clip, Voice)}")}: " + (Mode == EditMode.Tempo && clip.Bpm is double bpm ? $"{value * clip.Speed * bpm:F1} BPM" : Mode == EditMode.Filter ? FilterText(clip.Filter + value) : $"{value:P0}");
     }

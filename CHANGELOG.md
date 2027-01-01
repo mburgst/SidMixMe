@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.5.14
+
+- Plan transitions, DJ samples and target time in one Studio draft. Undo individual decisions there and apply the result in a single edit.
+- Switch the navigator to DJ view to select a deck or sample, see voice and bass changes, and locate conflicts with protected passages.
+- Find a specific setlist entry by name, subtune, BPM, key or status. Detect copies of the same SID subtune even under different filenames.
+- Compare the same occurrence, time or transition by ear. Review changes and additions, or hide the identities for a blind choice.
+- Organise voice samples with collections, tags, waveforms, usage and sorting. Repair sources and exchange libraries as 7z packages.
+- Search for combinations of compatible trims, repeats and handovers in the background to approach the requested duration.
+- Share analysis and original audio work across identical requests. Give playback priority and measure time to a playable setlist.
+- Store compact undo steps for faders, switches and automation curves. Keep structural changes and recovery compatible with existing projects.
+- Reuse an on-disk SID content index across searches and repairs. Verify a replacement against the expected source before accepting it.
+- Store queued projects and variants separately from queue order and progress. Isolate damaged jobs on restart and reclaim unused data.
+
 ## 0.5.13
 
 - Compare DJ handovers, see which SID voices are involved and lock the chosen transition in the same edit.

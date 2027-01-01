@@ -7,10 +7,10 @@ using SidMixMe.Mixing;
 
 namespace SidMixMe.Gui;
 
-internal enum NavigatorMode { Timeline, Tempo, Energy, Loudness }
+internal enum NavigatorMode { Timeline, Tempo, Energy, Loudness, DJ }
 
 /// <summary>A whole-set view in the horizontal scroll track. Motion uses cached time ranges, never PCM.</summary>
-internal sealed class MixNavigator : Control
+internal sealed partial class MixNavigator : Control
 {
     private readonly record struct Block(double Start, double End, int Lane, IBrush Colour);
     private Block[] _blocks = [];
@@ -58,6 +58,8 @@ internal sealed class MixNavigator : Control
     internal void Switch(NavigatorMode mode)
     {
         _mode = mode;
+        Height = mode == NavigatorMode.DJ ? 32 : 17;
+        _dj = null;
         _graphSize = default;
         InvalidateVisual();
     }
@@ -129,8 +131,10 @@ internal sealed class MixNavigator : Control
         _analysis = [.. mix.Clips.Select(clip => clip.Analysis)];
         _profile = null;
         _graphSize = default;
-        _blocks = [.. mix.Clips.Select((c, i) => new Block(c.Start, MixPlan.EndOf(c), c.Lane & 1,
+        _blocks = [.. mix.Clips.Select((c, i) => new Block(c.Start, MixPlan.EndOf(c), c.Lane,
             Colours.Tunes[Math.Abs((c.Colour ?? i) % Colours.Tunes.Length)].Wave))];
+        _dj = null;
+        _hasThird = _blocks.Any(b => b.Lane >= 2);
         _warnings = [.. transitions.Where(t => t.HasIssue).Select(t => t.To.Start)];
         _markers = [.. mix.Markers];
         _range = mix.Range;
@@ -159,12 +163,14 @@ internal sealed class MixNavigator : Control
         double w = Bounds.Width, h = Bounds.Height;
         context.FillRectangle(Ground, new Rect(Bounds.Size));
         if (_duration <= 0 || w < 4 || h < 8) return;
-        double half = (h - 5) / 2;
-        if (_mode != NavigatorMode.Timeline) Plot(context);
+        int lanes = _hasThird ? 3 : 2;
+        double height = (h - 3) / lanes - 1;
+        if (_mode == NavigatorMode.DJ) DrawDj(context);
+        else if (_mode != NavigatorMode.Timeline) Plot(context);
         else foreach (var b in _blocks)
         {
             double x = X(b.Start);
-            context.FillRectangle(b.Colour, new Rect(x, 2 + b.Lane * (half + 1), Math.Max(1, X(b.End) - x), half));
+            context.FillRectangle(b.Colour, new Rect(x, 2 + Math.Clamp(b.Lane, 0, lanes - 1) * (height + 1), Math.Max(1, X(b.End) - x), height));
         }
         if (_range is { } range)
             context.FillRectangle(Selection, new Rect(X(range.From), 0, Math.Max(0, X(range.To) - X(range.From)), h));
@@ -198,8 +204,15 @@ internal sealed class MixNavigator : Control
     {
         if (!_pressed)
         {
-            string hint = "Click to seek, drag to pan. Right-click for tempo, energy or loudness.";
-            if (_mode != NavigatorMode.Timeline && _profile is { Length: > 0 })
+            string hint = "Click to seek, drag to pan. Right-click for DJ, tempo, energy or loudness.";
+            if (_mode == NavigatorMode.DJ)
+            {
+                var point = e.GetPosition(this);
+                var item = FindDj(point);
+                hint = item == null ? "DJ · Click a lane to select a tune or sample. Gold marks Must Play, red marks conflicts." :
+                    $"{TimelineView.Clock(At(point.X), true)}   ·   {item.Label}   ·   {item.Clip.Title}";
+            }
+            else if (_mode != NavigatorMode.Timeline && _profile is { Length: > 0 })
             {
                 double at = At(e.GetPosition(this).X);
                 var sample = _profile[Math.Clamp((int)(at / _duration * _profile.Length), 0, _profile.Length - 1)];
@@ -229,7 +242,13 @@ internal sealed class MixNavigator : Control
         _pressed = false;
         if (!_moving)
         {
-            double at = At(e.GetPosition(this).X);
+            var point = e.GetPosition(this);
+            double at = At(point.X);
+            if (_mode == NavigatorMode.DJ && FindDj(point) is { } item)
+            {
+                at = Math.Clamp(at, item.Start, item.End);
+                Chosen?.Invoke(item.Clip);
+            }
             Pan(at - _width / 2);
             JumpTo?.Invoke(at);
         }

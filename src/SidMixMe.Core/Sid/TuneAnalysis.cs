@@ -154,12 +154,12 @@ public sealed partial record TuneAnalysis(double? Bpm, double FirstBeat, string?
 
     /// <summary>Analyse the same chip mix heard by the listener, with the requested chip and filter settings.</summary>
     internal TuneAnalysis Measure(SidRecording recording, CancellationToken cancel,
-        AnalysisTiming? timing = null, RenderBudget? budget = null, StemSet? verified = null)
+        AnalysisTiming? timing = null, RenderBudget? budget = null, StemSet? verified = null, OriginalPcm.Lease? shared = null)
     {
         using var changes = new BeatChanges();
         double[] powers = [];
         var (loudness, peak, first, last) = LoudnessMeter.Measure(recording, cancel, p => powers = p,
-            Bpm.HasValue ? changes.Add : null, timing, budget, verified);
+            Bpm.HasValue ? changes.Add : null, timing, budget, verified, shared);
         long stamp = timing is null ? 0 : Stopwatch.GetTimestamp();
         var grid = RefineBeat(changes, recording.Seconds);
         double end = last > 0 ? Math.Min(last + 0.3, recording.Seconds) : AutoMix.MusicEnd(recording);

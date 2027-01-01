@@ -34,7 +34,10 @@ internal sealed partial class MainWindow
         yield return new("Browse & mix", "Ctrl+Shift+B", "playlist crates sort collection library", () => BrowseBatch(), null);
         yield return new("Collections and ratings", "Ctrl+Shift+F", "library tags stars notes", () => Collections(TuneList.SelectedItem as TuneItem), null);
         yield return new("Tune filters", "", "playlist bpm key", ShowFilters, null);
+        yield return new("Find in setlist", "Ctrl+F", "setlist duplicates search filters suchen Dubletten", FindListed, needList);
+        yield return new("DJ overview", "", "navigator samples ducking Must Play DJ Übersicht", () => Navigator.Switch(NavigatorMode.DJ), playable);
         yield return new("Quick Mix", "Ctrl+Alt+M", "quick preview sofort schnell", () => _ = MakeMix(quick: true), needList);
+        yield return new("Mix studio…", "", "draft preview compare blind Zielzeit Entwurf Vorhören", () => _ = MakeMix(studio: true), needList);
         yield return new("Optimize mix", "", "analyse refine verbessern", () => _ = MakeMix(optimize: true), needList ?? playable);
         yield return new("Optimize warnings only…", "", "select transitions problems", () => _ = MakeMix(warningsOnly: true),
             needList ?? (_document.Mix.Decks.Skip(1).Any() ? null : "Make a mix of two or more tunes first."));

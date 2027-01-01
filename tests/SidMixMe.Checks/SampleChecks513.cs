@@ -35,6 +35,7 @@ internal static class SampleChecks513
                 && Mix.FromJson(before).Options == options with { LocalSamples = null });
             host.Speed = 1.05;
             var insert = DjMix.PlaceLibrarySample(solo, entry, 2.1, 4, 10);
+            SampleChecks514.Run(check, entry, insert);
             check("library preview and drop snap to the host grid and use its tempo on lane three",
                 insert.Lane == 2 && Math.Abs(insert.Start * host.Speed - 2) < 1e-6 && Math.Abs(insert.Speed - host.Speed) < 1e-6
                 && insert.KeepPitch && !MixUpdate.StillAutomatic(insert) && DjMix.SampleInfo(insert) == (1, 1, 4)

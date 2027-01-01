@@ -10,7 +10,7 @@ internal sealed class EditHistory(long budget = 32 * 1024 * 1024)
     internal const int Limit = 100;
     private const int Interval = 12;
     private readonly List<Step> _past = [], _future = [];
-    private sealed record Step(DateTime Time, string Name, State Project);
+    private sealed record Step(DateTime Time, string Name, State? Project, ControlEdit? Local = null);
     private sealed record State(string Basis, int Prefix, int Suffix, int Length, byte[] Changes)
     {
         public static State Pack(string text, string? basis)
@@ -44,8 +44,13 @@ internal sealed class EditHistory(long budget = 32 * 1024 * 1024)
             long bytes = 0;
             foreach (var item in _past.Concat(_future))
             {
-                if (bases.Add(item.Project.Basis)) bytes += 2L * item.Project.Basis.Length;
-                bytes += item.Project.Changes.Length + 2L * item.Name.Length;
+                bytes += 2L * item.Name.Length;
+                if (item.Project is { } project)
+                {
+                    if (bases.Add(project.Basis)) bytes += 2L * project.Basis.Length;
+                    bytes += project.Changes.Length;
+                }
+                else bytes += item.Local!.Bytes;
             }
             return bytes;
         }
@@ -59,10 +64,10 @@ internal sealed class EditHistory(long budget = 32 * 1024 * 1024)
 
     private static State Store(List<Step> stack, string text)
     {
-        if (stack.Count == 0) return State.Pack(text, null);
-        string basis = stack[^1].Project.Basis;
+        if (stack.Count == 0 || stack[^1].Project is not { } last) return State.Pack(text, null);
+        string basis = last.Basis;
         int i = stack.Count;
-        while (i > 0 && ReferenceEquals(stack[i - 1].Project.Basis, basis)) i--;
+        while (i > 0 && ReferenceEquals(stack[i - 1].Project?.Basis, basis)) i--;
         return State.Pack(text, stack.Count - i >= Interval ? null : basis);
     }
 
@@ -72,6 +77,37 @@ internal sealed class EditHistory(long budget = 32 * 1024 * 1024)
         _past.Add(new(DateTime.Now, name, Store(_past, before)));
         Trim();
     }
+
+    // A clip control stores its own complete inverse. It never needs a project
+    // checkpoint. A structural edit starts a new group at a control boundary.
+    public void Record(ControlEdit before, string name)
+    {
+        _future.Clear();
+        _past.Add(new(DateTime.Now, name, null, before));
+        Trim();
+    }
+
+    private List<Step> Stack(int direction) => direction < 0 ? _past : _future;
+
+    internal ControlEdit? PeekLocal(int direction) => Stack(direction)[^1].Local;
+
+    internal int SnapshotSteps(int offset)
+    {
+        var stack = Stack(offset);
+        int n = 0;
+        while (n < Math.Abs(offset) && stack[stack.Count - n - 1].Project != null) n++;
+        return n * Math.Sign(offset);
+    }
+
+    internal void SwapLocal(int direction, ControlEdit inverse)
+    {
+        var stack = Stack(direction);
+        var step = stack[^1];
+        stack.RemoveAt(stack.Count - 1);
+        Stack(-direction).Add(step with { Local = inverse });
+    }
+
+    internal void FinishMove() => Trim();
 
     // Always retain one inverse operation, even for an unusually large project.
     private void Trim()
@@ -83,21 +119,21 @@ internal sealed class EditHistory(long budget = 32 * 1024 * 1024)
         }
     }
 
-    public string Move(int offset, string current)
+    public string Move(int offset, string current, bool trim = true)
     {
         if (offset == 0 || offset < -Past || offset > Future) return current;
         var (from, to) = offset < 0 ? (_past, _future) : (_future, _past);
         int count = Math.Abs(offset);
-        var target = from[^count].Project.Read();
+        var target = from[^count].Project!.Read();
         State previous = Store(to, current);
         for (int i = 0; i < count; i++)
         {
             Step step = from[^1];
             from.RemoveAt(from.Count - 1);
             to.Add(step with { Project = previous });
-            previous = step.Project;
+            previous = step.Project!;
         }
-        Trim();
+        if (trim) Trim();
         return target;
     }
 

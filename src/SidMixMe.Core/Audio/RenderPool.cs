@@ -16,6 +16,7 @@ internal sealed class RenderBudget
     }
 
     public void Observe(bool playing, bool pressure) => (_playing, _pressure) = (playing, pressure);
+    internal bool Playing => _playing;
     public int Limit => Workers(Profile, Environment.ProcessorCount, _playing, _pressure);
 
     internal static int Workers(RenderProfile profile, int cores, bool playing, bool pressure)
@@ -40,21 +41,22 @@ internal static class RenderPool
     internal const int Maximum = 16;
     private static readonly object Gate = new();
     private static readonly Queue<(Batch Batch, int Track)> Queue = [];
-    private static int _threads, _busy;
+    private static int _threads, _busy, _preferred;
     internal static readonly RenderBudget Default = new();
 
-    private sealed class Batch(RenderBudget budget, Func<int, bool> step, int count)
+    private sealed class Batch(RenderBudget budget, Func<int, bool> step, int count, bool analysis)
     {
         public readonly RenderBudget Budget = budget;
+        public readonly bool Analysis = analysis;
         public readonly Func<int, bool> Step = step;
         public int Remaining = count;
         public Exception? Error;
     }
 
-    public static void Run(int count, RenderBudget budget, CancellationToken cancel, Func<int, bool> step)
+    public static void Run(int count, RenderBudget budget, CancellationToken cancel, Func<int, bool> step, bool analysis = false)
     {
         cancel.ThrowIfCancellationRequested();
-        var batch = new Batch(budget, step, count);
+        var batch = new Batch(budget, step, count, analysis);
         lock (Gate)
         {
             int demand = Math.Min(Maximum, Math.Min(Environment.ProcessorCount, count + Queue.Count + _busy));
@@ -77,11 +79,26 @@ internal static class RenderPool
 
     private static bool Take(out (Batch Batch, int Track) work)
     {
+        // During playback let stem tracks overtake analysis for at most
+        // three blocks in a row. Even a single worker keeps both moving.
+        if (_preferred < 3 && Queue.Count > 1 && Queue.Peek().Batch is { Analysis: true, Budget.Playing: true }
+            && TryTake(true, out work))
+        {
+            _preferred++;
+            return true;
+        }
+        if (!TryTake(false, out work)) return false;
+        _preferred = 0;
+        return true;
+    }
+
+    private static bool TryTake(bool playbackOnly, out (Batch Batch, int Track) work)
+    {
         for (int i = Queue.Count; i > 0; i--)
         {
             work = Queue.Dequeue();
             var budget = work.Batch.Budget;
-            if (budget.Active < budget.Limit)
+            if (budget.Active < budget.Limit && (!playbackOnly || !work.Batch.Analysis && budget.Playing))
             {
                 budget.Active++;
                 _busy++;

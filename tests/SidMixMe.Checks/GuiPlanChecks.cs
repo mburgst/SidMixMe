@@ -69,6 +69,7 @@ internal static partial class GuiChecks
         document.Edit(() => document.Mix.Clips = fixture.Clips);
         var sample = fixture.Clips.First(c => c.Sample != null);
         var otherSlots = fixture.Clips.Where(c => c.Id != sample.Id).ToArray();
+        Navigator514(document, sample);
         document.Select(sample);
         string before = document.Snapshot;
         _window.EditDjSample(sample);

@@ -43,7 +43,7 @@ internal sealed partial class MainWindow
         var current = new Button { Content = "A · Current" };
         var after = new Button { Content = "B · Selection" };
         var stop = new Button { Content = "Stop" };
-        var apply = new Button { Content = "Apply selection", Classes = { "accent" } };
+        var apply = new Button { Content = owner == this ? "Apply selection" : "Use in draft", Classes = { "accent" } };
         var before = new TextBlock();
         var proposed = new TextBlock { Foreground = Brush.Parse(Colours.Accent) };
         var reason = new TextBlock { TextWrapping = TextWrapping.Wrap, Foreground = Brush.Parse(Colours.Warning) };
@@ -150,7 +150,7 @@ internal sealed partial class MainWindow
         {
             Margin = new Thickness(16), Spacing = 9, Children =
             {
-                new TextBlock { Text = "Current timeline order and base speeds stay in place. Choose fades below. Use a full update to apply other setlist changes.", TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = owner != this ? "Choose fades for the draft. Existing edits and locked handovers stay in place." : "Current timeline order and base speeds stay in place. Choose fades below. Use a full update to apply other setlist changes.", TextWrapping = TextWrapping.Wrap },
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Children = { problems, all, none } },
                 list,
                 new StackPanel { Orientation = Orientation.Horizontal, Spacing = 15, Children = { replace, keep } },

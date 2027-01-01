@@ -40,7 +40,7 @@ public sealed class TuneFacts : IDisposable
     private readonly ConcurrentDictionary<string, Songs> _songs = new();
     private readonly Func<byte[], int, double> _length;
     private readonly StemService _stems;
-    private readonly SemaphoreSlim _details = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 4));
+    private readonly SemaphoreSlim _details = new(Math.Clamp(Environment.ProcessorCount / 2, 1, 6));
     private readonly CancellationTokenSource _stop;
     private readonly AutoResetEvent _wake = new(false);
     private readonly Thread _thread;
@@ -180,7 +180,7 @@ public sealed class TuneFacts : IDisposable
             else gridSource?.TrySetResult(part);
         }
         var recording = new Lazy<Task<SidRecording>>(() => _stems.Record(file, song, length ?? scan, data,
-            first is not null || gridSource is not null ? Partial : null));
+            first is not null || gridSource is not null ? Partial : null, hash));
         async Task<TuneAnalysis> FindGrid()
         {
             bool ParallelGrid() => _stems.RenderThreads > 1 &&
@@ -222,7 +222,9 @@ public sealed class TuneFacts : IDisposable
             try
             {
                 var ready = _stems.VerifiedOriginal(hash, song, seconds, sound);
-                return beat.Measure(source.With(sound), _stop.Token, budget: _stems.Budget, verified: ready);
+                SidRecording configured = source.With(sound);
+                using var shared = ready == null ? _stems.ShareOriginal(hash, song, seconds, configured, false) : null;
+                return beat.Measure(configured, _stop.Token, budget: _stems.Budget, verified: ready, shared: shared);
             }
             finally { _details.Release(); }
         }

@@ -27,6 +27,8 @@ internal sealed record MixProposal(Mix Before, Mix After, PlanSummary Current, P
 {
     internal SelectedMix? Accepted { get; set; }
     internal Mix? Timed { get; set; }
+    internal Mix? StudioDraft { get; set; }
+    internal bool TimelineOnly { get; set; }
     internal static MixProposal ForSelection(Mix before, AutoMixOptions options)
     {
         var summary = PlanSummary.Of(before, options);

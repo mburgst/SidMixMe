@@ -27,7 +27,7 @@ internal sealed record VariantComparison(int Added, int Removed, int Moved, int 
 
     // Complete a pass for ALL occurrences before trying any weaker identity.
     // An inserted copy at the beginning must not steal a later exact ID.
-    private static (int[] Positions, bool[] Uncertain, bool[] Used) Match(Clip[] before, Clip[] after)
+    internal static (int[] Positions, bool[] Uncertain, bool[] Used) Match(Clip[] before, Clip[] after)
     {
         int[] positions = Enumerable.Repeat(-1, after.Length).ToArray();
         bool[] used = new bool[before.Length], uncertain = new bool[after.Length];

@@ -253,6 +253,7 @@ internal static class VariantChecks510
         string journal = Path.Combine(folder, "queue.json");
         var mix = new Mix { Clips = [Tune(Path.Combine(root, "early.sid"))] };
         ResumeSpace513(check, document.Stems, folder, mix);
+        SnapshotJournal514(check, document.Stems, folder, mix.Clips[0].File);
         var settings = new VariantProfile(".flac", new(new("Set", "Artist", "Album", "2026"), Cue: true,
             Tracklist: true, Additional: AudioFormats.Mp3, TargetLufs: -16, Report: true));
         for (int i = 1; i <= 20; i++) mix.StoreVariant($"Set {i}");
@@ -285,7 +286,7 @@ internal static class VariantChecks510
                 queue.MoveWaiting(waiting[2], int.MinValue) && queue.MoveWaiting(waiting[0], 1)
                 && queue.Jobs.SequenceEqual([held, waiting[2], waiting[1], waiting[0]]) && !held.Completion.IsCompleted
                 && queue.RemainingWork().TotalSeconds > b.Seconds);
-            File.Copy(priority, priority + ".restart");
+            CopyJournal(priority, priority + ".restart");
         }
         using (var queue = new AudioExportQueue(document.Stems, priority + ".restart"))
         {
@@ -314,8 +315,8 @@ internal static class VariantChecks510
             check("20 frozen variants are admitted with one journal write and no partial replacement",
                 jobs.Count == 20 && queue.JournalWrites == 1 && jobs.All(j => j.Status.State == ExportState.Paused)
                 && File.ReadAllText(cue) == "preserve");
-            // Copy only the durable admission record, before shutdown can persist new states.
-            File.Copy(journal, crash);
+            // Emulate a crash after the index commit and before shutdown.
+            CopyJournal(journal, crash);
         }
         using (var queue = new AudioExportQueue(document.Stems, crash))
         {
@@ -355,8 +356,87 @@ internal static class VariantChecks510
             try { queue.QueueVariants(batch, paused: true); }
             catch (IOException) { refused = true; }
             check("failed atomic journal replacement leaves no admitted jobs or temporary files",
-                refused && queue.Jobs.Count == 0 && !queue.Active && !Directory.EnumerateFiles(folder, "*.tmp").Any());
+                refused && queue.Jobs.Count == 0 && !queue.Active &&
+                !Directory.Exists(blocked + ".mixes") && !Directory.EnumerateFiles(folder, "*.tmp").Any());
         }
+    }
+
+    private static void CopyJournal(string path, string copy)
+    {
+        File.Copy(path, copy);
+        string folder = Directory.CreateDirectory(copy + ".mixes").FullName;
+        foreach (string source in Directory.EnumerateFiles(path + ".mixes"))
+            File.Copy(source, Path.Combine(folder, Path.GetFileName(source)));
+    }
+
+    private static void SnapshotJournal514(Action<string, bool> check, StemService stems, string folder, string sid)
+    {
+        string journal = Path.Combine(folder, "stress.json");
+        var state = new Mix { Clips = [.. Enumerable.Range(0, 1000).Select(i =>
+        {
+            Clip c = Tune(sid);
+            c.Start = i * 2;
+            return c;
+        })] };
+        string common = state.ToJson();
+        state.Clips[0].Gain = 0.75;
+        string unique = state.ToJson();
+        double? Probe(string _, out string volume) { volume = "Virtual"; return 100000; }
+        var profile = new VariantProfile(".wav", new());
+        // The worker owns paused job zero. Fifty other jobs remain movable.
+        string duplicate = new(common.AsSpan());
+        PlannedVariant[] items = [.. Enumerable.Range(0, 51).Select(i =>
+            new PlannedVariant($"Set {i}", Path.Combine(folder, $"stress-{i}.wav"),
+                i switch { 1 => unique, 2 => duplicate, _ => common }, profile,
+                profile.Options.TotalMiB(state, ".wav"), 0, 0, false))];
+        string[] order;
+        using (var queue = new AudioExportQueue(stems, journal) { Available = Probe })
+        {
+            var jobs = queue.QueueVariants(new(items, [], [], false), paused: true);
+            bool started = SpinWait.SpinUntil(() => !queue.CanMove(jobs[0], 1), TimeSpan.FromSeconds(5));
+            int writes = queue.SnapshotWrites;
+            var time = System.Diagnostics.Stopwatch.StartNew();
+            bool moved = started;
+            for (int i = 0; i < 20; i++) moved &= queue.MoveWaiting(queue.Jobs[^1], int.MinValue);
+            time.Stop();
+            order = [items[0].Path, .. items.Skip(31).Select(i => i.Path), .. items.Skip(1).Take(30).Select(i => i.Path)];
+            long size = new FileInfo(journal).Length;
+            Console.WriteLine($"Queue 1 + 50 x 1000 clips, 20 moves {time.Elapsed.TotalMilliseconds:F1} ms, index {size} bytes, {writes} snapshots");
+            check("moving 50 large jobs rewrites only their compact index",
+                moved && queue.Jobs.Select(j => j.Path).SequenceEqual(order) &&
+                writes == 2 && queue.SnapshotWrites == writes && size < common.Length &&
+                Directory.GetFiles(journal + ".mixes", "*.sidmix").Length == 2);
+            CopyJournal(journal, journal + ".recovered");
+        }
+        var restart = System.Diagnostics.Stopwatch.StartNew();
+        using (var recovered = new AudioExportQueue(stems, journal + ".recovered"))
+        {
+            restart.Stop();
+            Console.WriteLine($"Queue restart {restart.Elapsed.TotalMilliseconds:F1} ms");
+            check("the running job and 50 frozen mixes survive restart in their exact output order",
+                recovered.Jobs.Select(j => j.Path).SequenceEqual(order) &&
+                recovered.Jobs.All(j => j.Snapshot == (j.Path == items[1].Path ? unique : common)
+                    && j.Status.State == ExportState.Interrupted && j.Options == profile.Options));
+        }
+        var index = JsonSerializer.Deserialize<SavedExport[]>(File.ReadAllText(journal), Mix.Json)!;
+        string damaged = index.Single(e => e.Path == items[1].Path).SnapshotId!;
+        string copied = journal + ".recovered";
+        File.Delete(Path.Combine(copied + ".mixes", damaged + ".sidmix"));
+        using (var missing = new AudioExportQueue(stems, copied))
+            check("a missing snapshot leaves all other exports available",
+                missing.CanRestore && missing.Jobs.Count(j => j.Status.State == ExportState.Interrupted) == 50 &&
+                missing.Jobs.Single(j => j.Path == items[1].Path).Status.State == ExportState.Failed);
+        File.WriteAllText(Path.Combine(journal + ".mixes", damaged + ".sidmix"), common);
+        using var recovery = new AudioExportQueue(stems, journal) { Available = Probe };
+        var broken = recovery.Jobs.Single(j => j.Path == items[1].Path);
+        var ready = recovery.RestoreInterrupted(paused: true);
+        check("one damaged snapshot is isolated, while 50 verified jobs can restart",
+            recovery.CanRestore && broken.Status.State == ExportState.Failed &&
+            broken.Status.Error?.Contains("checksum") == true && ready.Count == 50 &&
+            ready.All(j => j.Snapshot == common) && recovery.SnapshotWrites == 0);
+        recovery.CancelAll().GetAwaiter().GetResult();
+        recovery.ClearFinished();
+        check("only the last reference retires a snapshot", !Directory.Exists(journal + ".mixes"));
     }
 
     private static void ResumeSpace513(Action<string, bool> check, StemService stems, string folder, Mix mix)
@@ -383,6 +463,10 @@ internal static class VariantChecks510
             var job = queue.RestoreInterrupted(paused: true).Single();
             check("restore reserves missing formats but avoids charging published audio and tracks twice",
                 refused && queue.JournalWrites == 1 && Math.Abs(job.Demand.Size - main) < 1e-8);
+            var migrated = JsonSerializer.Deserialize<SavedExport[]>(File.ReadAllText(journal), Mix.Json)!.Single();
+            check("the first successful write migrates an inline mix without changing its text",
+                migrated.Snapshot == "" && migrated.SnapshotId?.Length == 64 &&
+                File.ReadAllText(Path.Combine(journal + ".mixes", migrated.SnapshotId + ".sidmix")) == saved.Snapshot);
         }
 
         string broken = Path.Combine(folder, "bad-mix.json");

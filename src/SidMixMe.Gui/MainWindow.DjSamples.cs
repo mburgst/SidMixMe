@@ -10,20 +10,21 @@ namespace SidMixMe.Gui;
 
 internal sealed partial class MainWindow
 {
-    internal async void EditDjSample(Clip sample)
+    internal void EditDjSample(Clip sample) => _ = ChooseDjSample(this, _document.Mix, sample);
+
+    private async Task<Clip?> ChooseDjSample(Window owner, Mix mix, Clip sample)
     {
-        if (_document.IsEditing || sample.Sample is not { } link) return;
-        var mix = _document.Mix;
+        if (_document.IsEditing || sample.Sample is not { } link) return null;
         int index = mix.Clips.IndexOf(sample);
         if (index < 0 || mix.Decks.FirstOrDefault(c => c.Id == link.HostId) is not { } host)
         {
             Say("The host tune for this sample is missing.");
-            return;
+            return null;
         }
         if (sample.Locked || sample.LockTransition || Blend.Protected(mix).Contains(host))
         {
             Say("Unlock the sample and its host transition first.");
-            return;
+            return null;
         }
 
         long revision = _document.Revision;
@@ -63,7 +64,7 @@ internal sealed partial class MainWindow
         var a = new Button { Content = "A · Original" };
         var b = new Button { Content = "B · Alternative" };
         var stop = new Button { Content = "Stop" };
-        var apply = new Button { Content = "Replace sample", Classes = { "accent" } };
+        var apply = new Button { Content = owner == this ? "Replace sample" : "Use in draft", Classes = { "accent" } };
         DjMix.SampleChoice[] choices = [];
         Clip? alternative = null;
         bool changing = false;
@@ -114,7 +115,7 @@ internal sealed partial class MainWindow
             if (source.SelectedIndex < 0 || voice.SelectedIndex < 0 || length.SelectedIndex < 0 || repeats.SelectedIndex < 0) return;
             changing = true;
             int next = advance ? list.SelectedIndex + 1 : 0;
-            choices = DjMix.Alternatives(mix, sample, _document.Options.Blend,
+            choices = DjMix.Alternatives(mix, sample, (mix.Options ?? _document.Options).Blend,
                 source.SelectedIndex == 0 ? null : decks[source.SelectedIndex - 1],
                 voice.SelectedIndex, lengths[length.SelectedIndex], Plays());
             list.ItemsSource = choices.Select(c =>
@@ -134,14 +135,14 @@ internal sealed partial class MainWindow
         apply.Click += (_, _) =>
         {
             if (alternative == null) return;
-            if (revision != _document.Revision || mix != _document.Mix || mix.Clips.IndexOf(sample) != index)
+            if (revision != _document.Revision || owner == this && mix != _document.Mix || mix.Clips.IndexOf(sample) != index)
             {
                 status.Text = "The project changed. Reopen Edit DJ sample.";
                 return;
             }
             session.Stop();
-            _document.Edit(() => mix.Clips[index] = alternative, "Replace DJ sample");
-            dialog.Close();
+            if (owner == this) _document.Edit(() => mix.Clips[index] = alternative, "Replace DJ sample");
+            dialog.Close(alternative);
         };
 
         var title = Line($"At {TimelineView.Clock(sample.Start, true)} on {host.Title}");
@@ -156,6 +157,6 @@ internal sealed partial class MainWindow
             }
         }};
         Refresh(false);
-        await dialog.ShowDialog(this);
+        return await dialog.ShowDialog<Clip?>(owner);
     }
 }

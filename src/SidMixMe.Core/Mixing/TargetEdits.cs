@@ -7,6 +7,7 @@ namespace SidMixMe.Mixing;
 internal sealed record TargetEdit(int Index, string Name, Clip Left, Clip? Right, double Delta, double At)
 {
     internal int Last => Right == null ? Index : Index + 1;
+    internal int Penalty { get; init; }
     internal bool Overlaps(TargetEdit other) => Last >= other.Index && Index <= other.Last;
     public override string ToString() => $"{Delta,6:+0.##;-0.##} s   ·   {Name}   ·   {Index + 1}. {Left.Title}";
 }
@@ -26,6 +27,8 @@ internal sealed class TargetEdits
         if (mix.Options is not { TargetSeconds: > 0 } options || _decks.Length == 0) return;
         double error = Duration - options.TargetSeconds;
         if (Math.Abs(error) < 0.05) return;
+        double cut = error > 0 ? error : 4;
+        double extend = error < 0 ? -error : 4;
 
         var pinned = Blend.Protected(mix);
         var hosts = mix.Clips.Where(c => c.Sample != null).Select(c => c.Sample!.HostId).ToHashSet();
@@ -38,9 +41,13 @@ internal sealed class TargetEdits
             Clip end = right ?? left;
             int last = right == null ? index : index + 1;
             double change = MixPlan.EndOf(end) - MixPlan.EndOf(_decks[last]);
-            if (Math.Abs(error + change) >= Math.Abs(error) - 0.01 || end.Out <= end.In ||
+            // Keep counter-edits. A four-second repeat and a six-second cut
+            // can jointly achieve a goal that neither would reach alone.
+            if (Math.Abs(change) < 0.01 || end.Out <= end.In ||
                 (last + 1 < _decks.Length && end.Start > _decks[last + 1].Start + change)) return;
-            Choices.Add(new(index, name, left, right, change, at));
+            int penalty = right == null ? 0 : Math.Max(0,
+                Blend.Edge(_decks[index], _decks[last], options).Score - Blend.Edge(left, right, options).Score);
+            Choices.Add(new(index, name, left, right, change, at) { Penalty = penalty });
         }
 
         for (int i = anchor + 1; i < _decks.Length; i++)
@@ -50,16 +57,12 @@ internal sealed class TargetEdits
             if (!Free(c)) continue;
             double from = c.FadeIn?.Tempo?.To ?? c.FadeIn?.To ?? c.In;
             double to = c.FadeOut?.Tempo?.From ?? c.FadeOut?.From ?? c.Out;
-            if (error < 0)
+            if (c.Loop == null && c.Tracks.All(t => t.Loop == null) &&
+                Repeat(c, from, to, extend) is { } loop)
             {
-                if (c.Loop == null && c.Tracks.All(t => t.Loop == null) &&
-                    Repeat(c, from, to, -error) is { } loop)
-                {
-                    var longer = c.Copy();
-                    longer.SetLoop(loop);
-                    Offer(i, "Repeat phrase", longer, loop.To);
-                }
-                continue;
+                var longer = c.Copy();
+                longer.SetLoop(loop);
+                Offer(i, "Repeat phrase", longer, loop.To);
             }
             if (c.Loop is { } old)
             {
@@ -76,7 +79,7 @@ internal sealed class TargetEdits
             if (i == 0 && c.FadeIn == null)
             {
                 double limit = Math.Min(c.FirstHighlight, to - 8);
-                double start = Beats.Snap(c, Math.Min(limit, time.ToArranged(time.ToHeard(c.In) + error)));
+                double start = Beats.Snap(c, Math.Min(limit, time.ToArranged(time.ToHeard(c.In) + cut)));
                 if (start > c.In && start <= limit)
                 {
                     var intro = c.Copy();
@@ -95,7 +98,7 @@ internal sealed class TargetEdits
             if (i == _decks.Length - 1 && c.FadeOut == null)
             {
                 double limit = Math.Max(Math.Max(c.In + 8, from + 1), c.LastHighlight + 0.2);
-                double end = Beats.Snap(c, Math.Max(limit, time.ToArranged(Math.Max(0, time.ToHeard(c.Out) - error))));
+                double end = Beats.Snap(c, Math.Max(limit, time.ToArranged(Math.Max(0, time.ToHeard(c.Out) - cut))));
                 if (end < limit || end >= c.Out) continue;
                 var tail = c.Copy();
                 tail.Out = end;
@@ -107,7 +110,8 @@ internal sealed class TargetEdits
                 Offer(i, "Shorten outro", tail, end);
             }
         }
-        Choices.Sort((a, b) => Math.Abs(error + a.Delta).CompareTo(Math.Abs(error + b.Delta)));
+        Choices.Sort((a, b) => (Math.Abs(error + a.Delta), a.Penalty, a.Index)
+            .CompareTo((Math.Abs(error + b.Delta), b.Penalty, b.Index)));
     }
 
     private static TuneLoop? Repeat(Clip c, double from, double to, double gap)
@@ -115,7 +119,7 @@ internal sealed class TargetEdits
         // Prefer a marked loop or a phrase with similar activity on either side of the seam.
         var bars = Beats.Lines(c, from + 0.001, to - 0.001).Where(b => b.Number % 4 == 0).Take(4096).ToArray();
         TuneLoop? best = null;
-        double cost = gap;
+        double cost = double.PositiveInfinity;
         var map = new TimeMap(c.Speed, c.Tempo);
         foreach (int length in new[] { 2, 4, 8, 16, 32 })
             for (int j = length; j < bars.Length; j++)
@@ -137,15 +141,23 @@ internal sealed class TargetEdits
                 if (c.HotCues?.Any(q => q.Kind == HotCueKind.Loop && Math.Abs(q.At - start) < 0.1) == true)
                     penalty -= 1;
                 double distance = Math.Abs(gap - (map.ToHeard(end) - map.ToHeard(start)));
-                if (distance >= gap || distance + penalty >= cost) continue;
+                if (distance + penalty >= cost) continue;
                 cost = distance + penalty;
                 best = new(start, end, 2) { CrossfadeMs = 10 };
             }
         return best;
     }
 
-    internal Mix Build(IEnumerable<TargetEdit> selected)
+    internal TargetEdit[] Suggest(CancellationToken cancel = default)
     {
+        if (_mix.Options is not { TargetSeconds: > 0 } options || Choices.Count == 0) return [];
+        double error = Duration - options.TargetSeconds;
+        return TargetSelection.Combine(Choices, error, cancel);
+    }
+
+    internal Mix Build(IEnumerable<TargetEdit> selected, CancellationToken cancel = default)
+    {
+        cancel.ThrowIfCancellationRequested();
         Mix draft = _mix.WorkingCopy();
         var changes = selected.OrderBy(e => e.Index).ToArray();
         var index = draft.Clips.Index().ToDictionary(p => p.Item.Id, p => p.Index);
@@ -153,6 +165,7 @@ internal sealed class TargetEdits
         double shift = 0;
         for (int i = 0; i < _decks.Length; i++)
         {
+            cancel.ThrowIfCancellationRequested();
             if (next < changes.Length && changes[next].Index == i)
             {
                 var edit = changes[next++];

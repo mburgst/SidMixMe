@@ -25,7 +25,7 @@ internal sealed partial class MainWindow
         var before = new Button { Content = "A · Plan" };
         var after = new Button { Content = "B · Adjusted" };
         var stop = new Button { Content = "Stop" };
-        var apply = new Button { Content = "Apply mix", Classes = { "accent" }, IsEnabled = false };
+        var apply = new Button { Content = owner == this ? "Apply mix" : "Use in draft", Classes = { "accent" }, IsEnabled = false };
         session.Status = text => status.Text = text;
         var body = new StackPanel
         {
@@ -42,7 +42,7 @@ internal sealed partial class MainWindow
             Margin = new Thickness(16), Spacing = 10, Children =
             {
                 new TextBlock { Text = $"Plan   {TimelineView.Clock(plan.Proposed.Duration, true)}{TargetDifference(plan.Proposed.Duration, options)}", FontWeight = FontWeight.SemiBold },
-                new TextBlock { Text = "Choose one change per tune. Selecting an alternative replaces any overlapping choice. Locks, manual edits and Must Play stay protected.", TextWrapping = TextWrapping.Wrap },
+                new TextBlock { Text = "Suggest combines compatible changes and measures their total. Choose one change per tune. Locks, manual edits and Must Play stay protected.", TextWrapping = TextWrapping.Wrap },
                 body, status, DialogButtons(dialog, "Cancel", apply)
             }
         } };
@@ -59,7 +59,7 @@ internal sealed partial class MainWindow
             if (edits.Choices.Count == 0)
             {
                 status.TextWrapping = TextWrapping.Wrap;
-                status.Text = "No safe change brings this plan closer. Check tune limits or locks, or change the setlist.";
+                status.Text = "No safe adjustment is available. Check tune limits or locks, or change the setlist.";
                 return;
             }
             status.Text = "";
@@ -69,36 +69,69 @@ internal sealed partial class MainWindow
             int index = 0;
             bool updating = false;
             TargetEdit Current() => edits.Choices[index];
-            void Refresh(bool rebuild)
+            CancellationTokenSource? active = null;
+            void Refresh()
             {
-                session.Stop();
                 updating = true;
                 var edit = Current();
                 include.IsChecked = chosen.Contains(edit);
-                if (rebuild)
-                {
-                    draft = chosen.Count == 0 ? plan.After : edits.Build(chosen);
-                    double seconds = AutoMix.Duration(draft.Clips);
-                    list.ItemsSource = edits.Choices.Select(e => (chosen.Contains(e) ? "✓  " : "") + e).ToArray();
-                    list.SelectedIndex = index;
-                    total.Text = $"{chosen.Count} {(chosen.Count == 1 ? "change" : "changes")}   ·   {TimelineView.Clock(seconds, true)}{TargetDifference(seconds, options)}";
-                    apply.IsEnabled = after.IsEnabled = chosen.Count != 0;
-                }
                 note.Text = $"{edit.Name}   ·   {edit.Left.Title} at {TimelineView.Clock(edit.At, true)}" +
                     (edit.Right == null ? "" : $"   →   {edit.Right.Title}");
                 updating = false;
             }
-            void Suggest()
+            void Publish()
             {
-                chosen.Clear();
-                double error = edits.Duration - options.TargetSeconds;
-                foreach (var edit in edits.Choices)
-                    if (Math.Abs(error + edit.Delta) < Math.Abs(error) && !chosen.Any(edit.Overlaps))
+                session.Stop();
+                updating = true;
+                list.ItemsSource = edits.Choices.Select(e => (chosen.Contains(e) ? "✓  " : "") + e).ToArray();
+                list.SelectedIndex = index;
+                Refresh();
+            }
+            async void Rebuild(bool suggestBest = false)
+            {
+                active?.Cancel();
+                using var pending = active = CancellationTokenSource.CreateLinkedTokenSource(token);
+                var cancel = pending.Token;
+                var input = chosen.ToArray();
+                apply.IsEnabled = false;
+                total.Text = "Checking combinations…";
+                try
+                {
+                    var answer = await Task.Run(() =>
                     {
-                        chosen.Add(edit);
-                        error += edit.Delta;
+                        var picks = suggestBest ? edits.Suggest(cancel) : input;
+                        var mix = picks.Length == 0 ? plan.After : edits.Build(picks, cancel);
+                        cancel.ThrowIfCancellationRequested();
+                        double seconds = AutoMix.Duration(mix.Clips);
+                        return (mix, seconds, picks);
+                    }, cancel);
+                    if (cancel.IsCancellationRequested) return;
+                    draft = answer.mix;
+                    double seconds = answer.seconds;
+                    if (suggestBest)
+                    {
+                        chosen.Clear();
+                        // Measure the actual end, including any earlier, longer protected clip.
+                        if (Math.Abs(seconds - options.TargetSeconds) < Math.Abs(edits.Duration - options.TargetSeconds))
+                        {
+                            chosen.UnionWith(answer.picks);
+                            index = edits.Choices.FindIndex(chosen.Contains);
+                        }
+                        else
+                        {
+                            draft = plan.After;
+                            seconds = edits.Duration;
+                        }
                     }
-                Refresh(true);
+                    Publish();
+                    total.Text = (suggestBest && chosen.Count == 0 ? "No closer combination" :
+                        $"{chosen.Count} {(chosen.Count == 1 ? "change" : "changes")}") +
+                        $"   ·   {TimelineView.Clock(seconds, true)}{TargetDifference(seconds, options)}";
+                    apply.IsEnabled = after.IsEnabled = chosen.Count != 0;
+                }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+                catch (InvalidOperationException ex) { if (!cancel.IsCancellationRequested) total.Text = ex.Message; }
+                finally { if (active == pending) active = null; }
             }
             PreviewSwitch.Region Region(Mix mix)
             {
@@ -112,22 +145,29 @@ internal sealed partial class MainWindow
             {
                 if (updating || list.SelectedIndex < 0) return;
                 index = list.SelectedIndex;
-                Refresh(false);
+                Refresh();
             };
             include.IsCheckedChanged += (_, _) =>
             {
                 if (updating) return;
                 chosen.RemoveWhere(Current().Overlaps);
                 if (include.IsChecked == true) chosen.Add(Current());
-                Refresh(true);
+                Rebuild();
             };
-            suggest.Click += (_, _) => Suggest();
-            clear.Click += (_, _) => { chosen.Clear(); Refresh(true); };
+            suggest.Click += (_, _) => Rebuild(true);
+            clear.Click += (_, _) => { chosen.Clear(); Publish(); Rebuild(); };
             before.Click += (_, _) => compare.Play(false, Region(plan.After), Region(draft));
             after.Click += (_, _) => compare.Play(true, Region(plan.After), Region(draft));
             stop.Click += (_, _) => session.Stop();
-            apply.Click += (_, _) => { plan.Timed = draft; dialog.Close(true); };
-            Suggest();
+            apply.Click += (_, _) =>
+            {
+                if (!apply.IsEnabled || chosen.Count == 0) return;
+                plan.Timed = draft;
+                dialog.Close(true);
+            };
+            after.IsEnabled = false;
+            Publish();
+            Rebuild(true);
         };
         return await dialog.ShowDialog<bool>(owner);
     }

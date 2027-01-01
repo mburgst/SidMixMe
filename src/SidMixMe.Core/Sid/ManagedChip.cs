@@ -76,7 +76,7 @@ internal sealed class ManagedChip
 
     /// <summary>A block boundary must never split a SIDLite clock step. Carry any
     /// unused samples into the next read, keeping the chip and bus cursor alive.</summary>
-    internal sealed class Reader(SidRecording rec, int chip, uint voices, int sampleRate)
+    internal sealed class Reader(SidRecording rec, int chip, uint voices, int sampleRate) : Audio.IChipReader
     {
         private readonly ManagedChip _sid = new(rec.Chips[chip], voices, rec.CpuHz, sampleRate, rec.Sound);
         // As for SidRecording.NewBuffer, reserve the fractional sample clock

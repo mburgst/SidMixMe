@@ -103,7 +103,7 @@ internal sealed partial class MixDocument : IDisposable
     public string? FilePath { get; private set; }
     public string? SelectedId { get; private set; }
     public Clip? Selected => Mix.Clips.FirstOrDefault(c => c.Id == SelectedId);
-    public bool IsModified => _before is not null || Snapshot != _saved;
+    public bool IsModified => IsEditing || (_localDirty ?? Snapshot != _saved);
     public long Revision => _revision;
     public bool IsEditing => _before is not null;
     public bool PendingRender => _settle.IsEnabled;
@@ -155,8 +155,8 @@ internal sealed partial class MixDocument : IDisposable
     /// <summary>To be called after each step.</summary>
     public void Touch()
     {
-        Mix.FollowMarkers();
-        _snapshot = null;
+        if (_local != null) { _snapshot = null; ViewVersion++; }
+        else { Mix.FollowMarkers(); InvalidateState(); }
         RefreshPlan();
     }
 
@@ -173,7 +173,9 @@ internal sealed partial class MixDocument : IDisposable
     {
         if (_before is null)
             return;
+        if (_local != null) { FinishControl(_local, false); return; }
         Mix.FollowMarkers();
+        InvalidateState();
         _snapshot = Mix.ToJson();
         if (_before != _snapshot)
         {
@@ -207,6 +209,7 @@ internal sealed partial class MixDocument : IDisposable
     {
         if (_before is null)
             return;
+        if (_local != null) { FinishControl(_local, true); return; }
         Mix = Mix.FromJson(_before);
         _before = null;
         _sourcesBefore = [];
@@ -221,14 +224,7 @@ internal sealed partial class MixDocument : IDisposable
     {
         if (offset == 0 || offset < -History.Past || offset > History.Future || _before is not null)
             return;
-        Mix = Mix.FromJson(History.Move(offset, Snapshot));
-        _revision++;
-        _snapshot = null;
-        // Or before the collection was chosen.
-        foreach (Clip clip in Mix.ProjectTunes)
-            MixFile.Locate(clip, _settings.HvscFolder);
-        RestoreAnalysis(undo: true);
-        Touch();
+        Travel(offset);
     }
 
     // ---- tunes ---------------------------------------------------------------
@@ -342,8 +338,8 @@ internal sealed partial class MixDocument : IDisposable
         {
             bool clean = !IsModified;
             Mix.Options = choice;
-            _snapshot = null;
-            if (clean) _saved = Snapshot;
+            InvalidateState();
+            if (clean) Saved(Snapshot);
             Changed?.Invoke();
         }
     }
@@ -448,14 +444,17 @@ internal sealed partial class MixDocument : IDisposable
             Edit(() => Mix.Setlist = [.. order.Select(c => tunes[positions[c]])], "Best order");
             return "Setlist sorted. The timeline is unchanged. Ctrl+Z to undo.";
         }
-        var clips = (proposal.Accepted?.Draft ?? proposal.Timed ?? proposal.After).Clips;
+        if (proposal.StudioDraft?.Options is { } revised && revised.TargetSeconds != options.TargetSeconds)
+            options = options with { TargetSeconds = revised.TargetSeconds };
+        var clips = (proposal.StudioDraft ?? proposal.Accepted?.Draft ?? proposal.Timed ?? proposal.After).Clips;
         Player.Stop();
         Edit(() =>
         {
             var previous = Mix.Clips;
             Mix.Clips = clips;
             Mix.FollowMarkers(previous);
-            if (proposal.Accepted == null)
+            if (proposal.StudioDraft != null && options.TargetSeconds != Options.TargetSeconds) Mix.Options = options;
+            if (proposal.Accepted == null && !proposal.TimelineOnly)
             {
                 Mix.QuickMix = quick;
                 Mix.AppliedSetlist = SetlistState.Capture(Mix);
@@ -464,6 +463,8 @@ internal sealed partial class MixDocument : IDisposable
         Select(null);
         if (proposal.Accepted is { } choice)
             return $"{choice.Applied.Count} transitions updated   ·   {TimelineView.Clock(AutoMix.Duration(clips), false)}. Other setlist changes stay pending. Ctrl+Z to undo.";
+        if (proposal.TimelineOnly)
+            return $"Draft applied   ·   {TimelineView.Clock(AutoMix.Duration(clips), true)}. Other setlist changes stay pending. Ctrl+Z to undo.";
         if (quick)
             return "Quick Mix ready. Play or edit now. Optimize mix uses full measurements and your duration target.";
         int blended = Blend.Transitions(Mix).Count(t => t.Kind is TransitionKind.Matched or TransitionKind.Faded);
@@ -503,7 +504,7 @@ internal sealed partial class MixDocument : IDisposable
     private readonly Dictionary<Source, PendingAnalysis> _analysis = [];
     // At most two full measurements and two recordings ahead of them. A large
     // drop must not keep an entire folder of unmeasured recordings alive.
-    private readonly SemaphoreSlim _analysisSlots = new(4);
+    private readonly SemaphoreSlim _analysisSlots = new(Math.Clamp(Environment.ProcessorCount / 2, 2, 6));
     private static Source AnalysisKey(Clip clip) => new(clip.File, clip.Song, clip.Length, clip.Sound?.Reduced, clip.Md5);
 
     public bool IsAnalysing(Clip clip) => clip.Analysis is null && _analysis.ContainsKey(AnalysisKey(clip));
@@ -583,8 +584,8 @@ internal sealed partial class MixDocument : IDisposable
             if (current.Key is null || (old is not null && current.Key == old.Key && current.Tuning == old.Tuning))
                 (current.Key, current.Tuning) = (found.Key, found.Tuning);
             if (before == (current.Bpm, current.FirstBeat, current.Key, current.Tuning)) return;
-            _snapshot = null;
-            if (clean) _saved = Snapshot;
+            InvalidateState();
+            if (clean) Saved(Snapshot);
             if (Mix.Clips.Contains(current) && !_settle.IsEnabled) _settle.Start();
         }
         try
@@ -1021,7 +1022,7 @@ internal sealed partial class MixDocument : IDisposable
             return;
         _revision++;
         if (saved)
-            _saved = Mix.ToJson();
+            Saved(Mix.ToJson());
         RestoreAnalysis();
         Touch();
         ReportMissing();
@@ -1030,7 +1031,8 @@ internal sealed partial class MixDocument : IDisposable
     public bool Save(string path) => Try(() =>
     {
         MixFile.Save(path, Mix, _settings.HvscFolder);
-        (FilePath, _saved) = (path, Snapshot);
+        FilePath = path;
+        Saved(Snapshot);
         _settings.Remember(path);
         ProjectReplacedOrSaved?.Invoke();
         Changed?.Invoke();
@@ -1042,14 +1044,15 @@ internal sealed partial class MixDocument : IDisposable
         ProjectReplacedOrSaved?.Invoke();
         _revision++;
         mix.Options ??= _settings.Defaults;
+        _local = null;
         _before = null;
         History.Clear();
         (Mix, FilePath, SelectedId) = (mix, path, null);
         _selection.Clear();
         _selectionAnchor = null;
-        _snapshot = null;
+        InvalidateState();
         // A recovered mix always needs Save As, even if the damaged original still exists.
-        _saved = recovered ? "" : Snapshot;
+        Saved(recovered ? "" : Snapshot);
         RestoreAnalysis();
         Stems.Prioritize(0, 0, 0);
         RefreshPlan();

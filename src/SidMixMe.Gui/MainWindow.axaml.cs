@@ -183,6 +183,12 @@ internal sealed partial class MainWindow : Window
         RangeButton.Click += (_, _) => ShowRanges();
         Navigator.ScrollTo += seconds => Timeline.OffsetX = seconds;
         Navigator.JumpTo += seconds => { Seek(seconds); Timeline.Focus(); };
+        Navigator.Chosen += clip =>
+        {
+            _document.Select(clip);
+            Timeline.Reveal(clip);
+            Timeline.Focus();
+        };
         VerticalBar.Scroll += (_, _) => Timeline.OffsetY = VerticalBar.Value;
     }
 
@@ -324,6 +330,7 @@ internal sealed partial class MainWindow : Window
             Key.E when control && !alt => () => _ = Export(),
             Key.N when control && !alt => () => _ = New(),
             Key.F when control && shift && !alt => () => Collections(TuneList.SelectedItem as TuneItem),
+            Key.F when control && !alt && SetlistBox.IsKeyboardFocusWithin => FindListed,
             Key.B when control && shift && !alt => BrowseBatch,
             Key.A when control && !shift && !alt && TuneList.IsKeyboardFocusWithin => TuneList.Selection.SelectAll,
             Key.F when control && !alt => () => { SearchBox.Focus(); SearchBox.SelectAll(); },
@@ -408,8 +415,8 @@ internal sealed partial class MainWindow : Window
             Key.L when clip is not null => () => _document.ToggleLoop(clip, _cursor, snap, Timeline.Voice),
             Key.V when clip is not null => () => Say(Timeline.ChooseVoice(clip, shift ? -1 : 1)),
             Key.E when clip is not null => () => ShowSound(clip),
-            Key.M when clip is not null => () => _document.Edit(() => clip.Mute = !clip.Mute),
-            Key.S when clip is not null => () => _document.Edit(() => clip.Solo = !clip.Solo),
+            Key.M when clip is not null => () => _document.EditControl(clip, () => clip.Mute = !clip.Mute, "Mute tune"),
+            Key.S when clip is not null => () => _document.EditControl(clip, () => clip.Solo = !clip.Solo, "Solo tune"),
             Key.OemComma => () => JumpToCue(-1),
             Key.OemPeriod => () => JumpToCue(1),
             Key.Left or Key.Right when shift && onTimeline && clip is not null && Timeline.Mode == EditMode.Loop => () => Say(Timeline.ChangeLoop(clip, 0, key == Key.Left ? -1 : 1)),
@@ -455,7 +462,7 @@ internal sealed partial class MainWindow : Window
         if (voice >= clip.Tracks.Count)
             return;
         Track track = clip.Tracks[voice];
-        _document.Edit(() => { if (solo) track.Solo = !track.Solo; else track.Mute = !track.Mute; });
+        _document.EditControl(clip, () => { if (solo) track.Solo = !track.Solo; else track.Mute = !track.Mute; }, solo ? "Solo voice" : "Mute voice");
     }
 
     /// <summary>Raises or lowers the curve shown at the playhead by a step; 0 takes the point there away.</summary>
@@ -511,8 +518,8 @@ internal sealed partial class MainWindow : Window
                     () => _document.Edit(() => clip.Sample = insert with { Layer = !insert.Layer }, "Change sample layering"));
             else if (clip.Sample is null)
                 Item(clip.LockTransition ? "Unlock transition" : "Lock transition", () => _document.Edit(() => clip.LockTransition = !clip.LockTransition), null, before is not null || clip.LockTransition);
-            Item(clip.Mute ? "Mute off" : "Mute", () => _document.Edit(() => clip.Mute = !clip.Mute), "M");
-            Item(clip.Solo ? "Solo off" : "Solo", () => _document.Edit(() => clip.Solo = !clip.Solo), "S");
+            Item(clip.Mute ? "Mute off" : "Mute", () => _document.EditControl(clip, () => clip.Mute = !clip.Mute, "Mute tune"), "M");
+            Item(clip.Solo ? "Solo off" : "Solo", () => _document.EditControl(clip, () => clip.Solo = !clip.Solo, "Solo tune"), "S");
             menu.Items.Add(new Separator());
             var edit = Group("Trim, loop and cues");
             Item("Cut off what is before", () => _document.Trim(clip, at, true, snap), "I", group: edit);
@@ -1037,6 +1044,11 @@ internal sealed partial class MainWindow : Window
             { } name => "Adjust " + name.Replace("Slider", "").ToLowerInvariant(),
             _ => "Mix control"
         };
+        void Begin()
+        {
+            if (finish != null || slider != MasterSlider && _document.Selected == null) _document.Begin(action);
+            else _document.BeginControl(slider == MasterSlider ? null : _document.Selected, action);
+        }
         void End()
         {
             finish?.Invoke();
@@ -1044,7 +1056,7 @@ internal sealed partial class MainWindow : Window
         }
         slider.AddHandler(PointerPressedEvent, (_, e) =>
         {
-            _document.Begin(action);
+            Begin();
             if (e.ClickCount != 2) return;
             slider.Value = normal;
             e.Handled = true;
@@ -1055,19 +1067,21 @@ internal sealed partial class MainWindow : Window
         slider.KeyDown += (_, e) =>
         {
             if (e.Key != Key.D0) return;
-            _document.Begin(action);
+            Begin();
             slider.Value = normal;
             End();
             e.Handled = true;
         };
-        slider.AddHandler(KeyDownEvent, (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown) _document.Begin(action); }, RoutingStrategies.Tunnel);
+        slider.AddHandler(KeyDownEvent, (_, e) => { if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down or Key.PageUp or Key.PageDown) Begin(); }, RoutingStrategies.Tunnel);
         slider.AddHandler(KeyUpEvent, (_, _) => End(), RoutingStrategies.Bubble, handledEventsToo: true);
         slider.LostFocus += (_, _) => End();
         slider.ValueChanged += (_, e) =>
         {
             if (_showing) return;
+            bool single = !_document.IsEditing;
+            if (single) Begin();
             set(e.NewValue);
-            _document.Touch();
+            if (single) End(); else _document.Touch();
         };
     }
 
@@ -1101,7 +1115,7 @@ internal sealed partial class MainWindow : Window
         WireSlider(MidSlider, 1, value => OnClip(c => c.Mid.Gain = Centred(value, 1)));
         WireSlider(TrebleSlider, 1, value => OnClip(c => c.Treble.Gain = Centred(value, 1)));
         WireSlider(FilterSlider, 0, value => OnClip(c => c.Filter = Centred(value, 0)));
-        KeepPitchBox.IsCheckedChanged += (_, _) => OnClip(c => _document.Edit(() => c.KeepPitch = KeepPitchBox.IsChecked == true));
+        KeepPitchBox.IsCheckedChanged += (_, _) => OnClip(c => _document.EditControl(c, () => c.KeepPitch = KeepPitchBox.IsChecked == true, "Keep pitch"));
         BlendButton.Click += (_, _) => OnClip(_document.BlendIn);
         HearButton.Click += (_, _) => OnClip(Hear);
         MatchKeyButton.Click += (_, _) => OnClip(_document.MatchKey);

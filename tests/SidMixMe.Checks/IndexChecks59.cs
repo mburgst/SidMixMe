@@ -120,6 +120,6 @@ internal static class IndexChecks59
                 $"throughFirstFilterMs={filtered:F1} bytesAllocated={allocated} indexBytes={new FileInfo(reader.Index).Length}");
             if (files.Count != count / 4 || matches != count / 5) return 1;
         }
-        return 0;
+        return OperatingSystem.IsLinux() ? SampleChecks514.Benchmark() : 0;
     }
 }

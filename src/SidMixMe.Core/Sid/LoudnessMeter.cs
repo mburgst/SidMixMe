@@ -39,10 +39,11 @@ internal static class LoudnessMeter
     public static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration, CancellationToken cancel,
         Action<double[]>? levels = null) => Measure(chips, duration, cancel, levels, null, null);
 
-    /// <summary>One tenth of a second of PCM per SID, regardless of tune length.</summary>
+    /// <summary>The meter consumes one tenth of a second per SID per block.
+    /// A shared original, when available, has a separate memory budget.</summary>
     public static (double? Loudness, double Peak, double First, double Last) Measure(SidRecording recording, CancellationToken cancel,
         Action<double[]>? levels = null, Action<short[][], int>? samples = null,
-        AnalysisTiming? timing = null, RenderBudget? budget = null, StemSet? verified = null)
+        AnalysisTiming? timing = null, RenderBudget? budget = null, StemSet? verified = null, OriginalPcm.Lease? shared = null)
     {
         cancel.ThrowIfCancellationRequested();
         long stamp = timing is null ? 0 : Stopwatch.GetTimestamp();
@@ -52,11 +53,11 @@ internal static class LoudnessMeter
         // chip before consuming a block and re-emulate if the sum is ambiguous.
         bool reuse = verified != null && CanReconstruct(verified, recording, cancel);
         if (timing != null) timing.ReusedPcm = reuse;
-        var readers = reuse ? null : new ManagedChip.Reader[chips];
+        var readers = reuse ? null : new IChipReader[chips];
         for (int chip = 0; chip < chips; chip++)
         {
             blocks[chip] = new short[Step];
-            if (readers != null) readers[chip] = new ManagedChip.Reader(recording, chip, 7, Rate);
+            if (readers != null) readers[chip] = shared?.Reader(chip) ?? new ManagedChip.Reader(recording, chip, 7, Rate);
         }
         if (timing is not null) timing.ChipSetupMs = Stopwatch.GetElapsedTime(stamp).TotalMilliseconds;
         return Measure(blocks, recording.Seconds, cancel, levels, readers, samples, timing, budget, reuse ? verified : null);
@@ -91,7 +92,7 @@ internal static class LoudnessMeter
     }
 
     private static (double? Loudness, double Peak, double First, double Last) Measure(short[][] chips, double duration,
-        CancellationToken cancel, Action<double[]>? levels, ManagedChip.Reader[]? readers, Action<short[][], int>? samples,
+        CancellationToken cancel, Action<double[]>? levels, IChipReader[]? readers, Action<short[][], int>? samples,
         AnalysisTiming? timing = null, RenderBudget? budget = null, StemSet? ready = null)
     {
         if (chips.Length == 0) return default;
@@ -113,7 +114,7 @@ internal static class LoudnessMeter
         // readers. Let one pool job yield at each block, so pressure and queued
         // playback work take effect without a round trip to the waiting caller.
         if (budget is not null && (ready != null || readers is { Length: 1 }))
-            RenderPool.Run(1, budget, cancel, Block);
+            RenderPool.Run(1, budget, cancel, Block, analysis: true);
         else
             while (Block(0)) { }
 
@@ -132,7 +133,7 @@ internal static class LoudnessMeter
             else if (readers is not null)
             {
                 if (readers.Length == 1) Read(0);
-                else RenderPool.Run(readers.Length, budget ?? RenderPool.Default, cancel, read);
+                else RenderPool.Run(readers.Length, budget ?? RenderPool.Default, cancel, read, analysis: true);
                 length = counts[0];
                 for (int chip = 1; chip < counts.Length; chip++) length = Math.Min(length, counts[chip]);
             }
